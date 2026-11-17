@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>לוח חצר — עירובין</title>
+<style>
+  :root {
+    --bg: #f5f6f8;
+    --panel: #ffffff;
+    --ink: #1f2937;
+    --muted: #667085;
+    --line: #d8dee8;
+    --built: #536579;
+    --open: #f4c8c8;
+    --open-ink: #8b2727;
+    --accent: #315f83;
+    --select: #f1c75b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font-family: Arial, "Noto Sans Hebrew", sans-serif; }
+  .page { max-width: 1220px; margin: 0 auto; padding: 24px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
+  h1 { font-size: 25px; margin: 0 0 6px; font-weight: 700; }
+  .subtitle { color: var(--muted); font-size: 14px; line-height: 1.5; }
+  .badge { white-space: nowrap; color: #34536c; background: #e8eff5; border: 1px solid #d5e1eb; border-radius: 999px; padding: 7px 11px; font-size: 13px; }
+  .panel { background: var(--panel); border: 1px solid #e2e6ec; border-radius: 14px; box-shadow: 0 3px 12px rgba(16,24,40,.045); }
+  .toolbar { padding: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 14px; }
+  button, .file-label { border: 1px solid #cbd3dd; background: #fff; color: #263445; border-radius: 9px; padding: 9px 13px; font-size: 14px; cursor: pointer; transition: background .12s, border-color .12s; font-family: inherit; }
+  button:hover, .file-label:hover { background: #f2f5f8; border-color: #9eacbb; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.primary:hover { background: #274e6d; }
+  button.mode-active { background: #e8eff5; border-color: #6c8da9; color: #173d5a; font-weight: 700; }
+  button.danger { color: #9e3030; }
+  button:focus-visible, .file-label:focus-within { outline: 3px solid #b7d5ec; outline-offset: 2px; }
+  .divider { width: 1px; height: 28px; background: #e1e5eb; margin: 0 3px; }
+  .legend { display: flex; align-items: center; gap: 15px; margin-inline-start: auto; color: var(--muted); font-size: 13px; }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .swatch { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #9ba7b5; }
+  .swatch.built { background: var(--built); border-color: var(--built); }
+  .swatch.open { background: var(--open); border-color: #d9a3a3; }
+  .workspace { padding: 14px; }
+  .workspace-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 11px; }
+  .workspace-head strong { font-size: 15px; }
+  .counts { display: flex; gap: 14px; flex-wrap: wrap; color: var(--muted); font-size: 13px; }
+  .counts b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .grid-viewport { overflow: auto; max-height: min(72vh, 790px); border: 1px solid var(--line); border-radius: 9px; background: #fff; }
+  .grid { display: grid; grid-template-columns: repeat(40, 24px); grid-template-rows: repeat(40, 24px); width: max-content; direction: ltr; position: relative; }
+  .cell { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 0; border-left: 1px solid #d8dee8; border-top: 1px solid #d8dee8; background: var(--built); cursor: crosshair; display: block; position: relative; touch-action: none; user-select: none; }
+  .cell.open { background: var(--open); }
+  .cell:hover { box-shadow: inset 0 0 0 2px #244e70; z-index: 1; }
+  .cell:focus-visible { outline: 2px solid #103e61; outline-offset: -3px; z-index: 2; }
+  .cell.open::after { content: ""; position: absolute; inset: 8px; border: 1px solid rgba(139,39,39,.35); border-radius: 50%; }
+  .cell.selected { box-shadow: inset 0 0 0 2px var(--select); z-index: 2; }
+  .selection-label { position: absolute; z-index: 5; transform: translate(-50%, -50%); background: #fff4c9; color: #49370a; border: 1px solid #c49a27; border-radius: 7px; padding: 4px 7px; font-size: 12px; font-weight: 700; line-height: 1.2; white-space: nowrap; pointer-events: none; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+  .grid-note { margin-top: 10px; color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+  #saveStatus { color: #47745c; }
+  #selectionStatus { color: #5d4810; font-weight: 700; }
+  input[type=file] { display: none; }
+  @media (max-width: 650px) {
+    .page { padding: 13px; }
+    header { display: block; }
+    .badge { display: inline-block; margin-top: 10px; }
+    .legend { margin-inline-start: 0; width: 100%; }
+    .divider { display: none; }
+    .grid { grid-template-columns: repeat(40, 21px); grid-template-rows: repeat(40, 21px); }
+    .cell { width: 21px; height: 21px; }
+    .workspace-head { align-items: flex-start; flex-direction: column; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <h1>לוח חצר — עירובין</h1>
+      <div class="subtitle">לוח משבצות 40×40. מצב ציור מאפשר לצבוע בלחיצה או בגרירה; מצב ספירה מאפשר לסמן מלבן ולקבל את מספר המשבצות שבו.</div>
+    </div>
+    <div class="badge">1,600 משבצות · שמירה אוטומטית</div>
+  </header>
+
+  <section class="panel toolbar" aria-label="כלי הלוח">
+    <button id="paintModeBtn" class="mode-active" type="button" aria-pressed="true">מצב ציור</button>
+    <button id="countModeBtn" type="button" aria-pressed="false">מצב ספירה</button>
+    <span class="divider" aria-hidden="true"></span>
+    <button id="clearBtn" class="danger" type="button">נקה לוח</button>
+    <span class="divider" aria-hidden="true"></span>
+    <button id="saveJsonBtn" class="primary" type="button">שמור תרשים לקובץ</button>
+    <label class="file-label" for="loadFile">טען תרשים מקובץ</label>
+    <input id="loadFile" type="file" accept=".json,application/json">
+    <button id="exportSvgBtn" type="button">ייצא ציור SVG</button>
+    <div class="legend" aria-label="מקרא">
+      <span class="legend-item"><span class="swatch built"></span>בנוי</span>
+      <span class="legend-item"><span class="swatch open"></span>פרוץ</span>
+    </div>
+  </section>
+
+  <main class="panel workspace">
+    <div class="workspace-head">
+      <strong>משטח העבודה</strong>
+      <div class="counts">
+        <span>בנוי: <b id="builtCount">1,600</b></span>
+        <span>פרוץ: <b id="openCount">0</b></span>
+        <span id="selectionStatus" aria-live="polite">ספירה: בחר מצב ספירה וסמן אזור</span>
+      </div>
+    </div>
+    <div class="grid-viewport" aria-label="משטח משבצות 40 על 40">
+      <div id="grid" class="grid"></div>
+    </div>
+    <div class="grid-note" id="modeNote">מצב ציור: לחיצה הופכת משבצת. גרירה צובעת ברצף את כל המשבצות שעליהן עוברים, לפי המצב של המשבצת הראשונה.</div>
+    <div class="footer">
+      <span id="saveStatus" role="status" aria-live="polite">התרשים נשמר אוטומטית במחשב הזה.</span>
+      <span>גרסה 2 · 40×40</span>
+    </div>
+  </main>
+</div>
+<script>
+(() => {
+  'use strict';
+  const SIZE = 40;
+  const STORAGE_KEY = 'eruvin-grid-editor-v1';
+  const BUILT = 0;
+  const OPEN = 1;
+  let cells = new Uint8Array(SIZE * SIZE);
+  let mode = 'paint';
+  let activePointer = null;
+  let paintValue = null;
+  let lastPainted = -1;
+  let selectionStart = null;
+  let selectionEnd = null;
+
+  const grid = document.getElementById('grid');
+  const builtCount = document.getElementById('builtCount');
+  const openCount = document.getElementById('openCount');
+  const saveStatus = document.getElementById('saveStatus');
+  const loadFile = document.getElementById('loadFile');
+  const selectionStatus = document.getElementById('selectionStatus');
+  const modeNote = document.getElementById('modeNote');
+
+  function indexOf(row, col) { return row * SIZE + col; }
+  function getCellFromTarget(target) {
+    const cell = target && target.closest ? target.closest('.cell') : null;
+    if (!cell || !grid.contains(cell)) return null;
+    const i = Number(cell.dataset.index);
+    return Number.isInteger(i) && i >= 0 && i < cells.length ? { cell, index: i } : null;
+  }
+  function updateCounts() {
+    let open = 0;
+    for (const value of cells) if (value === OPEN) open++;
+    openCount.textContent = open.toLocaleString('he-IL');
+    builtCount.textContent = (cells.length - open).toLocaleString('he-IL');
+  }
+  function updateCell(i) {
+    const cell = grid.querySelector(`[data-index="${i}"]`);
+    if (!cell) return;
+    const isOpen = cells[i] === OPEN;
+    cell.classList.toggle('open', isOpen);
+    const row = Math.floor(i / SIZE) + 1;
+    const col = (i % SIZE) + 1;
+    const state = isOpen ? 'פרוץ' : 'בנוי';
+    cell.setAttribute('aria-label', `שורה ${row}, עמודה ${col}, ${state}`);
+    cell.title = `שורה ${row}, עמודה ${col} — ${state}`;
+  }
+  function clearSelectionVisuals() {
+    grid.querySelectorAll('.cell.selected').forEach(cell => cell.classList.remove('selected'));
+    const label = grid.querySelector('.selection-label');
+    if (label) label.remove();
+  }
+  function updateSelection() {
+    clearSelectionVisuals();
+    if (!selectionStart || !selectionEnd) {
+      selectionStatus.textContent = 'ספירה: בחר מצב ספירה וסמן אזור';
+      return;
+    }
+    const minRow = Math.min(selectionStart.row, selectionEnd.row);
+    const maxRow = Math.max(selectionStart.row, selectionEnd.row);
+    const minCol = Math.min(selectionStart.col, selectionEnd.col);
+    const maxCol = Math.max(selectionStart.col, selectionEnd.col);
+    const rows = maxRow - minRow + 1;
+    const cols = maxCol - minCol + 1;
+    const total = rows * cols;
+    selectionStatus.textContent = `נבחרו ${total} משבצות (${cols} × ${rows})`;
+    for (let row = minRow; row <= maxRow; row++) {
+      for (let col = minCol; col <= maxCol; col++) {
+        const cell = grid.querySelector(`[data-index="${indexOf(row, col)}"]`);
+        if (cell) cell.classList.add('selected');
+      }
+    }
+    const label = document.createElement('div');
+    label.className = 'selection-label';
+    label.textContent = `${total} משבצות`;
+    label.style.left = `${((minCol + maxCol + 1) / 2) * cellSize()}px`;
+    label.style.top = `${((minRow + maxRow + 1) / 2) * cellSize()}px`;
+    grid.appendChild(label);
+  }
+  function cellSize() {
+    return window.matchMedia('(max-width: 650px)').matches ? 21 : 24;
+  }
+  function render() {
+    const fragment = document.createDocumentFragment();
+    for (let row = 0; row < SIZE; row++) {
+      for (let col = 0; col < SIZE; col++) {
+        const i = indexOf(row, col);
+        const cell = document.createElement('button');
+        cell.type = 'button';
+        cell.className = 'cell' + (cells[i] === OPEN ? ' open' : '');
+        cell.dataset.index = String(i);
+        cell.setAttribute('aria-label', `שורה ${row + 1}, עמודה ${col + 1}, ${cells[i] === OPEN ? 'פרוץ' : 'בנוי'}`);
+        cell.title = `שורה ${row + 1}, עמודה ${col + 1} — ${cells[i] === OPEN ? 'פרוץ' : 'בנוי'}`;
+        fragment.appendChild(cell);
+      }
+    }
+    grid.replaceChildren(fragment);
+    updateCounts();
+    updateSelection();
+  }
+  function applyPaint(i) {
+    if (i === lastPainted) return;
+    lastPainted = i;
+    if (cells[i] !== paintValue) {
+      cells[i] = paintValue;
+      updateCell(i);
+      updateCounts();
+      saveLocal();
+    }
+  }
+  function positionFromIndex(i) {
+    return { row: Math.floor(i / SIZE), col: i % SIZE };
+  }
+  function setMode(nextMode) {
+    mode = nextMode;
+    document.getElementById('paintModeBtn').classList.toggle('mode-active', mode === 'paint');
+    document.getElementById('countModeBtn').classList.toggle('mode-active', mode === 'count');
+    document.getElementById('paintModeBtn').setAttribute('aria-pressed', String(mode === 'paint'));
+    document.getElementById('countModeBtn').setAttribute('aria-pressed', String(mode === 'count'));
+    modeNote.textContent = mode === 'paint'
+      ? 'מצב ציור: לחיצה הופכת משבצת. גרירה צובעת ברצף את כל המשבצות שעליהן עוברים, לפי המצב של המשבצת הראשונה.'
+      : 'מצב ספירה: גרור מפינה אחת של האזור לפינה הנגדית. הלוח יסמן את המלבן ויציג את מספר המשבצות ואת המידות שלו.';
+    activePointer = null;
+    selectionStart = null;
+    selectionEnd = null;
+    updateSelection();
+  }
+
+  function saveLocal() {
+    try {
+      const payload = { format: 'eruvin-grid', version: 1, rows: SIZE, columns: SIZE, cells: Array.from(cells) };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+      saveStatus.textContent = 'נשמר אוטומטית במחשב הזה';
+    } catch (error) {
+      saveStatus.textContent = 'לא ניתן לשמור אוטומטית בדפדפן הזה';
+    }
+  }
+  function loadLocal() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return false;
+      const data = JSON.parse(raw);
+      if (!isValidData(data)) return false;
+      cells = Uint8Array.from(data.cells);
+      return true;
+    } catch (error) { return false; }
+  }
+  function isValidData(data) {
+    return data && data.format === 'eruvin-grid' && data.version === 1 &&
+      data.rows === SIZE && data.columns === SIZE && Array.isArray(data.cells) &&
+      data.cells.length === SIZE * SIZE && data.cells.every(v => v === BUILT || v === OPEN);
+  }
+  function download(filename, content, mime) {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  grid.addEventListener('pointerdown', event => {
+    const hit = getCellFromTarget(event.target);
+    if (!hit) return;
+    event.preventDefault();
+    activePointer = event.pointerId;
+    lastPainted = -1;
+    const pos = positionFromIndex(hit.index);
+    if (mode === 'paint') {
+      paintValue = cells[hit.index] === BUILT ? OPEN : BUILT;
+      applyPaint(hit.index);
+    } else {
+      selectionStart = pos;
+      selectionEnd = pos;
+      updateSelection();
+    }
+  });
+  document.addEventListener('pointermove', event => {
+    if (activePointer === null || event.pointerId !== activePointer) return;
+    const hit = getCellFromTarget(document.elementFromPoint(event.clientX, event.clientY));
+    if (!hit) return;
+    if (mode === 'paint') {
+      applyPaint(hit.index);
+    } else {
+      selectionEnd = positionFromIndex(hit.index);
+      updateSelection();
+    }
+  });
+  function finishPointer(event) {
+    if (activePointer === null || (event && event.pointerId !== activePointer)) return;
+    activePointer = null;
+    lastPainted = -1;
+  }
+  document.addEventListener('pointerup', finishPointer);
+  document.addEventListener('pointercancel', finishPointer);
+  // מאפשר גם הפעלה מהמקלדת: Enter או רווח על משבצת במצב ציור.
+  grid.addEventListener('click', event => {
+    if (event.detail !== 0 || mode !== 'paint') return;
+    const hit = getCellFromTarget(event.target);
+    if (!hit) return;
+    cells[hit.index] = cells[hit.index] === BUILT ? OPEN : BUILT;
+    updateCell(hit.index);
+    updateCounts();
+    saveLocal();
+  });
+
+  document.getElementById('paintModeBtn').addEventListener('click', () => setMode('paint'));
+  document.getElementById('countModeBtn').addEventListener('click', () => setMode('count'));
+  document.getElementById('clearBtn').addEventListener('click', () => {
+    if (!window.confirm('לנקות את כל הלוח ולהחזיר את כל המשבצות למצב בנוי?')) return;
+    cells.fill(BUILT);
+    selectionStart = null;
+    selectionEnd = null;
+    render();
+    saveLocal();
+  });
+  document.getElementById('saveJsonBtn').addEventListener('click', () => {
+    const payload = { format: 'eruvin-grid', version: 1, rows: SIZE, columns: SIZE, cells: Array.from(cells) };
+    download('תרשים-עירובין.json', JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+  });
+  loadFile.addEventListener('change', async () => {
+    const file = loadFile.files && loadFile.files[0];
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!isValidData(data)) throw new Error('קובץ לא מתאים');
+      cells = Uint8Array.from(data.cells);
+      selectionStart = null;
+      selectionEnd = null;
+      render();
+      saveLocal();
+      saveStatus.textContent = 'התרשים נטען ונשמר במחשב הזה';
+    } catch (error) {
+      alert('לא הצלחתי לטעון את הקובץ. יש לבחור קובץ תרשים תקין שנשמר מהאפליקציה.');
+    } finally { loadFile.value = ''; }
+  });
+  document.getElementById('exportSvgBtn').addEventListener('click', () => {
+    const cell = cellSize();
+    const width = SIZE * cell;
+    const height = SIZE * cell;
+    const pieces = [
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
+      '<title>תרשים חצר — עירובין</title>',
+      '<rect width="100%" height="100%" fill="#ffffff"/>'
+    ];
+    for (let row = 0; row < SIZE; row++) {
+      for (let col = 0; col < SIZE; col++) {
+        const isOpen = cells[indexOf(row, col)] === OPEN;
+        const fill = isOpen ? '#f4c8c8' : '#536579';
+        const x = col * cell;
+        const y = row * cell;
+        pieces.push(`<rect x="${x}" y="${y}" width="${cell}" height="${cell}" fill="${fill}" stroke="#d8dee8" stroke-width="0.7"/>`);
+      }
+    }
+    pieces.push('</svg>');
+    download('תרשים-עירובין.svg', pieces.join('\n'), 'image/svg+xml;charset=utf-8');
+  });
+
+  if (!loadLocal()) cells.fill(BUILT);
+  render();
+})();
+</script>
+</body>
+</html>
