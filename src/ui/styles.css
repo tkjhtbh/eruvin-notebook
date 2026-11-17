@@ -44,14 +44,33 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .canvas-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 20px 12px; }
 .canvas-heading h2 { font-size: 16px; margin: 0 0 3px; font-weight: 700; }
 .canvas-heading p { color: #8995a0; font-size: 12px; margin: 0; }
+.heading-side { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.counts { display: flex; gap: 13px; color: #71808c; font-size: 12px; }
+.counts b { color: #344858; font-size: 13px; font-variant-numeric: tabular-nums; }
 .legend { display: flex; align-items: center; gap: 18px; color: #65727e; font-size: 12px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.analysis-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 15px; min-height: 48px; padding: 7px 20px 11px; color: #687682; font-size: 12px; }
+.analysis-bar label { display: inline-flex; align-items: center; gap: 7px; }
+.analysis-toggle { color: #415a6b; font-weight: 600; }
+.analysis-toggle input { accent-color: #376584; margin: 0; }
+.analysis-bar select { border: 1px solid #dce3e8; border-radius: 6px; padding: 5px 8px; background: #fff; color: #50606c; font: inherit; }
+.analysis-note { margin-inline-start: auto; color: #9aa5ad; font-size: 11px; }
 .canvas-viewport { margin: 0 16px; position: relative; height: min(68vh, 700px); min-height: 390px; overflow: hidden; background: #fbfcfd; border: 1px solid #e1e6ea; border-radius: 9px; }
 .canvas-viewport canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
 .canvas-viewport canvas:active { cursor: crosshair; }
-.origin-label { position: absolute; top: calc(50% + 4px); inset-inline-start: calc(50% + 8px); color: #93a0aa; font-size: 10px; pointer-events: none; background: #fbfcfdd9; padding: 2px 5px; border-radius: 4px; }
+.origin-label { position: absolute; color: #93a0aa; font-size: 10px; pointer-events: none; background: #fbfcfdd9; padding: 2px 5px; border-radius: 4px; }
 .canvas-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -64%); text-align: center; color: #98a4ad; font-size: 13px; line-height: 1.6; pointer-events: none; }
 .canvas-hint span { font-family: Arial,sans-serif; display: inline-grid; place-items: center; width: 35px; height: 35px; border: 1px dashed #bac5ce; border-radius: 50%; color: #6d8799; font-size: 22px; margin-bottom: 7px; }
+.measurement-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 46px; margin: 0 16px; padding: 9px 8px 5px; color: #88949e; font-size: 12px; }
+.measurement-panel.has-selection { color: #50606c; }
+.measure-main { display: flex; align-items: baseline; gap: 7px; padding-inline-end: 10px; border-inline-end: 1px solid #e7ebee; }
+.measure-main strong { color: #30485a; font-size: 16px; font-variant-numeric: tabular-nums; }
+.measure-main span { color: #89949d; }
+.measure-count { display: inline-flex; align-items: center; gap: 5px; }
+.measure-count b { color: #35495a; font-variant-numeric: tabular-nums; }
+.line-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; width: 100%; padding-top: 6px; border-top: 1px solid #edf0f2; }
+.line-summary > span { color: #8a969f; }
+.line-summary strong { color: #405767; font-weight: 600; }
 .canvas-footer { display: flex; justify-content: space-between; align-items: center; gap: 16px; min-height: 45px; padding: 8px 20px; color: #84909b; font-size: 12px; }
 .canvas-footer p { margin: 0; }
 .temporary-note { color: #a27c43; }
@@ -71,7 +90,11 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
   .toolbar { padding: 10px; }
   .tool-button { padding: 7px; font-size: 12px; }
   .canvas-heading { align-items: flex-start; flex-direction: column; padding-inline: 13px; }
+  .heading-side { align-items: flex-start; gap: 7px; }
+  .analysis-bar { gap: 8px 13px; padding: 6px 13px 10px; }
+  .analysis-note { margin-inline-start: 0; }
   .canvas-viewport { margin: 0 8px; min-height: 54vh; height: 58vh; }
+  .measurement-panel { margin-inline: 8px; gap: 9px; }
   .canvas-footer, .app-footer { align-items: flex-start; flex-direction: column; gap: 5px; }
   .app-footer-right { display: none; }
   .pan-tip { font-size: 11px; }

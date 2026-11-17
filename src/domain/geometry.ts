@@ -1,0 +1,274 @@
+import type { CellRecord, Fraction, SubCellRegion } from "./model";
+
+const MAX_DENOMINATOR = 24;
+const ZERO: Fraction = { n: 0, d: 1 };
+const ONE: Fraction = { n: 1, d: 1 };
+
+function gcd(a: number, b: number): number {
+  let left = Math.abs(a);
+  let right = Math.abs(b);
+  while (right !== 0) [left, right] = [right, left % right];
+  return left || 1;
+}
+
+export function normalizeFraction(value: Fraction): Fraction {
+  if (!Number.isSafeInteger(value.n) || !Number.isSafeInteger(value.d) || value.d < 1 || value.d > MAX_DENOMINATOR) {
+    throw new Error("שבר לא תקין: המכנה חייב להיות מספר שלם בין 1 ל-24.");
+  }
+  const divisor = gcd(value.n, value.d);
+  return { n: value.n / divisor, d: value.d / divisor };
+}
+
+export function compareFractions(left: Fraction, right: Fraction): number {
+  const difference = left.n * right.d - right.n * left.d;
+  return difference < 0 ? -1 : difference > 0 ? 1 : 0;
+}
+
+export function fractionString(value: Fraction): string {
+  const normalized = normalizeFraction(value);
+  return `${normalized.n}/${normalized.d}`;
+}
+
+function uniqueSortedFractions(values: Fraction[]): Fraction[] {
+  const sorted = values.map(normalizeFraction).sort(compareFractions);
+  return sorted.filter((value, index) => index === 0 || compareFractions(value, sorted[index - 1]!) !== 0);
+}
+
+function validateRegion(region: SubCellRegion): SubCellRegion {
+  if (!region.typeId || typeof region.typeId !== "string") throw new Error("לאזור חייב להיות סוג משבצת.");
+  const normalized = {
+    xStart: normalizeFraction(region.xStart),
+    xEnd: normalizeFraction(region.xEnd),
+    yStart: normalizeFraction(region.yStart),
+    yEnd: normalizeFraction(region.yEnd),
+    typeId: region.typeId,
+  };
+  for (const boundary of [normalized.xStart, normalized.xEnd, normalized.yStart, normalized.yEnd]) {
+    if (compareFractions(boundary, ZERO) < 0 || compareFractions(boundary, ONE) > 0) {
+      throw new Error("גבולות אזור חייבים להיות בתוך המשבצת, בין 0 ל-1.");
+    }
+  }
+  if (compareFractions(normalized.xStart, normalized.xEnd) >= 0 || compareFractions(normalized.yStart, normalized.yEnd) >= 0) {
+    throw new Error("לאזור חייב להיות רוחב וגובה חיוביים.");
+  }
+  return normalized;
+}
+
+/** Returns the unique minimal rectangular grid for the color/type function in one cell. */
+export function normalizeCellRegions(regions: SubCellRegion[]): SubCellRegion[] {
+  if (regions.length === 0) return [];
+  const valid = regions.map(validateRegion);
+  const xs = uniqueSortedFractions([ZERO, ONE, ...valid.flatMap((region) => [region.xStart, region.xEnd])]);
+  const ys = uniqueSortedFractions([ZERO, ONE, ...valid.flatMap((region) => [region.yStart, region.yEnd])]);
+  const rows: Array<Array<string | null>> = [];
+
+  for (let y = 0; y < ys.length - 1; y++) {
+    const row: Array<string | null> = [];
+    for (let x = 0; x < xs.length - 1; x++) {
+      const covering = valid.filter((region) =>
+        compareFractions(region.xStart, xs[x]!) <= 0 && compareFractions(region.xEnd, xs[x + 1]!) >= 0 &&
+        compareFractions(region.yStart, ys[y]!) <= 0 && compareFractions(region.yEnd, ys[y + 1]!) >= 0,
+      );
+      if (covering.length > 1) throw new Error("נמצאו אזורים חופפים בתוך משבצת.");
+      row.push(covering[0]?.typeId ?? null);
+    }
+    rows.push(row);
+  }
+
+  const keepX = xs.map((_, index) => index).filter((index) =>
+    index === 0 || index === xs.length - 1 || rows.some((row) => row[index - 1] !== row[index]),
+  );
+  const keepY = ys.map((_, index) => index).filter((index) =>
+    index === 0 || index === ys.length - 1 || rows[index - 1]!.some((value, x) => value !== rows[index]![x]),
+  );
+
+  const result: SubCellRegion[] = [];
+  for (let row = 0; row < keepY.length - 1; row++) {
+    const originalY = keepY[row]!;
+    for (let column = 0; column < keepX.length - 1; column++) {
+      const originalX = keepX[column]!;
+      const typeId = rows[originalY]![originalX];
+      if (typeId === null) continue;
+      result.push({
+        xStart: xs[originalX]!,
+        xEnd: xs[keepX[column + 1]!]!,
+        yStart: ys[originalY]!,
+        yEnd: ys[keepY[row + 1]!]!,
+        typeId,
+      });
+    }
+  }
+  return result.sort((left, right) =>
+    compareFractions(left.yStart, right.yStart) || compareFractions(left.xStart, right.xStart),
+  );
+}
+
+export interface CanonicalGeometry {
+  cells: CellRecord[];
+  canonicalJson: string;
+}
+
+export function canonicalizeGeometry(cells: CellRecord[], geometryVersion = 1): CanonicalGeometry {
+  if (!Number.isInteger(geometryVersion) || geometryVersion < 1) throw new Error("גרסת גאומטריה לא תקינה.");
+  const seen = new Set<string>();
+  const normalized = cells.flatMap((cell) => {
+    if (!Number.isSafeInteger(cell.x) || !Number.isSafeInteger(cell.y)) throw new Error("קואורדינטות משבצת חייבות להיות מספרים שלמים.");
+    const key = `${cell.x},${cell.y}`;
+    if (seen.has(key)) throw new Error(`יש יותר מרשומה אחת למשבצת (${key}).`);
+    seen.add(key);
+    const regions = normalizeCellRegions(cell.regions);
+    return regions.length === 0 ? [] : [{ x: cell.x, y: cell.y, regions }];
+  });
+
+  if (normalized.length === 0) {
+    return { cells: [], canonicalJson: JSON.stringify({ v: geometryVersion, cells: [] }) };
+  }
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  for (const cell of normalized) {
+    minX = Math.min(minX, cell.x);
+    minY = Math.min(minY, cell.y);
+  }
+  const shifted = normalized
+    .map((cell) => {
+      const x = cell.x - minX;
+      const y = cell.y - minY;
+      if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) throw new Error("התרשים רחב מדי לנרמול קואורדינטות.");
+      return { ...cell, x, y };
+    })
+    .sort((left, right) => left.y - right.y || left.x - right.x);
+  const rows = shifted.map((cell) => [
+    cell.y,
+    cell.x,
+    cell.regions.map((region) => [
+      fractionString(region.xStart),
+      fractionString(region.xEnd),
+      fractionString(region.yStart),
+      fractionString(region.yEnd),
+      region.typeId,
+    ]),
+  ]);
+  return {
+    cells: shifted,
+    canonicalJson: JSON.stringify({ v: geometryVersion, cells: rows }),
+  };
+}
+
+export async function fingerprintGeometry(cells: CellRecord[], geometryVersion = 1): Promise<string | undefined> {
+  const { canonicalJson, cells: normalizedCells } = canonicalizeGeometry(cells, geometryVersion);
+  if (normalizedCells.length === 0) return undefined;
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export interface CellCounts {
+  byType: Record<string, number>;
+  marked: number;
+}
+
+export function countByType(cells: Iterable<CellRecord>): CellCounts {
+  const byType: Record<string, number> = {};
+  let marked = 0;
+  for (const cell of cells) {
+    const typeId = cell.regions.length === 1 && isFullRegion(cell.regions[0]!) ? cell.regions[0]!.typeId : undefined;
+    if (!typeId) continue;
+    byType[typeId] = (byType[typeId] ?? 0) + 1;
+    marked++;
+  }
+  return { byType, marked };
+}
+
+export function isFullRegion(region: SubCellRegion): boolean {
+  return compareFractions(region.xStart, ZERO) === 0 && compareFractions(region.xEnd, ONE) === 0 &&
+    compareFractions(region.yStart, ZERO) === 0 && compareFractions(region.yEnd, ONE) === 0;
+}
+
+export type RunDirection = "horizontal" | "vertical";
+export interface CellRun { typeId: string; line: number; start: number; length: number; }
+
+export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection): CellRun[] {
+  const points = [...cells]
+    .map((cell) => ({
+      line: direction === "horizontal" ? cell.y : cell.x,
+      position: direction === "horizontal" ? cell.x : cell.y,
+      typeId: cell.regions.length === 1 && isFullRegion(cell.regions[0]!) ? cell.regions[0]!.typeId : null,
+    }))
+    .sort((left, right) => left.line - right.line || left.position - right.position);
+  const runs: CellRun[] = [];
+  let active: CellRun | undefined;
+  let previousPosition: number | undefined;
+  let previousLine: number | undefined;
+  let previousType: string | null = null;
+  const finish = () => { if (active) runs.push(active); active = undefined; };
+
+  for (const point of points) {
+    if (point.typeId === null) {
+      finish();
+      previousLine = point.line;
+      previousPosition = point.position;
+      previousType = null;
+      continue;
+    }
+    if (active && point.line === previousLine && point.position === previousPosition! + 1 && point.typeId === previousType) {
+      active.length++;
+    } else {
+      finish();
+      active = { typeId: point.typeId, line: point.line, start: point.position, length: 1 };
+    }
+    previousLine = point.line;
+    previousPosition = point.position;
+    previousType = point.typeId;
+  }
+  finish();
+  return runs;
+}
+
+export interface RectangleBounds { minX: number; maxX: number; minY: number; maxY: number; }
+export interface RectangleMeasurement extends CellCounts {
+  width: number;
+  height: number;
+  area: number;
+  empty: number;
+}
+
+export function measureRectangle(cells: Iterable<CellRecord>, bounds: RectangleBounds): RectangleMeasurement {
+  const minX = Math.min(bounds.minX, bounds.maxX);
+  const maxX = Math.max(bounds.minX, bounds.maxX);
+  const minY = Math.min(bounds.minY, bounds.maxY);
+  const maxY = Math.max(bounds.minY, bounds.maxY);
+  const width = maxX - minX + 1;
+  const height = maxY - minY + 1;
+  if (!Number.isSafeInteger(width * height)) throw new Error("האזור גדול מדי למדידה מדויקת.");
+  const byType: Record<string, number> = {};
+  let marked = 0;
+  for (const cell of cells) {
+    if (cell.x < minX || cell.x > maxX || cell.y < minY || cell.y > maxY) continue;
+    if (cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!)) continue;
+    const typeId = cell.regions[0]!.typeId;
+    byType[typeId] = (byType[typeId] ?? 0) + 1;
+    marked++;
+  }
+  const area = width * height;
+  return { width, height, area, byType, marked, empty: area - marked };
+}
+
+export function summarizeLine(cells: Iterable<CellRecord>, bounds: RectangleBounds): Array<{ typeId: string | null; length: number }> {
+  const horizontal = bounds.minY === bounds.maxY;
+  const start = horizontal ? Math.min(bounds.minX, bounds.maxX) : Math.min(bounds.minY, bounds.maxY);
+  const end = horizontal ? Math.max(bounds.minX, bounds.maxX) : Math.max(bounds.minY, bounds.maxY);
+  const line = horizontal ? bounds.minY : bounds.minX;
+  const map = new Map<number, string>();
+  for (const cell of cells) {
+    if ((horizontal ? cell.y : cell.x) !== line || cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!)) continue;
+    map.set(horizontal ? cell.x : cell.y, cell.regions[0]!.typeId);
+  }
+  const result: Array<{ typeId: string | null; length: number }> = [];
+  for (let position = start; position <= end; position++) {
+    const typeId = map.get(position) ?? null;
+    const last = result[result.length - 1];
+    if (last?.typeId === typeId) last.length++;
+    else result.push({ typeId, length: 1 });
+  }
+  return result;
+}
