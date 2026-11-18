@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { buildVectorScene } from "../domain/vectorScene";
 import { paintPngBackground, pngDimensionsForViewBox, setPng300DpiMetadata, type PngBackground } from "../domain/pngExport";
 import { makeSvgFilename, renderVectorSceneToSvg, type SvgStyle } from "../domain/vectorSvg";
+import { buildPdfPrintHtml } from "../domain/pdfExport";
 import type { CellRecord } from "../domain/model";
 
 interface Props {
@@ -123,6 +124,23 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
+  const savePdf = () => {
+    const printWindow = window.open("", "_blank");
+    if (!printWindow) {
+      setStatus("הדפדפן חסם את חלון ההדפסה. אפשר לאפשר חלונות קופצים לאתר המקומי ולנסות שוב.");
+      return;
+    }
+    try {
+      printWindow.document.open();
+      printWindow.document.write(buildPdfPrintHtml(svg, title));
+      printWindow.document.close();
+      setStatus("נפתח חלון הדפסה עם התרשים. בחרו בו „שמירה כ-PDF”.");
+    } catch {
+      printWindow.close();
+      setStatus("פתיחת חלון ה-PDF נכשלה. נסו שוב מתוך לחיצה על הכפתור.");
+    }
+  };
+
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-export-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-export-title">
     <div className="dialog-heading"><div><p className="eyebrow">ייצוא תרשים</p><h2 id="diagram-export-title">{title || "ציור מהלוח"}</h2></div><button type="button" className="icon-button" aria-label="סגור חלון ייצוא" onClick={onClose}>×</button></div>
     <div className={`diagram-export-preview ${pngBackground === "transparent" ? "transparent-preview" : ""}`}>{previewUrl && <img src={previewUrl} alt="תצוגה מקדימה של התרשים לייצוא" />}</div>
@@ -137,7 +155,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
     </fieldset>
     <p className="diagram-export-note">התמונה מוכנה באיכות 300 DPI לפי 150 מ״מ לאורך הצלע הארוכה. העתקה ל-Word תמיד משתמשת ברקע לבן.</p>
     {status && <p className="diagram-export-status" role="status" aria-live="polite">{status}</p>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="primary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="secondary-button" onClick={savePdf} disabled={busy}>הדפס / שמור PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="primary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
   </section></div>;
 }
 
