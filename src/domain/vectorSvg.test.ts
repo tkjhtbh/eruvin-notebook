@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fullCell, type CellRecord, type Fraction, type SubCellRegion } from "./model";
 import { buildVectorScene } from "./vectorScene";
 import { makeSvgFilename, renderVectorSceneToSvg, type SvgExportOptions } from "./vectorSvg";
+import { buildPdfPrintHtml } from "./pdfExport";
 
 const f = (n: number, d = 1): Fraction => ({ n, d });
 const region = (xStart: Fraction, xEnd: Fraction, yStart: Fraction, yEnd: Fraction, typeId = "built"): SubCellRegion => ({ xStart, xEnd, yStart, yEnd, typeId });
@@ -64,5 +65,21 @@ describe("renderVectorSceneToSvg", () => {
   it("sanitizes the downloaded filename", () => {
     expect(makeSvgFilename("ציור/א:ב" )).toBe("ציור-א-ב.svg");
     expect(makeSvgFilename("  ")).toBe("תרשים.svg");
+  });
+
+  it("builds the vector scene, SVG, and print page for ten thousand cells", () => {
+    const cells = Array.from({ length: 10_000 }, (_, index) => fullCell(index - 5_000, -2, "built"));
+    const scene = buildVectorScene({ cells });
+    expect(scene.primitives.filter((item) => item.kind === "polygon")).toHaveLength(10_000);
+    expect(scene.primitives.filter((item) => item.kind === "line")).toHaveLength(30_001);
+    expect(scene.primitives.filter((item) => item.kind === "label")).toEqual([
+      expect.objectContaining({ text: "10000", direction: "horizontal" }),
+    ]);
+    const svg = renderVectorSceneToSvg(scene, { cells });
+    expect((svg.match(/<polygon\b/g) ?? [])).toHaveLength(10_000);
+    expect(svg).toContain('viewBox="-5000.35 -2.35 10000.7 1.7"');
+    const printHtml = buildPdfPrintHtml(svg, "תרשים גדול");
+    expect(printHtml).toContain("size: A4 portrait");
+    expect(printHtml).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");
   });
 });

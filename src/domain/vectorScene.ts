@@ -94,13 +94,22 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   const groups = [...edges.entries()].sort(([a], [b]) => a.localeCompare(b));
   for (const [groupKey, group] of groups) {
     const points = group.points.sort(compareFractions).filter((point, index, all) => index === 0 || compareFractions(point, all[index - 1]!) !== 0);
+    const sortedEdges = [...group.edges].sort((left, right) => compareFractions(left.start, right.start) || compareFractions(left.end, right.end) || left.typeId.localeCompare(right.typeId));
+    const activeEdges: Edge[] = [];
+    let edgeIndex = 0;
     for (let index = 0; index < points.length - 1; index++) {
       const start = points[index]!;
       const end = points[index + 1]!;
-      const covering = group.edges.filter((edge) => compareFractions(edge.start, start) <= 0 && compareFractions(edge.end, end) >= 0);
-      if (covering.length === 0) continue;
-      const types = new Set(covering.map((edge) => edge.typeId));
-      const role = covering.length === 1 ? "boundary" : types.size > 1 ? "partition" : "grid";
+      for (let activeIndex = activeEdges.length - 1; activeIndex >= 0; activeIndex--) {
+        if (compareFractions(activeEdges[activeIndex]!.end, start) <= 0) activeEdges.splice(activeIndex, 1);
+      }
+      while (edgeIndex < sortedEdges.length && compareFractions(sortedEdges[edgeIndex]!.start, start) <= 0) {
+        activeEdges.push(sortedEdges[edgeIndex]!);
+        edgeIndex++;
+      }
+      if (activeEdges.length === 0) continue;
+      const types = new Set(activeEdges.map((edge) => edge.typeId));
+      const role = activeEdges.length === 1 ? "boundary" : types.size > 1 ? "partition" : "grid";
       const from: VectorPoint = group.axis === "h" ? { x: start, y: group.fixed } : { x: group.fixed, y: start };
       const to: VectorPoint = group.axis === "h" ? { x: end, y: group.fixed } : { x: group.fixed, y: end };
       lines.push({ kind: "line", id: `${groupKey}:${key(start)}-${key(end)}`, from, to, role });
