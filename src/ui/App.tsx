@@ -12,6 +12,9 @@ import { EMPTY_HISTORY, recordAction, redo, undo, type CellChange, type HistoryS
 import { loadActiveDraft, requestPersistentStorage, saveActiveDraft, type DraftContext } from "../storage/draftStorage";
 import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
+import { BackupDialog } from "./BackupDialog";
+import { createNotebookBackup, importNotebookBackup } from "../storage/backupStorage";
+import { isTextEntryTarget } from "./keyboard";
 
 type Tool = "quick" | "built" | "open" | "erase" | "select";
 interface CellBounds { minX: number; maxX: number; minY: number; maxY: number }
@@ -21,7 +24,10 @@ type Drag =
   | { kind: "move"; start: Point; bounds: CellBounds; originals: CellRecord[]; base: Map<string, CellRecord>; lastDelta: Point }
   | { kind: "pan"; start: Point; offset: Point };
 
-const CELL_SIZE = 32;
+const DEFAULT_CELL_SIZE = 32;
+const MIN_CELL_SIZE = 16;
+const MAX_CELL_SIZE = 64;
+const CELL_SIZE_STEP = 4;
 
 function typeAtCell(cell: CellRecord | undefined): CellValue {
   const region = cell?.regions.length === 1 ? cell.regions[0] : undefined;
@@ -82,6 +88,8 @@ export function App() {
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
   const [draftContext, setDraftContext] = useState<DraftContext>({});
   const [showLibrary, setShowLibrary] = useState(false);
+  const [showLibraryDrawer, setShowLibraryDrawer] = useState(false);
+  const [showBackupDialog, setShowBackupDialog] = useState(false);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
   const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
@@ -89,9 +97,10 @@ export function App() {
   const [tool, setTool] = useState<Tool>("quick");
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
+  const [cellSize, setCellSize] = useState(DEFAULT_CELL_SIZE);
   const [status, setStatus] = useState("לחצו על משבצת כדי להתחיל לצייר");
 
-  const camera: Camera = { offsetX: offset.x, offsetY: offset.y, cellSize: CELL_SIZE };
+  const camera: Camera = { offsetX: offset.x, offsetY: offset.y, cellSize };
   const cellList = useMemo(() => [...cells.values()], [cells]);
   const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
@@ -224,6 +233,8 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (showLibrary) return;
+      const target = event.target;
+      if (isTextEntryTarget(target)) return;
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && key === "z") {
         event.preventDefault();
@@ -246,7 +257,7 @@ export function App() {
         moveSelection(delta[0], delta[1]);
         return;
       }
-      if (event.code === "Space" && !(event.target instanceof HTMLButtonElement)) {
+      if (event.code === "Space" && !(target instanceof HTMLButtonElement)) {
         spaceRef.current = true;
         event.preventDefault();
       }
@@ -276,31 +287,33 @@ export function App() {
     context.setTransform(dpr, 0, 0, dpr, 0, 0);
     context.clearRect(0, 0, canvasSize.width, canvasSize.height);
 
-    const startX = Math.floor(-offset.x / CELL_SIZE) - 1;
-    const endX = Math.ceil((canvasSize.width - offset.x) / CELL_SIZE) + 1;
-    const startY = Math.floor(-offset.y / CELL_SIZE) - 1;
-    const endY = Math.ceil((canvasSize.height - offset.y) / CELL_SIZE) + 1;
+    const startX = Math.floor(-offset.x / cellSize) - 1;
+    const endX = Math.ceil((canvasSize.width - offset.x) / cellSize) + 1;
+    const startY = Math.floor(-offset.y / cellSize) - 1;
+    const endY = Math.ceil((canvasSize.height - offset.y) / cellSize) + 1;
 
     for (let y = startY; y <= endY; y++) {
       for (let x = startX; x <= endX; x++) {
-        const left = x * CELL_SIZE + offset.x;
-        const top = y * CELL_SIZE + offset.y;
+        const left = x * cellSize + offset.x;
+        const top = y * cellSize + offset.y;
         const record = cells.get(cellKey({ x, y }));
         for (const region of record?.regions ?? []) {
           const type = CELL_TYPES.find((entry) => entry.id === region.typeId);
           if (!type) continue;
-          const regionLeft = left + fractionValue(region.xStart) * CELL_SIZE;
-          const regionTop = top + fractionValue(region.yStart) * CELL_SIZE;
-          const regionWidth = (fractionValue(region.xEnd) - fractionValue(region.xStart)) * CELL_SIZE;
-          const regionHeight = (fractionValue(region.yEnd) - fractionValue(region.yStart)) * CELL_SIZE;
+          const regionLeft = left + fractionValue(region.xStart) * cellSize;
+          const regionTop = top + fractionValue(region.yStart) * cellSize;
+          const regionWidth = (fractionValue(region.xEnd) - fractionValue(region.xStart)) * cellSize;
+          const regionHeight = (fractionValue(region.yEnd) - fractionValue(region.yStart)) * cellSize;
           context.fillStyle = type.color;
           context.fillRect(regionLeft, regionTop, regionWidth, regionHeight);
           if (type.pattern === "dots") {
             context.fillStyle = "rgba(139, 39, 39, .42)";
-            for (let dotY = 8; dotY < regionHeight; dotY += 10) {
-              for (let dotX = 8; dotX < regionWidth; dotX += 10) {
+              const dotStep = Math.max(5, cellSize * 0.32);
+              const dotRadius = Math.max(0.7, cellSize * 0.035);
+              for (let dotY = dotStep / 2; dotY < regionHeight; dotY += dotStep) {
+              for (let dotX = dotStep / 2; dotX < regionWidth; dotX += dotStep) {
                 context.beginPath();
-                context.arc(regionLeft + dotX, regionTop + dotY, 1, 0, Math.PI * 2);
+                context.arc(regionLeft + dotX, regionTop + dotY, dotRadius, 0, Math.PI * 2);
                 context.fill();
               }
             }
@@ -310,10 +323,10 @@ export function App() {
     }
 
     if (selection) {
-      const left = selection.minX * CELL_SIZE + offset.x;
-      const top = selection.minY * CELL_SIZE + offset.y;
-      const width = (selection.maxX - selection.minX + 1) * CELL_SIZE;
-      const height = (selection.maxY - selection.minY + 1) * CELL_SIZE;
+      const left = selection.minX * cellSize + offset.x;
+      const top = selection.minY * cellSize + offset.y;
+      const width = (selection.maxX - selection.minX + 1) * cellSize;
+      const height = (selection.maxY - selection.minY + 1) * cellSize;
       context.fillStyle = "rgba(242, 202, 93, .18)";
       context.strokeStyle = "#b08318";
       context.lineWidth = 2;
@@ -337,12 +350,59 @@ export function App() {
     context.stroke();
 
     for (const label of runLabels) {
-      const centerX = label.centerX * CELL_SIZE + offset.x;
-      const centerY = label.centerY * CELL_SIZE + offset.y;
-      if (centerX < -CELL_SIZE || centerX > canvasSize.width + CELL_SIZE || centerY < -CELL_SIZE || centerY > canvasSize.height + CELL_SIZE) continue;
+      const centerX = label.centerX * cellSize + offset.x;
+      const centerY = label.centerY * cellSize + offset.y;
+      if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, String(label.length), centerX, centerY, label.side);
     }
-  }, [canvasSize, cells, offset, runLabels, selection]);
+  }, [canvasSize, cellSize, cells, offset, runLabels, selection]);
+
+  const adjustZoom = (direction: -1 | 1) => {
+    const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize + direction * CELL_SIZE_STEP));
+    if (nextSize === cellSize) return;
+    const centerX = canvasSize.width / 2;
+    const centerY = canvasSize.height / 2;
+    const worldCenterX = (centerX - offset.x) / cellSize;
+    const worldCenterY = (centerY - offset.y) / cellSize;
+    setCellSize(nextSize);
+    setOffset({ x: centerX - worldCenterX * nextSize, y: centerY - worldCenterY * nextSize });
+  };
+
+  const resetZoom = () => {
+    const centerX = canvasSize.width / 2;
+    const centerY = canvasSize.height / 2;
+    const worldCenterX = (centerX - offset.x) / cellSize;
+    const worldCenterY = (centerY - offset.y) / cellSize;
+    setCellSize(DEFAULT_CELL_SIZE);
+    setOffset({ x: centerX - worldCenterX * DEFAULT_CELL_SIZE, y: centerY - worldCenterY * DEFAULT_CELL_SIZE });
+  };
+
+  const exportBackup = async () => {
+    const backup = await createNotebookBackup([...cellsRef.current.values()], draftContext);
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `מחברת-עירובין-${new Date().toISOString().slice(0, 10)}.json`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const importBackup = async (file: File) => {
+    if (cellsRef.current.size > 0 && !window.confirm("ייבוא הגיבוי יחליף את הטיוטה הפעילה. הציורים שכבר שמורים בספרייה לא יימחקו. להמשיך?")) {
+      throw new Error("הייבוא בוטל.");
+    }
+    const backup = importNotebookBackup(JSON.parse(await file.text()) as unknown);
+    const imported = await backup;
+    const draft = imported.drafts?.find((item) => item.id === "active-board");
+    const next = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
+    updateCells(next);
+    historyRef.current = EMPTY_HISTORY;
+    setHistory(EMPTY_HISTORY);
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId });
+    setSelection(null);
+    setStatus("הגיבוי נטען לדפדפן הזה");
+  };
 
   const localPoint = (event: PointerEvent<HTMLCanvasElement>): Point => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -514,16 +574,6 @@ export function App() {
     }
   };
 
-  const openNewExplanationForGeometry = async () => {
-    try {
-      const library = await loadLibrary();
-      setAvailableTags([...DEFAULT_TAGS, ...library.customTags.map((tag) => tag.title)]);
-      setExplanationDefaults(undefined);
-      setDuplicateGeometry(undefined);
-      setShowExplanationDialog(true);
-    } catch (error) { setStatus(error instanceof Error ? error.message : "טעינת התגיות נכשלה"); }
-  };
-
   const createCustomTag = async (title: string): Promise<string> => {
     const tag = await addCustomTag(title);
     setAvailableTags((current) => [...new Set([...current, tag.title])]);
@@ -542,7 +592,7 @@ export function App() {
     setStatus("הציור וההסבר נשמרו בספרייה");
   };
 
-  const openGeometry = (geometry: DiagramGeometry, explanation?: DiagramExplanation, attachToExisting = false): boolean => {
+  const openGeometry = (geometry: DiagramGeometry, explanation?: DiagramExplanation): boolean => {
     const currentHasUnsavedDrawing = cellsRef.current.size > 0 && geometry.id !== draftContext.baseGeometryId;
     if (currentHasUnsavedDrawing && !window.confirm("להחליף את הטיוטה הפעילה? ציורים שכבר נשמרו בספרייה יישארו שם.")) return false;
     const next = new Map(geometry.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
@@ -550,8 +600,9 @@ export function App() {
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setSelection(null);
-    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id } : attachToExisting ? { baseGeometryId: geometry.id } : {});
+    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id } : {});
     setShowLibrary(false);
+    setShowLibraryDrawer(false);
     setShowExplanationDialog(false);
     setDuplicateGeometry(undefined);
     setTool("quick");
@@ -567,6 +618,7 @@ export function App() {
     setSelection(null);
     setDraftContext({});
     setShowLibrary(false);
+    setShowLibraryDrawer(false);
     setTool("quick");
     setStatus("ציור חדש");
   };
@@ -575,12 +627,7 @@ export function App() {
     onBack={() => setShowLibrary(false)}
     onNew={startNewDrawing}
     onOpen={openGeometry}
-    onClone={(geometry) => openGeometry(geometry)}
-    onAddExplanation={(geometry) => {
-      if (openGeometry(geometry, undefined, true)) {
-        void openNewExplanationForGeometry();
-      }
-    }}
+    onBackup={() => setShowBackupDialog(true)}
   />;
 
   return (
@@ -592,7 +639,8 @@ export function App() {
           <h1>מחברת עירובין</h1>
         </div>
         <div className={`draft-badge save-${saveState}`}><span /> {saveState === "loading" ? "טוען ציור" : saveState === "saving" ? "שומר ציור" : saveState === "error" ? "שגיאה בשמירה" : "הטיוטה נשמרה"}</div>
-        <button className="secondary-button library-open-button" onClick={() => setShowLibrary(true)}>ספריית ציורים</button>
+        <button className="secondary-button" onClick={() => setShowBackupDialog(true)}>גיבוי והעברה</button>
+        <button className="secondary-button library-open-button" onClick={() => setShowLibraryDrawer(true)}>☷ ספרייה</button>
       </header>
 
       <section className="workbench" aria-label="לוח העבודה">
@@ -620,6 +668,7 @@ export function App() {
             {selection && <button className="clear-button" onClick={deleteSelection} title="Delete">מחק אזור</button>}
             <button className="primary-button" onClick={() => void openExplanationDialog()}>שמור בספרייה</button>
             <span className="pan-tip"><kbd>רווח</kbd> + גרירה להזזת הלוח</span>
+            <button className="secondary-button" onClick={() => setShowLibrary(true)}>מסך הספרייה</button>
             <button className="clear-button" onClick={clearBoard}>נקה לוח</button>
           </div>
         </div>
@@ -629,13 +678,21 @@ export function App() {
             <h2>לוח משבצות</h2>
             <p>משטח ללא גבולות · אפשר לצייר לכל הכיוונים, גם מעבר לראשית הצירים</p>
           </div>
-          <div className="legend" aria-label="מקרא סוגי משבצות">
-            {CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}
-            <span><i className="legend-swatch empty" />ריק</span>
+          <div className="canvas-heading-tools">
+            <div className="zoom-controls" aria-label="שינוי גודל המשבצות">
+              <button type="button" className="zoom-button" aria-label="הקטן משבצות" onClick={() => adjustZoom(-1)} disabled={cellSize <= MIN_CELL_SIZE}>−</button>
+              <output aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output>
+              <button type="button" className="zoom-button" aria-label="הגדל משבצות" onClick={() => adjustZoom(1)} disabled={cellSize >= MAX_CELL_SIZE}>+</button>
+              <button type="button" className="zoom-reset" onClick={resetZoom}>איפוס</button>
+            </div>
+            <div className="legend" aria-label="מקרא סוגי משבצות">
+              {CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}
+              <span><i className="legend-swatch empty" />ריק</span>
+            </div>
           </div>
         </div>
 
-        <div className="canvas-viewport" ref={viewportRef} style={{ backgroundPosition: `${offset.x}px ${offset.y}px` }}>
+        <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
           <canvas
             ref={canvasRef}
             aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. בכלי בחירת אזור אפשר לסמן, לגרור ולהזיז אזור. החזקת רווח וגרירה מזיזה את הלוח."
@@ -670,6 +727,9 @@ export function App() {
         }}
         onBackToEditing={() => setDuplicateGeometry(undefined)}
       />}
+
+      {showLibraryDrawer && <LibraryScreen mode="drawer" onBack={() => setShowLibraryDrawer(false)} onNew={startNewDrawing} onOpen={openGeometry} />}
+      {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} />}
 
       <footer className="app-footer">
         <span>מחברת עירובין <b>·</b> סביבת עבודה אישית ללימוד</span>

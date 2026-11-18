@@ -1,5 +1,5 @@
 import { canonicalizeGeometry, fingerprintGeometry } from "../domain/geometry";
-import type { CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramTag, PersonalNote } from "../domain/model";
+import type { CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramTag, PersonalNote } from "../domain/model";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { openNotebookDatabase } from "./draftStorage";
 
@@ -8,6 +8,7 @@ const EXPLANATIONS = "explanations";
 const NOTES = "personalNotes";
 const COLLECTIONS = "collections";
 const CUSTOM_TAGS = "customTags";
+const LINKS = "links";
 
 export interface LibraryData {
   geometries: DiagramGeometry[];
@@ -15,6 +16,7 @@ export interface LibraryData {
   notes: PersonalNote[];
   collections: DiagramCollection[];
   customTags: DiagramTag[];
+  links: DiagramLink[];
 }
 
 export interface ExplanationInput {
@@ -47,15 +49,16 @@ function transactionResult(transaction: IDBTransaction): Promise<void> {
 export async function loadLibrary(): Promise<LibraryData> {
   const database = await openNotebookDatabase();
   try {
-    const transaction = database.transaction([GEOMETRIES, EXPLANATIONS, NOTES, COLLECTIONS, CUSTOM_TAGS], "readonly");
-    const [geometries, explanations, notes, collections, customTags] = await Promise.all([
+    const transaction = database.transaction([GEOMETRIES, EXPLANATIONS, NOTES, COLLECTIONS, CUSTOM_TAGS, LINKS], "readonly");
+    const [geometries, explanations, notes, collections, customTags, links] = await Promise.all([
       requestResult(transaction.objectStore(GEOMETRIES).getAll() as IDBRequest<DiagramGeometry[]>),
       requestResult(transaction.objectStore(EXPLANATIONS).getAll() as IDBRequest<DiagramExplanation[]>),
       requestResult(transaction.objectStore(NOTES).getAll() as IDBRequest<PersonalNote[]>),
       requestResult(transaction.objectStore(COLLECTIONS).getAll() as IDBRequest<DiagramCollection[]>),
       requestResult(transaction.objectStore(CUSTOM_TAGS).getAll() as IDBRequest<DiagramTag[]>),
+      requestResult(transaction.objectStore(LINKS).getAll() as IDBRequest<DiagramLink[]>),
     ]);
-    return { geometries, explanations, notes, collections, customTags };
+    return { geometries, explanations, notes, collections, customTags, links };
   } finally {
     database.close();
   }
@@ -76,6 +79,40 @@ export async function addCustomTag(titleInput: string): Promise<DiagramTag> {
     store.put(tag);
     await transactionResult(transaction);
     return tag;
+  } finally { database.close(); }
+}
+
+export async function createDiagramLink(fromExplanationId: string, toExplanationId: string, conditionInput: string): Promise<DiagramLink> {
+  const condition = conditionInput.trim();
+  if (!condition) throw new Error("צריך לכתוב מה הקשר בין הציורים.");
+  if (fromExplanationId === toExplanationId) throw new Error("צריך לבחור ציור אחר לקישור.");
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction([EXPLANATIONS, LINKS], "readwrite");
+    const explanationStore = transaction.objectStore(EXPLANATIONS);
+    const [from, to] = await Promise.all([
+      requestResult(explanationStore.get(fromExplanationId) as IDBRequest<DiagramExplanation | undefined>),
+      requestResult(explanationStore.get(toExplanationId) as IDBRequest<DiagramExplanation | undefined>),
+    ]);
+    if (!from || !to) throw new Error("אחד ההסברים לקישור לא נמצא בספרייה.");
+    const linksStore = transaction.objectStore(LINKS);
+    const existing = await requestResult(linksStore.getAll() as IDBRequest<DiagramLink[]>);
+    if (existing.some((link) => link.fromExplanationId === fromExplanationId && link.toExplanationId === toExplanationId && link.condition === condition)) {
+      throw new Error("הקישור הזה כבר קיים.");
+    }
+    const link: DiagramLink = { id: crypto.randomUUID(), fromExplanationId, toExplanationId, condition, createdAt: new Date().toISOString() };
+    linksStore.put(link);
+    await transactionResult(transaction);
+    return link;
+  } finally { database.close(); }
+}
+
+export async function deleteDiagramLink(linkId: string): Promise<void> {
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(LINKS, "readwrite");
+    transaction.objectStore(LINKS).delete(linkId);
+    await transactionResult(transaction);
   } finally { database.close(); }
 }
 
@@ -246,13 +283,15 @@ async function getExplanation(database: IDBDatabase, id: string): Promise<Diagra
 export async function deleteExplanation(explanationId: string): Promise<void> {
   const database = await openNotebookDatabase();
   try {
-    const transaction = database.transaction([GEOMETRIES, EXPLANATIONS, NOTES], "readwrite");
+    const transaction = database.transaction([GEOMETRIES, EXPLANATIONS, NOTES, LINKS], "readwrite");
     const explanationStore = transaction.objectStore(EXPLANATIONS);
     const explanation = await requestResult(explanationStore.get(explanationId) as IDBRequest<DiagramExplanation | undefined>);
     if (!explanation) return;
     explanationStore.delete(explanationId);
     const notes = await requestResult(transaction.objectStore(NOTES).getAll() as IDBRequest<PersonalNote[]>);
     for (const note of notes.filter((item) => item.explanationId === explanationId)) transaction.objectStore(NOTES).delete(note.id);
+    const links = await requestResult(transaction.objectStore(LINKS).getAll() as IDBRequest<DiagramLink[]>);
+    for (const link of links.filter((item) => item.fromExplanationId === explanationId || item.toExplanationId === explanationId)) transaction.objectStore(LINKS).delete(link.id);
     const explanations = await requestResult(explanationStore.getAll() as IDBRequest<DiagramExplanation[]>);
     if (!explanations.some((item) => item.id !== explanationId && item.geometryId === explanation.geometryId)) {
       transaction.objectStore(GEOMETRIES).delete(explanation.geometryId);

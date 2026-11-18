@@ -2,10 +2,10 @@ import type { CellRecord } from "../domain/model";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 
 const DATABASE_NAME = "eruvin-notebook";
-export const DATABASE_VERSION = 4;
+export const DATABASE_VERSION = 5;
 const DRAFTS_STORE = "drafts";
 const ACTIVE_DRAFT_ID = "active-board";
-const LIBRARY_STORES = ["geometries", "explanations", "personalNotes", "collections", "customTags"] as const;
+const LIBRARY_STORES = ["geometries", "explanations", "personalNotes", "collections", "customTags", "links"] as const;
 
 export interface StoredDraft {
   id: string;

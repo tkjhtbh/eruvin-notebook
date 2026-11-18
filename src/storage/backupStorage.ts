@@ -1,0 +1,124 @@
+import { CELL_TYPES } from "../domain/cellTypes";
+import type { CellRecord, DiagramDraft, DiagramGeometry, DiagramExplanation, DiagramCollection, DiagramLink, DiagramTag, LibraryBackup, PersonalNote } from "../domain/model";
+import { openNotebookDatabase } from "./draftStorage";
+import type { StoredDraft } from "./draftStorage";
+
+const ACTIVE_DRAFT_ID = "active-board";
+const BACKUP_SCHEMA_VERSION = 1;
+const STORE_NAMES = ["drafts", "geometries", "explanations", "collections", "customTags", "personalNotes", "links"] as const;
+
+function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("קריאת נתוני הגיבוי נכשלה"));
+  });
+}
+
+function transactionResult(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error("שמירת הגיבוי נכשלה"));
+    transaction.onabort = () => reject(transaction.error ?? new Error("ייבוא הגיבוי בוטל"));
+  });
+}
+
+export async function createNotebookBackup(cells: CellRecord[], context: { explanationId?: string; baseGeometryId?: string }): Promise<LibraryBackup> {
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(STORE_NAMES, "readonly");
+    const store = (name: typeof STORE_NAMES[number]) => transaction.objectStore(name);
+    const [geometries, explanations, collections, customTags, personalNotes, links] = await Promise.all([
+      requestResult(store("geometries").getAll() as IDBRequest<DiagramGeometry[]>),
+      requestResult(store("explanations").getAll() as IDBRequest<DiagramExplanation[]>),
+      requestResult(store("collections").getAll() as IDBRequest<DiagramCollection[]>),
+      requestResult(store("customTags").getAll() as IDBRequest<DiagramTag[]>),
+      requestResult(store("personalNotes").getAll() as IDBRequest<PersonalNote[]>),
+      requestResult(store("links").getAll() as IDBRequest<DiagramLink[]>),
+    ]);
+    const draft: DiagramDraft = { id: ACTIVE_DRAFT_ID, cells, updatedAt: new Date().toISOString(), ...context };
+    return {
+      format: "eruvin-notebook-backup", schemaVersion: BACKUP_SCHEMA_VERSION, exportedAt: new Date().toISOString(),
+      cellTypes: [...CELL_TYPES], geometries, explanations, collections, customTags, personalNotes, links, drafts: [draft],
+    };
+  } finally { database.close(); }
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const isString = (value: unknown): value is string => typeof value === "string";
+const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(isString);
+
+function validCell(value: unknown, typeIds: Set<string>): value is CellRecord {
+  if (!isObject(value) || !Number.isInteger(value.x) || !Number.isInteger(value.y) || !Array.isArray(value.regions)) return false;
+  const fractionValue = (fraction: unknown): number | undefined => {
+    if (!isObject(fraction) || !Number.isInteger(fraction.n) || !Number.isInteger(fraction.d)
+      || (fraction.d as number) <= 0 || (fraction.n as number) < 0 || (fraction.n as number) > (fraction.d as number)) return undefined;
+    return (fraction.n as number) / (fraction.d as number);
+  };
+  return value.regions.every((region) => {
+    if (!isObject(region) || !isString(region.typeId) || !typeIds.has(region.typeId)) return false;
+    const xStart = fractionValue(region.xStart); const xEnd = fractionValue(region.xEnd);
+    const yStart = fractionValue(region.yStart); const yEnd = fractionValue(region.yEnd);
+    return xStart !== undefined && xEnd !== undefined && yStart !== undefined && yEnd !== undefined && xStart < xEnd && yStart < yEnd;
+  });
+}
+
+function requireRows<T>(value: unknown, name: string, isRow: (row: unknown) => row is T): T[] {
+  if (!Array.isArray(value) || !value.every(isRow)) throw new Error(`קובץ הגיבוי פגום: ${name}.`);
+  return value;
+}
+
+export function validateNotebookBackup(value: unknown): LibraryBackup {
+  if (!isObject(value) || value.format !== "eruvin-notebook-backup" || value.schemaVersion !== BACKUP_SCHEMA_VERSION || !isString(value.exportedAt)) {
+    throw new Error("קובץ הגיבוי אינו מוכר או שגרסתו אינה נתמכת.");
+  }
+  const cellTypes = requireRows(value.cellTypes, "סוגי משבצות", (row): row is LibraryBackup["cellTypes"][number] => isObject(row) && isString(row.id) && isString(row.label) && isString(row.color) && Number.isInteger(row.order) && (row.pattern === "solid" || row.pattern === "dots"));
+  const typeIds = new Set(cellTypes.map((type) => type.id));
+  const geometries = requireRows(value.geometries, "ציורים", (row): row is DiagramGeometry => isObject(row) && isString(row.id) && Number.isInteger(row.geometryVersion) && isString(row.fingerprint) && isString(row.createdAt) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)));
+  const explanations = requireRows(value.explanations, "הסברים", (row): row is DiagramExplanation => isObject(row) && isString(row.id) && isString(row.geometryId) && isString(row.title) && isString(row.source) && isStringArray(row.tags) && isString(row.content) && (row.visibility === "private" || row.visibility === "shared") && isString(row.createdAt) && isString(row.updatedAt) && (row.collectionId === undefined || isString(row.collectionId)) && (row.collectionOrder === undefined || Number.isInteger(row.collectionOrder)));
+  const collections = requireRows(value.collections, "אוספים", (row): row is DiagramCollection => isObject(row) && isString(row.id) && isString(row.title) && (row.source === undefined || isString(row.source)) && (row.description === undefined || isString(row.description)) && isString(row.createdAt) && isString(row.updatedAt));
+  const customTags = requireRows(value.customTags, "תגיות אישיות", (row): row is DiagramTag => isObject(row) && isString(row.id) && isString(row.title) && isString(row.createdAt));
+  const personalNotes = requireRows(value.personalNotes, "הערות אישיות", (row): row is PersonalNote => isObject(row) && isString(row.id) && isString(row.explanationId) && isString(row.content) && isString(row.createdAt) && isString(row.updatedAt));
+  const links = requireRows(value.links, "קישורים", (row): row is DiagramLink => isObject(row) && isString(row.id) && isString(row.fromExplanationId) && isString(row.toExplanationId) && isString(row.condition) && isString(row.createdAt));
+  const drafts = requireRows(value.drafts ?? [], "טיוטות", (row): row is DiagramDraft => isObject(row) && isString(row.id) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && isString(row.updatedAt) && (row.explanationId === undefined || isString(row.explanationId)) && (row.baseGeometryId === undefined || isString(row.baseGeometryId)));
+  const unique = <T extends { id: string }>(rows: T[], label: string) => {
+    if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error(`קובץ הגיבוי פגום: מזהים כפולים ב${label}.`);
+  };
+  unique(geometries, "ציורים"); unique(explanations, "הסברים"); unique(collections, "אוספים"); unique(customTags, "תגיות"); unique(personalNotes, "הערות");
+  const geometryIds = new Set(geometries.map((row) => row.id));
+  const explanationIds = new Set(explanations.map((row) => row.id));
+  const collectionIds = new Set(collections.map((row) => row.id));
+  if (explanations.some((row) => !geometryIds.has(row.geometryId) || (row.collectionId && !collectionIds.has(row.collectionId)))) throw new Error("קובץ הגיבוי פגום: הסבר מפנה לציור או לאוסף חסר.");
+  if (personalNotes.some((row) => !explanationIds.has(row.explanationId))) throw new Error("קובץ הגיבוי פגום: הערה מפנה להסבר חסר.");
+  if (links.some((row) => !explanationIds.has(row.fromExplanationId) || !explanationIds.has(row.toExplanationId) || row.fromExplanationId === row.toExplanationId || !row.condition.trim())) throw new Error("קובץ הגיבוי פגום: קישור מפנה להסבר חסר, לעצמו או ללא תנאי.");
+  if (drafts.some((row) => (row.explanationId && !explanationIds.has(row.explanationId)) || (row.baseGeometryId && !geometryIds.has(row.baseGeometryId)))) throw new Error("קובץ הגיבוי פגום: הטיוטה מפנה לנתון חסר.");
+  unique(links, "קישורים");
+  return { format: "eruvin-notebook-backup", schemaVersion: BACKUP_SCHEMA_VERSION, exportedAt: value.exportedAt, cellTypes, geometries, explanations, collections, customTags, personalNotes, links, drafts };
+}
+
+export async function importNotebookBackup(input: unknown): Promise<LibraryBackup> {
+  const backup = validateNotebookBackup(input);
+  const database = await openNotebookDatabase();
+  try {
+    const read = database.transaction(STORE_NAMES, "readonly");
+    const store = (name: typeof STORE_NAMES[number]) => read.objectStore(name);
+    const [geometries, explanations, collections, customTags, personalNotes, links, drafts] = await Promise.all([
+      requestResult(store("geometries").getAll()), requestResult(store("explanations").getAll()),
+      requestResult(store("collections").getAll()), requestResult(store("customTags").getAll()),
+      requestResult(store("personalNotes").getAll()), requestResult(store("links").getAll()), requestResult(store("drafts").getAll() as IDBRequest<StoredDraft[]>),
+    ]);
+    const onlyEmptyDraft = drafts.every((draft) => draft.id === ACTIVE_DRAFT_ID && Array.isArray(draft.cells) && draft.cells.length === 0 && !draft.explanationId && !draft.baseGeometryId);
+    if (geometries.length || explanations.length || collections.length || customTags.length || personalNotes.length || links.length || !onlyEmptyDraft) {
+      throw new Error("כדי למנוע דריסה, אפשר לייבא רק לדפדפן שבו הספרייה ריקה. ייצא קודם גיבוי של הנתונים הקיימים.");
+    }
+    const transaction = database.transaction(STORE_NAMES, "readwrite");
+    for (const row of backup.geometries) transaction.objectStore("geometries").put(row);
+    for (const row of backup.explanations) transaction.objectStore("explanations").put(row);
+    for (const row of backup.collections) transaction.objectStore("collections").put(row);
+    for (const row of backup.customTags) transaction.objectStore("customTags").put(row);
+    for (const row of backup.personalNotes) transaction.objectStore("personalNotes").put(row);
+    for (const row of backup.links) transaction.objectStore("links").put(row);
+    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId } satisfies StoredDraft);
+    await transactionResult(transaction);
+    return backup;
+  } finally { database.close(); }
+}

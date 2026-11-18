@@ -65,6 +65,14 @@ export interface DiagramTag {
   createdAt: string;
 }
 
+export interface DiagramLink {
+  id: string;
+  fromExplanationId: string;
+  toExplanationId: string;
+  condition: string;
+  createdAt: string;
+}
+
 export interface DiagramDraft {
   id: string;
   explanationId?: string;
@@ -82,6 +90,7 @@ export interface LibraryBackup {
   explanations: DiagramExplanation[];
   collections: DiagramCollection[];
   customTags: DiagramTag[];
+  links: DiagramLink[];
   personalNotes: PersonalNote[];
   drafts?: DiagramDraft[];
 }
