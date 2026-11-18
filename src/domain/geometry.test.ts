@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalizeGeometry, closeCellLoop, computeRuns, countByType, findConnectedComponent, fingerprintGeometry, measureRectangle, normalizeCellRegions, spansTwoDimensions, summarizeLine } from "./geometry";
+import { canonicalizeGeometry, closeCellLoop, computeRuns, countByType, findConnectedComponent, fingerprintGeometry, measureRectangle, normalizeCellRegions, resizeCellDrawing, spansTwoDimensions, summarizeLine } from "./geometry";
 import { fullCell, type CellRecord, type Fraction, type SubCellRegion } from "./model";
 
 const f = (n: number, d = 1): Fraction => ({ n, d });
@@ -124,6 +124,20 @@ describe("courtyard perimeter", () => {
   it("rejects a line or zero-area path", () => {
     expect(closeCellLoop([{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }])).toBeUndefined();
     expect(closeCellLoop([{ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 2, y: 0 }])).toBeUndefined();
+  });
+});
+
+describe("drawing resize", () => {
+  it("scales a marked shape to the requested dimensions and keeps its cell types", () => {
+    const resized = resizeCellDrawing([fullCell(-2, 4, "built"), fullCell(-1, 4, "open")], 4, 2);
+    expect(resized).toHaveLength(8);
+    expect(resized.filter((cell) => cell.y === 4).map((cell) => cell.regions[0]!.typeId)).toEqual(["built", "built", "open", "open"]);
+    expect(resized[0]).toMatchObject({ x: -2, y: 4 });
+  });
+
+  it("rejects invalid or excessive dimensions", () => {
+    expect(() => resizeCellDrawing([], 0, 1)).toThrow();
+    expect(() => resizeCellDrawing([], 400, 400)).toThrow();
   });
 });
 

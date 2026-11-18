@@ -300,6 +300,30 @@ export function closeCellLoop(points: readonly Point[]): Point[] | undefined {
   return [...perimeter.values()].sort((left, right) => left.y - right.y || left.x - right.x);
 }
 
+/** Resamples a sparse drawing into new grid dimensions, keeping its upper-left corner anchored. */
+export function resizeCellDrawing(cells: Iterable<CellRecord>, width: number, height: number): CellRecord[] {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1 || width * height > 100_000) {
+    throw new Error("הרוחב והגובה חייבים להיות מספרים שלמים חיוביים, עד 100,000 משבצות בסך הכול.");
+  }
+  const source = [...cells];
+  if (source.length === 0) return [];
+  const minX = Math.min(...source.map((cell) => cell.x));
+  const minY = Math.min(...source.map((cell) => cell.y));
+  const sourceWidth = Math.max(...source.map((cell) => cell.x)) - minX + 1;
+  const sourceHeight = Math.max(...source.map((cell) => cell.y)) - minY + 1;
+  const byPosition = new Map(source.map((cell) => [`${cell.x},${cell.y}`, cell]));
+  const result: CellRecord[] = [];
+  for (let y = 0; y < height; y++) {
+    const sourceY = minY + Math.floor((y + 0.5) * sourceHeight / height);
+    for (let x = 0; x < width; x++) {
+      const sourceX = minX + Math.floor((x + 0.5) * sourceWidth / width);
+      const cell = byPosition.get(`${sourceX},${sourceY}`);
+      if (cell) result.push({ x: minX + x, y: minY + y, regions: cell.regions });
+    }
+  }
+  return result;
+}
+
 export interface RectangleBounds { minX: number; maxX: number; minY: number; maxY: number; }
 export interface RectangleMeasurement extends CellCounts {
   width: number;

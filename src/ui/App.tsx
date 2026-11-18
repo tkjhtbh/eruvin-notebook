@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coordinates";
-import { closeCellLoop, computeRuns, findConnectedComponent, isFullRegion, spansTwoDimensions } from "../domain/geometry";
+import { closeCellLoop, computeRuns, findConnectedComponent, isFullRegion, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -18,6 +18,7 @@ import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 import { SvgExportButton } from "./SvgExportButton";
 import { DiagramExportActions } from "./DiagramExportActions";
+import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 
 type Tool = "quick" | "erase" | "courtyard";
 type Drag =
@@ -80,6 +81,7 @@ export function App() {
   const [showBackupDialog, setShowBackupDialog] = useState(false);
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
+  const [resizeDimensions, setResizeDimensions] = useState<{ width: number; height: number }>();
   const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
   const [duplicateGeometry, setDuplicateGeometry] = useState<DiagramGeometry>();
@@ -540,6 +542,37 @@ export function App() {
     setStatus("הלוח נוקה");
   };
 
+  const openResizeDialog = () => {
+    const current = [...cellsRef.current.values()];
+    if (current.length === 0) return;
+    const minX = Math.min(...current.map((cell) => cell.x));
+    const maxX = Math.max(...current.map((cell) => cell.x));
+    const minY = Math.min(...current.map((cell) => cell.y));
+    const maxY = Math.max(...current.map((cell) => cell.y));
+    setResizeDimensions({ width: maxX - minX + 1, height: maxY - minY + 1 });
+  };
+
+  const resizeDrawing = (width: number, height: number) => {
+    const current = cellsRef.current;
+    const resized = resizeCellDrawing(current.values(), width, height);
+    const next = new Map(resized.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
+    const keys = new Set([...current.keys(), ...next.keys()]);
+    const changes: CellChange[] = [];
+    for (const key of keys) {
+      const before = current.get(key);
+      const after = next.get(key);
+      if (JSON.stringify(before) !== JSON.stringify(after)) changes.push({ key, before, after });
+    }
+    if (changes.length > 0) {
+      updateCells(next);
+      commitAction("שינוי גודל ציור", changes);
+      setStatus(`גודל הציור שונה ל-${width}×${height} משבצות`);
+    } else {
+      setStatus("הציור כבר בגודל הזה");
+    }
+    setResizeDimensions(undefined);
+  };
+
   const openExplanationDialog = async () => {
     setDuplicateGeometry(undefined);
     try {
@@ -639,6 +672,7 @@ export function App() {
             </button>
           </div>
           <div className="toolbar-actions">
+            <button className="secondary-button" onClick={openResizeDialog} disabled={cells.size === 0}>שינוי גודל ציור</button>
             {selectedArea && <>
               <button className="primary-button" onClick={deleteSelectedArea}>מחק שטח ({selectedArea.length})</button>
               <button className="clear-button" onClick={() => { setSelectedArea(undefined); setStatus("בחירת השטח בוטלה"); }}>ביטול בחירה</button>
@@ -709,6 +743,12 @@ export function App() {
 
       {showLibraryDrawer && <LibraryScreen mode="drawer" onBack={() => setShowLibraryDrawer(false)} onNew={startNewDrawing} onOpen={openGeometry} />}
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
+      {resizeDimensions && <ResizeDrawingDialog
+        currentWidth={resizeDimensions.width}
+        currentHeight={resizeDimensions.height}
+        onClose={() => setResizeDimensions(undefined)}
+        onResize={resizeDrawing}
+      />}
 
     </main>
   );
