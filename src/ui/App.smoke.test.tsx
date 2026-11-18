@@ -14,5 +14,7 @@ describe("application smoke test", () => {
     expect(page).toContain("ייצוא ציור");
     expect(page).toContain("canvas");
     expect(page).not.toContain("ראשית הצירים");
+    expect(page).not.toContain("בחירת אזור");
+    expect(page).not.toContain("מחק אזור");
   });
 });

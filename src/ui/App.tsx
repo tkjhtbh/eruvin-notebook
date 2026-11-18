@@ -19,12 +19,9 @@ import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "
 import { SvgExportButton } from "./SvgExportButton";
 import { DiagramExportActions } from "./DiagramExportActions";
 
-type Tool = "quick" | "built" | "open" | "erase" | "select";
-interface CellBounds { minX: number; maxX: number; minY: number; maxY: number }
+type Tool = "quick" | "built" | "open" | "erase";
 type Drag =
   | { kind: "paint"; target: CellValue; lastCell: Point; changes: Map<string, CellChange> }
-  | { kind: "select"; start: Point; end: Point }
-  | { kind: "move"; start: Point; bounds: CellBounds; originals: CellRecord[]; base: Map<string, CellRecord>; lastDelta: Point }
   | { kind: "pan"; start: Point; offset: Point };
 
 const DEFAULT_CELL_SIZE = 32;
@@ -39,20 +36,6 @@ function typeAtCell(cell: CellRecord | undefined): CellValue {
 
 function fractionValue(value: { n: number; d: number }): number {
   return value.n / value.d;
-}
-
-function selectionBounds(start: Point, end: Point): CellBounds {
-  return { minX: Math.min(start.x, end.x), maxX: Math.max(start.x, end.x), minY: Math.min(start.y, end.y), maxY: Math.max(start.y, end.y) };
-}
-
-function includes(bounds: CellBounds, point: Point): boolean {
-  return point.x >= bounds.minX && point.x <= bounds.maxX && point.y >= bounds.minY && point.y <= bounds.maxY;
-}
-
-function diffCells(before: Map<string, CellRecord>, after: Map<string, CellRecord>): CellChange[] {
-  const keys = new Set([...before.keys(), ...after.keys()]);
-  return [...keys].map((key) => ({ key, before: before.get(key), after: after.get(key) }))
-    .filter((change) => JSON.stringify(change.before) !== JSON.stringify(change.after));
 }
 
 function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: number, centerY: number, side: "top" | "bottom"): void {
@@ -86,7 +69,6 @@ export function App() {
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
-  const [selection, setSelection] = useState<CellBounds | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
   const [draftContext, setDraftContext] = useState<DraftContext>({});
@@ -134,53 +116,8 @@ export function App() {
     historyRef.current = result.history;
     setHistory(result.history);
     updateCells(result.cells);
-    setSelection(null);
     setStatus(direction === "undo" ? "הפעולה בוטלה" : "הפעולה שוחזרה");
   }, [updateCells]);
-
-  const deleteSelection = useCallback(() => {
-    if (!selection) return;
-    const changes: CellChange[] = [];
-    const next = new Map(cellsRef.current);
-    for (const cell of cellsRef.current.values()) {
-      if (cell.x < selection.minX || cell.x > selection.maxX || cell.y < selection.minY || cell.y > selection.maxY) continue;
-      const key = cellKey({ x: cell.x, y: cell.y });
-      changes.push({ key, before: cell });
-      next.delete(key);
-    }
-    updateCells(next);
-    commitAction("מחיקת אזור", changes);
-    setSelection(null);
-    setStatus("האזור נמחק");
-  }, [commitAction, selection, updateCells]);
-
-  const moveSelection = useCallback((dx: number, dy: number) => {
-    if (!selection || (dx === 0 && dy === 0)) return;
-    const originals = [...cellsRef.current.values()].filter((cell) => cell.x >= selection.minX && cell.x <= selection.maxX && cell.y >= selection.minY && cell.y <= selection.maxY);
-    const selectedKeys = new Set(originals.map((cell) => cellKey({ x: cell.x, y: cell.y })));
-    const moved = originals.map((cell) => ({ ...cell, x: cell.x + dx, y: cell.y + dy }));
-    if (moved.some((cell) => {
-      const key = cellKey({ x: cell.x, y: cell.y });
-      return cellsRef.current.has(key) && !selectedKeys.has(key);
-    })) {
-      setStatus("אי אפשר להזיז: יש משבצות מחוץ לבחירה במיקום החדש");
-      return;
-    }
-    const before = new Map(cellsRef.current);
-    const next = new Map(cellsRef.current);
-    for (const cell of originals) {
-      const key = cellKey({ x: cell.x, y: cell.y });
-      next.delete(key);
-    }
-    for (const cell of moved) {
-      const key = cellKey({ x: cell.x, y: cell.y });
-      next.set(key, cell);
-    }
-    updateCells(next);
-    commitAction("הזזת אזור", diffCells(before, next));
-    setSelection({ minX: selection.minX + dx, maxX: selection.maxX + dx, minY: selection.minY + dy, maxY: selection.maxY + dy });
-    setStatus("האזור הוזז");
-  }, [commitAction, selection, updateCells]);
 
   useEffect(() => {
     let active = true;
@@ -256,17 +193,6 @@ export function App() {
         applyHistory("redo");
         return;
       }
-      if (event.key === "Delete" && selection) {
-        event.preventDefault();
-        deleteSelection();
-        return;
-      }
-      if (selection && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
-        event.preventDefault();
-        const delta = event.key === "ArrowLeft" ? [-1, 0] : event.key === "ArrowRight" ? [1, 0] : event.key === "ArrowUp" ? [0, -1] : [0, 1];
-        moveSelection(delta[0], delta[1]);
-        return;
-      }
       if (event.code === "Space" && !(target instanceof HTMLButtonElement)) {
         spaceRef.current = true;
         event.preventDefault();
@@ -284,7 +210,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, deleteSelection, moveSelection, selection, showLibrary]);
+  }, [applyHistory, showLibrary]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -332,25 +258,13 @@ export function App() {
       }
     }
 
-    if (selection) {
-      const left = selection.minX * cellSize + offset.x;
-      const top = selection.minY * cellSize + offset.y;
-      const width = (selection.maxX - selection.minX + 1) * cellSize;
-      const height = (selection.maxY - selection.minY + 1) * cellSize;
-      context.fillStyle = "rgba(242, 202, 93, .18)";
-      context.strokeStyle = "#b08318";
-      context.lineWidth = 2;
-      context.fillRect(left, top, width, height);
-      context.strokeRect(left + 1, top + 1, width - 2, height - 2);
-    }
-
     for (const label of runLabels) {
       const centerX = label.centerX * cellSize + offset.x;
       const centerY = label.centerY * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, String(label.length), centerX, centerY, label.side);
     }
-  }, [canvasSize, cellSize, cells, offset, runLabels, selection]);
+  }, [canvasSize, cellSize, cells, offset, runLabels]);
 
   const adjustZoom = (direction: -1 | 1) => {
     const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize + direction * CELL_SIZE_STEP));
@@ -399,7 +313,6 @@ export function App() {
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId });
-    setSelection(null);
     setStatus("הגיבוי נטען לדפדפן הזה");
   };
 
@@ -466,20 +379,6 @@ export function App() {
     }
     if (event.button !== 0) return;
     const cell = screenToWorld(point, camera);
-    if (tool === "select") {
-      if (selection && includes(selection, cell) && cellsRef.current.has(cellKey(cell))) {
-        const originals = [...cellsRef.current.values()].filter((item) => includes(selection, { x: item.x, y: item.y }));
-        dragRef.current = { kind: "move", start: cell, bounds: selection, originals, base: new Map(cellsRef.current), lastDelta: { x: 0, y: 0 } };
-        setStatus("גררו להזזת האזור הנבחר");
-      } else {
-        dragRef.current = { kind: "select", start: cell, end: cell };
-        setSelection(selectionBounds(cell, cell));
-        setStatus("גררו לבחירת אזור");
-      }
-      event.currentTarget.setPointerCapture(event.pointerId);
-      event.preventDefault();
-      return;
-    }
     const current = typeAtCell(cellsRef.current.get(cellKey(cell)));
     const target: CellValue = tool === "quick"
       ? nextQuickType(current)
@@ -504,29 +403,6 @@ export function App() {
       return;
     }
     const cell = screenToWorld(point, camera);
-    if (drag.kind === "select") {
-      drag.end = cell;
-      setSelection(selectionBounds(drag.start, cell));
-      return;
-    }
-    if (drag.kind === "move") {
-      const dx = cell.x - drag.start.x;
-      const dy = cell.y - drag.start.y;
-      if (dx === drag.lastDelta.x && dy === drag.lastDelta.y) return;
-      const originalKeys = new Set(drag.originals.map((item) => cellKey({ x: item.x, y: item.y })));
-      const moved = drag.originals.map((item) => ({ ...item, x: item.x + dx, y: item.y + dy }));
-      if (moved.some((item) => drag.base.has(cellKey({ x: item.x, y: item.y })) && !originalKeys.has(cellKey({ x: item.x, y: item.y })))) {
-        setStatus("אי אפשר להזיז: יש משבצות במיקום החדש");
-        return;
-      }
-      const next = new Map(drag.base);
-      for (const item of drag.originals) next.delete(cellKey({ x: item.x, y: item.y }));
-      for (const item of moved) next.set(cellKey({ x: item.x, y: item.y }), item);
-      drag.lastDelta = { x: dx, y: dy };
-      updateCells(next);
-      setSelection({ minX: drag.bounds.minX + dx, maxX: drag.bounds.maxX + dx, minY: drag.bounds.minY + dy, maxY: drag.bounds.maxY + dy });
-      return;
-    }
     paintSegment(drag.lastCell, cell, drag.target, drag.changes);
     drag.lastCell = cell;
   };
@@ -538,12 +414,7 @@ export function App() {
       const changes = [...drag.changes.values()].filter((change) => JSON.stringify(change.before) !== JSON.stringify(change.after));
       commitAction("ציור", changes);
       setStatus("הציור עודכן");
-    } else if (drag?.kind === "move") {
-      if (drag.lastDelta.x || drag.lastDelta.y) {
-        commitAction("הזזת אזור", diffCells(drag.base, cellsRef.current));
-      }
-      setStatus("הבחירה עודכנה");
-    } else if (drag?.kind === "select") setStatus("האזור נבחר");
+    }
     dragRef.current = null;
   };
 
@@ -598,7 +469,6 @@ export function App() {
     updateCells(next);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
-    setSelection(null);
     setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id } : {});
     setShowLibrary(false);
     setShowLibraryDrawer(false);
@@ -614,7 +484,6 @@ export function App() {
     updateCells(new Map());
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
-    setSelection(null);
     setDraftContext({});
     setShowLibrary(false);
     setShowLibraryDrawer(false);
@@ -658,14 +527,10 @@ export function App() {
             <button className={`tool-button ${tool === "erase" ? "selected" : ""}`} onClick={() => setTool("erase")} aria-pressed={tool === "erase"}>
               <span className="tool-icon">⌫</span> מחיקה
             </button>
-            <button className={`tool-button ${tool === "select" ? "selected" : ""}`} onClick={() => setTool("select")} aria-pressed={tool === "select"}>
-              <span className="tool-icon">▧</span> בחירת אזור
-            </button>
           </div>
           <div className="toolbar-actions">
             <button className="clear-button" onClick={() => applyHistory("undo")} disabled={history.past.length === 0} title="Ctrl+Z">ביטול</button>
             <button className="clear-button" onClick={() => applyHistory("redo")} disabled={history.future.length === 0} title="Ctrl+Y">ביצוע מחדש</button>
-            {selection && <button className="clear-button" onClick={deleteSelection} title="Delete">מחק אזור</button>}
             <button className="primary-button" onClick={() => void openExplanationDialog()}>שמור בספרייה</button>
             <span className="pan-tip"><kbd>רווח</kbd> + גרירה להזזת הלוח</span>
             <button className="secondary-button" onClick={() => setShowLibrary(true)}>מסך הספרייה</button>
@@ -697,7 +562,7 @@ export function App() {
         <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
           <canvas
             ref={canvasRef}
-            aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. בכלי בחירת אזור אפשר לסמן, לגרור ולהזיז אזור. החזקת רווח וגרירה מזיזה את הלוח."
+            aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. החזקת רווח וגרירה מזיזה את הלוח."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={endPointer}
