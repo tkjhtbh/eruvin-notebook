@@ -1,44 +1,44 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coordinates";
-import { computeRuns, countByType, isFullRegion, measureRectangle, summarizeLine, type RectangleBounds, type RunDirection } from "../domain/geometry";
+import { computeRuns, isFullRegion } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
+import { layoutRunLabels } from "./runLabels";
 
-type Tool = "quick" | "built" | "open" | "erase" | "select";
-type RunMode = "length" | "sequence";
-type RunViewDirection = "horizontal" | "vertical" | "both";
+type Tool = "quick" | "built" | "open" | "erase";
 type Drag =
   | { kind: "paint"; target: CellValue; lastCell: Point }
-  | { kind: "pan"; start: Point; offset: Point }
-  | { kind: "select"; start: Point; end: Point };
+  | { kind: "pan"; start: Point; offset: Point };
 
 const CELL_SIZE = 32;
-
-function fractionValue(value: { n: number; d: number }): number {
-  return value.n / value.d;
-}
 
 function typeAtCell(cell: CellRecord | undefined): CellValue {
   const region = cell?.regions.length === 1 ? cell.regions[0] : undefined;
   return region && isFullRegion(region) ? region.typeId : null;
 }
 
-function drawTag(context: CanvasRenderingContext2D, text: string, centerX: number, centerY: number): void {
+function fractionValue(value: { n: number; d: number }): number {
+  return value.n / value.d;
+}
+
+function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: number, centerY: number, side: "top" | "bottom"): void {
+  const yOffset = side === "top" ? -8 : side === "bottom" ? 8 : 0;
   context.save();
-  context.font = "600 12px Arial, sans-serif";
-  const width = Math.max(22, context.measureText(text).width + 12);
-  const height = 19;
-  context.fillStyle = "rgba(255,255,255,.94)";
-  context.strokeStyle = "rgba(89,105,120,.30)";
+  context.font = "700 12px Arial, sans-serif";
+  const width = Math.max(18, context.measureText(text).width + 8);
+  const height = 14;
+  const y = centerY + yOffset;
+  context.fillStyle = "rgba(255,255,255,.96)";
+  context.strokeStyle = "rgba(74,91,105,.40)";
   context.lineWidth = 1;
   context.beginPath();
-  context.roundRect(centerX - width / 2, centerY - height / 2, width, height, 7);
+  context.roundRect(centerX - width / 2, y - height / 2, width, height, 5);
   context.fill();
   context.stroke();
-  context.fillStyle = "#344758";
+  context.fillStyle = "#263b4b";
   context.textAlign = "center";
   context.textBaseline = "middle";
-  context.fillText(text, centerX, centerY + 0.5);
+  context.fillText(text, centerX, y + 0.5);
   context.restore();
 }
 
@@ -53,27 +53,13 @@ export function App() {
   const [tool, setTool] = useState<Tool>("quick");
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
-  const [selection, setSelection] = useState<RectangleBounds | null>(null);
-  const [runsEnabled, setRunsEnabled] = useState(true);
-  const [runDirection, setRunDirection] = useState<RunViewDirection>("horizontal");
-  const [runMode, setRunMode] = useState<RunMode>("length");
   const [status, setStatus] = useState("לחצו על משבצת כדי להתחיל לצייר");
 
   const camera: Camera = { offsetX: offset.x, offsetY: offset.y, cellSize: CELL_SIZE };
   const cellList = useMemo(() => [...cells.values()], [cells]);
-  const counts = useMemo(() => countByType(cellList), [cellList]);
   const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
-  const selectionMeasure = useMemo(() => {
-    if (!selection) return null;
-    try { return measureRectangle(cellList, selection); }
-    catch { return null; }
-  }, [cellList, selection]);
-  const selectionSummary = useMemo(() => {
-    if (!selection) return null;
-    if (selection.minY === selection.maxY || selection.minX === selection.maxX) return summarizeLine(cellList, selection);
-    return null;
-  }, [cellList, selection]);
+  const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns), [horizontalRuns, verticalRuns]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -142,7 +128,7 @@ export function App() {
           context.fillStyle = type.color;
           context.fillRect(regionLeft, regionTop, regionWidth, regionHeight);
           if (type.pattern === "dots") {
-            context.fillStyle = "rgba(139, 39, 39, .38)";
+            context.fillStyle = "rgba(139, 39, 39, .42)";
             for (let dotY = 8; dotY < regionHeight; dotY += 10) {
               for (let dotX = 8; dotX < regionWidth; dotX += 10) {
                 context.beginPath();
@@ -154,39 +140,6 @@ export function App() {
         }
       }
     }
-
-    if (selection) {
-      const minX = Math.max(startX, Math.min(selection.minX, selection.maxX));
-      const maxX = Math.min(endX, Math.max(selection.minX, selection.maxX));
-      const minY = Math.max(startY, Math.min(selection.minY, selection.maxY));
-      const maxY = Math.min(endY, Math.max(selection.minY, selection.maxY));
-      context.fillStyle = "rgba(242, 202, 93, .20)";
-      context.strokeStyle = "rgba(176, 131, 24, .75)";
-      context.lineWidth = 1.5;
-      for (let y = minY; y <= maxY; y++) {
-        for (let x = minX; x <= maxX; x++) {
-          const left = x * CELL_SIZE + offset.x;
-          const top = y * CELL_SIZE + offset.y;
-          context.fillRect(left, top, CELL_SIZE, CELL_SIZE);
-          context.strokeRect(left + 1, top + 1, CELL_SIZE - 2, CELL_SIZE - 2);
-        }
-      }
-    }
-
-    context.lineWidth = 1;
-    context.strokeStyle = "#d5dce4";
-    context.beginPath();
-    for (let x = startX; x <= endX + 1; x++) {
-      const screenX = x * CELL_SIZE + offset.x;
-      context.moveTo(Math.round(screenX) + 0.5, 0);
-      context.lineTo(Math.round(screenX) + 0.5, canvasSize.height);
-    }
-    for (let y = startY; y <= endY + 1; y++) {
-      const screenY = y * CELL_SIZE + offset.y;
-      context.moveTo(0, Math.round(screenY) + 0.5);
-      context.lineTo(canvasSize.width, Math.round(screenY) + 0.5);
-    }
-    context.stroke();
 
     context.strokeStyle = "#8f9dad";
     context.lineWidth = 1.5;
@@ -203,34 +156,13 @@ export function App() {
     }
     context.stroke();
 
-    const drawRun = (run: (typeof horizontalRuns)[number], direction: RunDirection) => {
-      if (runMode === "length") {
-        const centerX = (direction === "horizontal" ? run.start + run.length / 2 : run.line + 0.5) * CELL_SIZE + offset.x;
-        const centerY = (direction === "horizontal" ? run.line + 0.5 : run.start + run.length / 2) * CELL_SIZE + offset.y;
-        drawTag(context, String(run.length), centerX, centerY);
-        return;
-      }
-      for (let index = 0; index < run.length; index++) {
-        const centerX = (direction === "horizontal" ? run.start + index + 0.5 : run.line + 0.5) * CELL_SIZE + offset.x;
-        const centerY = (direction === "horizontal" ? run.line + 0.5 : run.start + index + 0.5) * CELL_SIZE + offset.y;
-        drawTag(context, String(index + 1), centerX, centerY);
-      }
-    };
-    if (runsEnabled) {
-      if (runDirection !== "vertical") {
-        for (const run of horizontalRuns) {
-          if (run.line < startY || run.line > endY || run.start + run.length < startX || run.start > endX) continue;
-          drawRun(run, "horizontal");
-        }
-      }
-      if (runDirection !== "horizontal") {
-        for (const run of verticalRuns) {
-          if (run.line < startX || run.line > endX || run.start + run.length < startY || run.start > endY) continue;
-          drawRun(run, "vertical");
-        }
-      }
+    for (const label of runLabels) {
+      const centerX = label.centerX * CELL_SIZE + offset.x;
+      const centerY = label.centerY * CELL_SIZE + offset.y;
+      if (centerX < -CELL_SIZE || centerX > canvasSize.width + CELL_SIZE || centerY < -CELL_SIZE || centerY > canvasSize.height + CELL_SIZE) continue;
+      drawRunLabel(context, String(label.length), centerX, centerY, label.side);
     }
-  }, [canvasSize, cells, horizontalRuns, offset, runDirection, runMode, runsEnabled, selection, verticalRuns]);
+  }, [canvasSize, cells, offset, runLabels]);
 
   const localPoint = (event: PointerEvent<HTMLCanvasElement>): Point => {
     const bounds = event.currentTarget.getBoundingClientRect();
@@ -288,18 +220,10 @@ export function App() {
     }
     if (event.button !== 0) return;
     const cell = screenToWorld(point, camera);
-    if (tool === "select") {
-      dragRef.current = { kind: "select", start: cell, end: cell };
-      setSelection({ minX: cell.x, maxX: cell.x, minY: cell.y, maxY: cell.y });
-      event.currentTarget.setPointerCapture(event.pointerId);
-      setStatus("גררו כדי למדוד מלבן");
-      event.preventDefault();
-      return;
-    }
     const current = typeAtCell(cellsRef.current.get(cellKey(cell)));
     const target: CellValue = tool === "quick"
       ? nextQuickType(current)
-      : tool === "erase" ? null : tool === "built" || tool === "open" ? tool : null;
+      : tool === "erase" ? null : tool;
     dragRef.current = { kind: "paint", target, lastCell: cell };
     event.currentTarget.setPointerCapture(event.pointerId);
     setCell(cell, target);
@@ -319,18 +243,12 @@ export function App() {
       return;
     }
     const cell = screenToWorld(point, camera);
-    if (drag.kind === "select") {
-      drag.end = cell;
-      setSelection({ minX: Math.min(drag.start.x, cell.x), maxX: Math.max(drag.start.x, cell.x), minY: Math.min(drag.start.y, cell.y), maxY: Math.max(drag.start.y, cell.y) });
-      return;
-    }
     paintSegment(drag.lastCell, cell, drag.target);
     drag.lastCell = cell;
   };
 
   const endPointer = () => {
     if (dragRef.current?.kind === "pan") setStatus("הלוח הוזז");
-    else if (dragRef.current?.kind === "select") setStatus("המידות חושבו");
     else if (dragRef.current) setStatus("הציור עודכן");
     dragRef.current = null;
   };
@@ -370,9 +288,6 @@ export function App() {
             <button className={`tool-button ${tool === "erase" ? "selected" : ""}`} onClick={() => setTool("erase")} aria-pressed={tool === "erase"}>
               <span className="tool-icon">⌫</span> מחיקה
             </button>
-            <button className={`tool-button ${tool === "select" ? "selected" : ""}`} onClick={() => setTool("select")} aria-pressed={tool === "select"}>
-              <span className="tool-icon">▧</span> מדידת אזור
-            </button>
           </div>
           <div className="toolbar-actions">
             <span className="pan-tip"><kbd>רווח</kbd> + גרירה להזזת הלוח</span>
@@ -385,39 +300,16 @@ export function App() {
             <h2>לוח משבצות</h2>
             <p>משטח ללא גבולות · אפשר לצייר לכל הכיוונים, גם מעבר לראשית הצירים</p>
           </div>
-          <div className="heading-side">
-            <div className="counts" aria-label="כמות משבצות מסומנות">
-              {CELL_TYPES.map((type) => <span key={type.id}>{type.label}: <b>{counts.byType[type.id] ?? 0}</b></span>)}
-            </div>
-            <div className="legend" aria-label="מקרא סוגי משבצות">
-              {CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}
-              <span><i className="legend-swatch empty" />ריק</span>
-            </div>
+          <div className="legend" aria-label="מקרא סוגי משבצות">
+            {CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}
+            <span><i className="legend-swatch empty" />ריק</span>
           </div>
         </div>
 
-        <div className="analysis-bar" aria-label="הגדרות ספירת רצפים">
-          <label className="analysis-toggle"><input type="checkbox" checked={runsEnabled} onChange={(event) => setRunsEnabled(event.target.checked)} /> הצגת רצפים</label>
-          <label>כיוון
-            <select value={runDirection} onChange={(event) => setRunDirection(event.target.value as RunViewDirection)} disabled={!runsEnabled}>
-              <option value="horizontal">אופקי</option>
-              <option value="vertical">אנכי</option>
-              <option value="both">שניהם</option>
-            </select>
-          </label>
-          <label>מספרים
-            <select value={runMode} onChange={(event) => setRunMode(event.target.value as RunMode)} disabled={!runsEnabled}>
-              <option value="length">אורך הרצף</option>
-              <option value="sequence">מספור בכל משבצת</option>
-            </select>
-          </label>
-          <span className="analysis-note">מספרים גאומטריים בלבד</span>
-        </div>
-
-        <div className="canvas-viewport" ref={viewportRef}>
+        <div className="canvas-viewport" ref={viewportRef} style={{ backgroundPosition: `${offset.x}px ${offset.y}px` }}>
           <canvas
             ref={canvasRef}
-            aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות או מודדות. החזקת רווח וגרירה מזיזה את הלוח."
+            aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. החזקת רווח וגרירה מזיזה את הלוח."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={endPointer}
@@ -429,17 +321,8 @@ export function App() {
           {cells.size === 0 && <div className="canvas-hint" aria-hidden="true"><span>＋</span><br />הלוח שלך מתחיל כאן</div>}
         </div>
 
-        <div className={`measurement-panel ${selection ? "has-selection" : ""}`} aria-live="polite">
-          {selection && selectionMeasure ? <>
-            <div className="measure-main"><strong>{selectionMeasure.width} × {selectionMeasure.height}</strong><span>משבצות · שטח {selectionMeasure.area}</span></div>
-            {CELL_TYPES.map((type) => <span className="measure-count" key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}: <b>{selectionMeasure.byType[type.id] ?? 0}</b></span>)}
-            <span className="measure-count"><i className="legend-swatch empty" />ריק: <b>{selectionMeasure.empty}</b></span>
-            {selectionSummary && <div className="line-summary"><span>רצף לפי הסדר</span><strong>{selectionSummary.map((run) => `${run.length} ${run.typeId ? CELL_TYPES.find((type) => type.id === run.typeId)?.label ?? run.typeId : "ריק"}`).join(" · ")}</strong></div>}
-          </> : selection ? <span>האזור גדול מדי להצגת מדידה.</span> : <span>בחרו „מדידת אזור” וגררו על הלוח כדי לראות מידות וספירה.</span>}
-        </div>
-
         <footer className="canvas-footer">
-          <p role="status">{status} · {counts.marked} משבצות מסומנות</p>
+          <p role="status" aria-live="polite">{status}</p>
           <p className="temporary-note">הציור נשמר בזיכרון בלבד בשלב זה. רענון הדפדפן ינקה אותו.</p>
         </footer>
       </section>
