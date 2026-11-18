@@ -648,10 +648,6 @@ export function App() {
       {showLibraryDrawer && <LibraryScreen mode="drawer" onBack={() => setShowLibraryDrawer(false)} onNew={startNewDrawing} onOpen={openGeometry} />}
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
 
-      <footer className="app-footer">
-        <span>מחברת עירובין <b>·</b> סביבת עבודה אישית ללימוד</span>
-        <span className="app-footer-right">מספרי משבצות בלבד · ללא מסקנות הלכתיות</span>
-      </footer>
     </main>
   );
 }
