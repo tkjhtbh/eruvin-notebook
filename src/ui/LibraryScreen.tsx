@@ -4,6 +4,7 @@ import { assignExplanationToCollection, createDiagramLink, deleteCollection, del
 import { CollectionDialog } from "./CollectionDialog";
 import { DiagramPreview } from "./DiagramPreview";
 import { SvgExportButton } from "./SvgExportButton";
+import { DiagramExportActions } from "./DiagramExportActions";
 
 interface Props {
   onBack: () => void;
@@ -192,6 +193,6 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
       <form className="diagram-link-form" onSubmit={(event) => void submitLink(event)}><label>קשר אל<select required value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">בחר הסבר</option>{explanations.filter((item) => item.id !== explanation.id).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><label>מה הקשר? (למשל: אם כך, אז כך)<textarea required rows={2} value={condition} onChange={(event) => setCondition(event.target.value)} /></label>{linkError && <p className="form-error" role="alert">{linkError}</p>}<button type="submit" className="secondary-button" disabled={savingLink || !targetId || !condition.trim()}>{savingLink ? "שומר…" : "צור קישור"}</button></form>
     </section>
     <p className="diagram-view-count">{geometry.cells.length} משבצות</p>
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>סגור</button><SvgExportButton cells={geometry.cells} title={explanation.title} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><button type="button" className="primary-button" onClick={onEdit}>פתח בלוח לעריכה</button></div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>סגור</button><SvgExportButton cells={geometry.cells} title={explanation.title} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><DiagramExportActions cells={geometry.cells} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><button type="button" className="primary-button" onClick={onEdit}>פתח בלוח לעריכה</button></div>
   </section></div>;
 }

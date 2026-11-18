@@ -9,6 +9,7 @@ export interface SvgExportOptions {
   description?: string;
   geometryId?: string;
   geometryVersion?: number;
+  caption?: { title?: string; source?: string };
   cells: CellRecord[];
 }
 
@@ -63,6 +64,7 @@ function metadata(scene: VectorScene, options: SvgExportOptions): string {
     sceneVersion: scene.sceneVersion,
     geometryId: options.geometryId,
     geometryVersion: options.geometryVersion,
+    caption: options.caption,
     cells: options.cells,
   });
 }
@@ -74,10 +76,14 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const title = options.title?.trim() || "תרשים עירובין";
   const description = options.description?.trim() || "תרשים שנוצר מנתוני גאומטריה מובנים במחברת עירובין.";
   const { minX, minY, maxX, maxY } = scene.bounds;
-  const viewMinX = minX - PADDING;
+  const diagramWidth = maxX - minX + PADDING * 2;
+  const diagramHeight = maxY - minY + PADDING * 2;
+  const captions = [options.caption?.title?.trim(), options.caption?.source?.trim()].filter((line): line is string => Boolean(line));
+  const captionWidth = captions.length ? Math.max(...captions.map((line) => line.length * 0.2 + 0.45)) : 0;
+  const viewWidth = Math.max(diagramWidth, captionWidth);
+  const viewHeight = diagramHeight + (captions.length ? 0.12 + captions.length * 0.38 : 0);
+  const viewMinX = (minX + maxX - viewWidth) / 2;
   const viewMinY = minY - PADDING;
-  const viewWidth = maxX - minX + PADDING * 2;
-  const viewHeight = maxY - minY + PADDING * 2;
   if (![viewMinX, viewMinY, viewWidth, viewHeight].every(Number.isFinite) || viewWidth <= 0 || viewHeight <= 0) {
     throw new Error("גבולות התרשים אינם מתאימים לייצוא SVG.");
   }
@@ -87,6 +93,10 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
   const lines = scene.primitives.filter((item): item is VectorLinePrimitive => item.kind === "line");
   const labels = scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label");
+  const captionMarkup = captions.map((line, index) => {
+    const y = maxY + 0.32 + index * 0.38;
+    return `<text x="${formatNumber(viewMinX + viewWidth - 0.08)}" y="${formatNumber(y)}" text-anchor="end" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.22" fill="#222222" direction="rtl" unicode-bidi="isolate">${escapeXml(line)}</text>`;
+  }).join("");
   const metadataText = escapeXml(metadata(scene, options));
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -95,7 +105,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${polygons.map((item) => polygonMarkup(item, style)).join("")}${lines.map(lineMarkup).join("")}${labels.map(labelMarkup).join("")}</g>`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${polygons.map((item) => polygonMarkup(item, style)).join("")}${lines.map(lineMarkup).join("")}${labels.map(labelMarkup).join("")}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }

@@ -45,6 +45,15 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain("<title id=\"title\">ציור &amp; מבחן</title>");
   });
 
+  it("adds title and source only when a caption is explicitly requested", () => {
+    const cells = [fullCell(0, 0, "built")];
+    const withoutCaption = svgFor(cells);
+    expect(withoutCaption).not.toContain("מסכת עירובין");
+    const withCaption = svgFor(cells, { caption: { title: "מסכת עירובין", source: "דף לד" } });
+    expect(withCaption).toContain("מסכת עירובין");
+    expect(withCaption).toContain("דף לד");
+  });
+
   it("caps the physical long side and refuses an empty scene", () => {
     const cells = Array.from({ length: 100 }, (_, x) => fullCell(x, 0, "built"));
     const svg = svgFor(cells);

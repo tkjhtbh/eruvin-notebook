@@ -1,0 +1,126 @@
+import { useEffect, useMemo, useState } from "react";
+import { buildVectorScene } from "../domain/vectorScene";
+import { pngDimensionsForViewBox } from "../domain/pngExport";
+import { makeSvgFilename, renderVectorSceneToSvg, type SvgStyle } from "../domain/vectorSvg";
+import type { CellRecord } from "../domain/model";
+
+interface Props {
+  cells: CellRecord[];
+  title?: string;
+  source?: string;
+  geometryId?: string;
+  geometryVersion?: number;
+}
+
+function viewBoxSize(svg: string): { width: number; height: number } {
+  const value = svg.match(/\bviewBox="([^"]+)"/)?.[1];
+  if (!value) throw new Error("לא ניתן לקרוא את גבולות התרשים.");
+  const values = value.split(/\s+/).map(Number);
+  return { width: values[2]!, height: values[3]! };
+}
+
+function svgToPng(svg: string): Promise<Blob> {
+  const dimensions = pngDimensionsForViewBox(viewBoxSize(svg).width, viewBoxSize(svg).height);
+  const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      URL.revokeObjectURL(svgUrl);
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = dimensions.width;
+        canvas.height = dimensions.height;
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("הדפדפן לא הצליח להכין תמונת PNG.");
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("יצירת תמונת PNG נכשלה.")), "image/png");
+      } catch (error) { reject(error); }
+    };
+    image.onerror = () => { URL.revokeObjectURL(svgUrl); reject(new Error("התרשים לא נטען לצורך יצירת PNG.")); };
+    image.src = svgUrl;
+  });
+}
+
+function downloadPng(blob: Blob, title?: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = makeSvgFilename(title).replace(/\.svg$/i, ".png");
+  anchor.hidden = true;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClose }: Props & { onClose: () => void }) {
+  const [style, setStyle] = useState<SvgStyle>("monochrome");
+  const [includeCaption, setIncludeCaption] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  const scene = useMemo(() => buildVectorScene({ cells }), [cells]);
+  const svg = useMemo(() => renderVectorSceneToSvg(scene, {
+    cells, style, geometryId, geometryVersion,
+    ...(includeCaption ? { caption: { title, source } } : {}),
+  }), [scene, cells, style, geometryId, geometryVersion, includeCaption, title, source]);
+  const [previewUrl, setPreviewUrl] = useState("");
+
+  useEffect(() => {
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [svg]);
+
+  const copyToWord = async () => {
+    setBusy(true);
+    setStatus("מכין תמונה להדבקה…");
+    try {
+      const png = await svgToPng(svg);
+      try {
+        if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("הלוח אינו זמין בדפדפן הזה.");
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+        setStatus("התרשים הועתק. אפשר להדביק אותו במסמך Word.");
+      } catch {
+        downloadPng(png, title);
+        setStatus("הדפדפן חסם העתקה ללוח; הורדתי את התמונה כקובץ PNG. אפשר להוסיף אותה ב-Word דרך הוספה > תמונות.");
+      }
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "הכנת התמונה נכשלה.");
+    } finally { setBusy(false); }
+  };
+
+  const saveSvg = () => {
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = makeSvgFilename(title);
+    anchor.hidden = true;
+    document.body.append(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-export-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-export-title">
+    <div className="dialog-heading"><div><p className="eyebrow">ייצוא תרשים</p><h2 id="diagram-export-title">{title || "ציור מהלוח"}</h2></div><button type="button" className="icon-button" aria-label="סגור חלון ייצוא" onClick={onClose}>×</button></div>
+    <div className="diagram-export-preview">{previewUrl && <img src={previewUrl} alt="תצוגה מקדימה של התרשים לייצוא" />}</div>
+    <fieldset className="export-style-options"><legend>סגנון התרשים</legend>
+      <label><input type="radio" name="export-style" checked={style === "monochrome"} onChange={() => setStyle("monochrome")} /> שחור־לבן לדפוס</label>
+      <label><input type="radio" name="export-style" checked={style === "color"} onChange={() => setStyle("color")} /> צבעוני ללימוד</label>
+    </fieldset>
+    <label className="export-caption-option"><input type="checkbox" checked={includeCaption} onChange={(event) => setIncludeCaption(event.target.checked)} /> לכלול שם ומקור מתחת לתרשים</label>
+    <p className="diagram-export-note">התמונה מוכנה באיכות 300 DPI, עם רקע לבן.</p>
+    {status && <p className="diagram-export-status" role="status" aria-live="polite">{status}</p>}
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={saveSvg}>שמור SVG</button><button type="button" className="secondary-button" onClick={onClose}>סגור</button><button type="button" className="primary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
+  </section></div>;
+}
+
+export function DiagramExportActions(props: Props) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className="secondary-button" onClick={() => setOpen(true)} disabled={props.cells.length === 0}>העתק ל-Word</button>
+    {open && <ExportDialog {...props} onClose={() => setOpen(false)} />}
+  </>;
+}

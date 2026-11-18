@@ -17,6 +17,7 @@ import { createNotebookBackup, importNotebookBackup } from "../storage/backupSto
 import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 import { SvgExportButton } from "./SvgExportButton";
+import { DiagramExportActions } from "./DiagramExportActions";
 
 type Tool = "quick" | "built" | "open" | "erase" | "select";
 interface CellBounds { minX: number; maxX: number; minY: number; maxY: number }
@@ -694,6 +695,7 @@ export function App() {
           </div>
           <div className="canvas-heading-tools">
             <SvgExportButton cells={cellList} geometryVersion={1} onStatus={setStatus} />
+            <DiagramExportActions cells={cellList} geometryVersion={1} />
             <div className="zoom-controls" aria-label="שינוי גודל המשבצות">
               <button type="button" className="zoom-button" aria-label="הקטן משבצות" onClick={() => adjustZoom(-1)} disabled={cellSize <= MIN_CELL_SIZE}>−</button>
               <output aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output>
