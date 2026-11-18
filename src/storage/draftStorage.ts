@@ -1,5 +1,6 @@
 import type { CellRecord } from "../domain/model";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
+import { markNotebookChanged } from "./backupReminder";
 
 const DATABASE_NAME = "eruvin-notebook";
 export const DATABASE_VERSION = 5;
@@ -108,6 +109,7 @@ export async function saveActiveDraft(cells: CellRecord[], context: DraftContext
       transaction.onerror = () => reject(transaction.error ?? new Error("שמירת הטיוטה נכשלה"));
       transaction.onabort = () => reject(transaction.error ?? new Error("שמירת הטיוטה בוטלה"));
     });
+    markNotebookChanged();
   } finally {
     database.close();
   }

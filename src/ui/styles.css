@@ -137,6 +137,12 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .backup-import-label { position: relative; overflow: hidden; display: inline-grid; place-items: center; }
 .backup-import-label input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .backup-status { padding: 10px; background: #f4f7f9; border-radius: 7px; line-height: 1.5; }
+.backup-last-date { color: #687784; font-size: 13px; }
+.backup-reminder { padding: 10px; border-radius: 7px; color: #86551d; background: #fff5e5; font-size: 13px; }
+.backup-header-status { color: #8a959e; font-size: 10px; white-space: nowrap; }
+.backup-header-status.backup-due { color: #975b1b; font-weight: 700; }
+.backup-due-button { border-color: #ddb777; color: #80551e; background: #fff9ed; }
+.backup-due-button:hover { background: #fff1d9; }
 .diagram-links { border-top: 1px solid #e8edf0; padding-top: 12px; margin-top: 14px; }
 .diagram-links h3 { margin: 0 0 9px; font-size: 14px; }
 .diagram-links > p { color: #83909b; font-size: 12px; }
@@ -208,6 +214,7 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
   .pan-tip { font-size: 11px; }
   .legend { gap: 13px; }
   .library-top-actions { gap: 5px; }
+  .backup-header-status { display: none; }
   .library-top-actions button, .library-open-button { padding: 6px 8px; font-size: 11px; }
   .library-heading, .library-card-heading, .explanation-row { align-items: stretch; flex-direction: column; }
   .library-controls { align-items: stretch; flex-direction: column; }

@@ -15,6 +15,7 @@ import { layoutRunLabels } from "./runLabels";
 import { BackupDialog } from "./BackupDialog";
 import { createNotebookBackup, importNotebookBackup } from "../storage/backupStorage";
 import { isTextEntryTarget } from "./keyboard";
+import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 
 type Tool = "quick" | "built" | "open" | "erase" | "select";
 interface CellBounds { minX: number; maxX: number; minY: number; maxY: number }
@@ -90,6 +91,7 @@ export function App() {
   const [showLibrary, setShowLibrary] = useState(false);
   const [showLibraryDrawer, setShowLibraryDrawer] = useState(false);
   const [showBackupDialog, setShowBackupDialog] = useState(false);
+  const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
   const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
@@ -99,6 +101,12 @@ export function App() {
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [cellSize, setCellSize] = useState(DEFAULT_CELL_SIZE);
   const [status, setStatus] = useState("לחצו על משבצת כדי להתחיל לצייר");
+
+  useEffect(() => {
+    const refreshBackupStatus = () => setBackupStatus(getBackupReminderStatus());
+    window.addEventListener("notebook-backup-status-change", refreshBackupStatus);
+    return () => window.removeEventListener("notebook-backup-status-change", refreshBackupStatus);
+  }, []);
 
   const camera: Camera = { offsetX: offset.x, offsetY: offset.y, cellSize };
   const cellList = useMemo(() => [...cells.values()], [cells]);
@@ -385,6 +393,8 @@ export function App() {
     anchor.href = url;
     anchor.download = `מחברת-עירובין-${new Date().toISOString().slice(0, 10)}.json`;
     anchor.click();
+    markBackupCompleted();
+    setBackupStatus(getBackupReminderStatus());
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
@@ -394,6 +404,8 @@ export function App() {
     }
     const backup = importNotebookBackup(JSON.parse(await file.text()) as unknown);
     const imported = await backup;
+    markBackupCompleted(imported.exportedAt);
+    setBackupStatus(getBackupReminderStatus());
     const draft = imported.drafts?.find((item) => item.id === "active-board");
     const next = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
     updateCells(next);
@@ -639,7 +651,8 @@ export function App() {
           <h1>מחברת עירובין</h1>
         </div>
         <div className={`draft-badge save-${saveState}`}><span /> {saveState === "loading" ? "טוען ציור" : saveState === "saving" ? "שומר ציור" : saveState === "error" ? "שגיאה בשמירה" : "הטיוטה נשמרה"}</div>
-        <button className="secondary-button" onClick={() => setShowBackupDialog(true)}>גיבוי והעברה</button>
+        <span className={`backup-header-status ${backupStatus.shouldBackup ? "backup-due" : ""}`}>גיבוי אחרון: {formatBackupDate(backupStatus.lastBackupAt)}</span>
+        <button className={`secondary-button ${backupStatus.shouldBackup ? "backup-due-button" : ""}`} onClick={() => setShowBackupDialog(true)}>{backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"}</button>
         <button className="secondary-button library-open-button" onClick={() => setShowLibraryDrawer(true)}>☷ ספרייה</button>
       </header>
 
@@ -729,7 +742,7 @@ export function App() {
       />}
 
       {showLibraryDrawer && <LibraryScreen mode="drawer" onBack={() => setShowLibraryDrawer(false)} onNew={startNewDrawing} onOpen={openGeometry} />}
-      {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} />}
+      {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
 
       <footer className="app-footer">
         <span>מחברת עירובין <b>·</b> סביבת עבודה אישית ללימוד</span>

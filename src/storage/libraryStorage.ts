@@ -2,6 +2,7 @@ import { canonicalizeGeometry, fingerprintGeometry } from "../domain/geometry";
 import type { CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramTag, PersonalNote } from "../domain/model";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { openNotebookDatabase } from "./draftStorage";
+import { markNotebookChanged } from "./backupReminder";
 
 const GEOMETRIES = "geometries";
 const EXPLANATIONS = "explanations";
@@ -40,7 +41,7 @@ function requestResult<T>(request: IDBRequest<T>): Promise<T> {
 
 function transactionResult(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
+    transaction.oncomplete = () => { markNotebookChanged(); resolve(); };
     transaction.onerror = () => reject(transaction.error ?? new Error("שמירת הספרייה נכשלה"));
     transaction.onabort = () => reject(transaction.error ?? new Error("עדכון הספרייה בוטל"));
   });
