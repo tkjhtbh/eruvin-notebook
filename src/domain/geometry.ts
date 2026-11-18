@@ -267,37 +267,22 @@ export function spansTwoDimensions(cells: readonly CellRecord[]): boolean {
 }
 
 /** Closes a hand-drawn cell path and rasterizes its perimeter; rejects a line or a zero-area loop. */
-export function closeCellLoop(points: readonly Point[]): Point[] | undefined {
-  const distinct = new Set(points.map((point) => `${point.x},${point.y}`));
-  if (distinct.size < 4) return undefined;
-  let twiceArea = 0;
-  for (let index = 0; index < points.length; index++) {
-    const current = points[index]!;
-    const next = points[(index + 1) % points.length]!;
-    twiceArea += current.x * next.y - next.x * current.y;
+export function rectanglePerimeter(start: Point, end: Point): Point[] | undefined {
+  const minX = Math.min(start.x, end.x);
+  const maxX = Math.max(start.x, end.x);
+  const minY = Math.min(start.y, end.y);
+  const maxY = Math.max(start.y, end.y);
+  if (maxX - minX < 1 || maxY - minY < 1) return undefined;
+  const perimeter: Point[] = [];
+  for (let x = minX; x <= maxX; x++) {
+    perimeter.push({ x, y: minY });
+    perimeter.push({ x, y: maxY });
   }
-  if (twiceArea === 0) return undefined;
-
-  const perimeter = new Map<string, Point>();
-  for (let segment = 0; segment < points.length; segment++) {
-    const from = points[segment]!;
-    const to = points[(segment + 1) % points.length]!;
-    let x = from.x;
-    let y = from.y;
-    const dx = Math.abs(to.x - from.x);
-    const sx = from.x < to.x ? 1 : -1;
-    const dy = -Math.abs(to.y - from.y);
-    const sy = from.y < to.y ? 1 : -1;
-    let error = dx + dy;
-    while (true) {
-      perimeter.set(`${x},${y}`, { x, y });
-      if (x === to.x && y === to.y) break;
-      const twiceError = 2 * error;
-      if (twiceError >= dy) { error += dy; x += sx; }
-      if (twiceError <= dx) { error += dx; y += sy; }
-    }
+  for (let y = minY + 1; y < maxY; y++) {
+    perimeter.push({ x: minX, y });
+    perimeter.push({ x: maxX, y });
   }
-  return [...perimeter.values()].sort((left, right) => left.y - right.y || left.x - right.x);
+  return perimeter.sort((left, right) => left.y - right.y || left.x - right.x);
 }
 
 /** Resamples a sparse drawing into new grid dimensions, keeping its upper-left corner anchored. */

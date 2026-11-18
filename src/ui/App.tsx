@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coordinates";
-import { closeCellLoop, computeRuns, findConnectedComponent, isFullRegion, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
+import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -23,7 +23,7 @@ import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 type Tool = "quick" | "erase" | "courtyard";
 type Drag =
   | { kind: "paint"; target: CellValue; lastCell: Point; changes: Map<string, CellChange> }
-  | { kind: "courtyard"; path: Point[] }
+  | { kind: "courtyard"; startCell: Point; currentCell: Point }
   | { kind: "pan"; start: Point; offset: Point };
 
 const DEFAULT_CELL_SIZE = 32;
@@ -71,7 +71,7 @@ export function App() {
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
   const [selectedArea, setSelectedArea] = useState<CellRecord[] | undefined>();
-  const [courtyardPath, setCourtyardPath] = useState<Point[]>([]);
+  const [courtyardBounds, setCourtyardBounds] = useState<{ startCell: Point; currentCell: Point }>();
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -304,20 +304,22 @@ export function App() {
       context.strokeRect(left + 2, top + 2, cellSize - 4, cellSize - 4);
     }
 
-    if (courtyardPath.length > 0) {
+    if (courtyardBounds) {
+      const minX = Math.min(courtyardBounds.startCell.x, courtyardBounds.currentCell.x);
+      const maxX = Math.max(courtyardBounds.startCell.x, courtyardBounds.currentCell.x);
+      const minY = Math.min(courtyardBounds.startCell.y, courtyardBounds.currentCell.y);
+      const maxY = Math.max(courtyardBounds.startCell.y, courtyardBounds.currentCell.y);
+      const left = minX * cellSize + offset.x;
+      const top = minY * cellSize + offset.y;
+      const width = (maxX - minX + 1) * cellSize;
+      const height = (maxY - minY + 1) * cellSize;
       context.save();
+      context.fillStyle = "rgba(191, 107, 34, .13)";
+      context.fillRect(left, top, width, height);
       context.strokeStyle = "#bf6b22";
-      context.lineWidth = Math.max(3, cellSize * 0.12);
-      context.lineCap = "round";
-      context.lineJoin = "round";
-      context.beginPath();
-      courtyardPath.forEach((point, index) => {
-        const x = (point.x + 0.5) * cellSize + offset.x;
-        const y = (point.y + 0.5) * cellSize + offset.y;
-        if (index === 0) context.moveTo(x, y);
-        else context.lineTo(x, y);
-      });
-      context.stroke();
+      context.lineWidth = 3;
+      context.setLineDash([8, 5]);
+      context.strokeRect(left + 1.5, top + 1.5, width - 3, height - 3);
       context.restore();
     }
 
@@ -327,7 +329,7 @@ export function App() {
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, String(label.length), centerX, centerY, label.side);
     }
-  }, [canvasSize, cellSize, cells, courtyardPath, offset, runLabels, selectedArea]);
+  }, [canvasSize, cellSize, cells, courtyardBounds, offset, runLabels, selectedArea]);
 
   const adjustZoom = (direction: -1 | 1) => {
     const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize + direction * CELL_SIZE_STEP));
@@ -443,8 +445,8 @@ export function App() {
     if (event.button !== 0) return;
     const cell = screenToWorld(point, camera);
     if (tool === "courtyard") {
-      dragRef.current = { kind: "courtyard", path: [cell] };
-      setCourtyardPath([cell]);
+      dragRef.current = { kind: "courtyard", startCell: cell, currentCell: cell };
+      setCourtyardBounds({ startCell: cell, currentCell: cell });
       event.currentTarget.setPointerCapture(event.pointerId);
       setStatus("הקיפו את שטח החצר בגרירה; בשחרור ההיקף ייסגר אוטומטית");
       event.preventDefault();
@@ -484,11 +486,8 @@ export function App() {
     }
     const cell = screenToWorld(point, camera);
     if (drag.kind === "courtyard") {
-      const last = drag.path[drag.path.length - 1];
-      if (last && (last.x !== cell.x || last.y !== cell.y)) {
-        drag.path.push(cell);
-        setCourtyardPath([...drag.path]);
-      }
+      drag.currentCell = cell;
+      setCourtyardBounds({ startCell: drag.startCell, currentCell: cell });
       return;
     }
     paintSegment(drag.lastCell, cell, drag.target, drag.changes);
@@ -499,7 +498,7 @@ export function App() {
     const drag = dragRef.current;
     if (drag?.kind === "pan") setStatus("הלוח הוזז");
     else if (drag?.kind === "courtyard") {
-      const perimeter = closeCellLoop(drag.path);
+      const perimeter = rectanglePerimeter(drag.startCell, drag.currentCell);
       if (!perimeter) {
         setStatus("לא זוהה היקף סגור. הקיפו שטח בעל רוחב וגובה ונסו שוב.");
       } else {
@@ -520,7 +519,7 @@ export function App() {
         setTool("quick");
         setStatus(`היקף החצר נוצר (${perimeter.length} משבצות בנוי)`);
       }
-      setCourtyardPath([]);
+      setCourtyardBounds(undefined);
     }
     else if (drag?.kind === "paint") {
       const changes = [...drag.changes.values()].filter((change) => JSON.stringify(change.before) !== JSON.stringify(change.after));

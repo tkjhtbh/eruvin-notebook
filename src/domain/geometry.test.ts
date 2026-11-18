@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalizeGeometry, closeCellLoop, computeRuns, countByType, findConnectedComponent, fingerprintGeometry, measureRectangle, normalizeCellRegions, resizeCellDrawing, spansTwoDimensions, summarizeLine } from "./geometry";
+import { canonicalizeGeometry, computeRuns, countByType, findConnectedComponent, fingerprintGeometry, measureRectangle, normalizeCellRegions, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions, summarizeLine } from "./geometry";
 import { fullCell, type CellRecord, type Fraction, type SubCellRegion } from "./model";
 
 const f = (n: number, d = 1): Fraction => ({ n, d });
@@ -112,18 +112,18 @@ describe("connected cell components", () => {
   });
 });
 
-describe("courtyard perimeter", () => {
-  it("closes a rectangular outline and includes all boundary cells", () => {
-    expect(closeCellLoop([{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 2 }, { x: 0, y: 2 }])).toEqual([
+describe("courtyard rectangle", () => {
+  it("creates only the boundary of the selected rectangle", () => {
+    expect(rectanglePerimeter({ x: 0, y: 0 }, { x: 3, y: 2 })).toEqual([
       { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 },
       { x: 0, y: 1 }, { x: 3, y: 1 },
       { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 }, { x: 3, y: 2 },
     ]);
   });
 
-  it("rejects a line or zero-area path", () => {
-    expect(closeCellLoop([{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }])).toBeUndefined();
-    expect(closeCellLoop([{ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 2, y: 0 }])).toBeUndefined();
+  it("rejects selections without interior area", () => {
+    expect(rectanglePerimeter({ x: 0, y: 0 }, { x: 3, y: 0 })).toBeUndefined();
+    expect(rectanglePerimeter({ x: 2, y: 2 }, { x: 0, y: 0 })).toHaveLength(8);
   });
 });
 
