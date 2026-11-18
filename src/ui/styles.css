@@ -41,6 +41,9 @@ button { font: inherit; }
 .pan-tip { color: #84909b; font-size: 12px; white-space: nowrap; }
 kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe4e8; border-radius: 4px; padding: 1px 5px; }
 .clear-button { color: #9b5d5d; }
+.clear-button:disabled { color: #b7c0c7; cursor: not-allowed; }
+.save-error { color: #a33f3f !important; }
+.save-saving { color: #8d713e !important; }
 .canvas-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 20px 12px; }
 .canvas-heading h2 { font-size: 16px; margin: 0 0 3px; font-weight: 700; }
 .canvas-heading p { color: #8995a0; font-size: 12px; margin: 0; }

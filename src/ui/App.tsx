@@ -3,11 +3,16 @@ import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coordinates";
 import { computeRuns, isFullRegion } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
+import { EMPTY_HISTORY, recordAction, redo, undo, type CellChange, type HistoryState } from "../domain/history";
+import { loadActiveDraft, requestPersistentStorage, saveActiveDraft } from "../storage/draftStorage";
 import { layoutRunLabels } from "./runLabels";
 
-type Tool = "quick" | "built" | "open" | "erase";
+type Tool = "quick" | "built" | "open" | "erase" | "select";
+interface CellBounds { minX: number; maxX: number; minY: number; maxY: number }
 type Drag =
-  | { kind: "paint"; target: CellValue; lastCell: Point }
+  | { kind: "paint"; target: CellValue; lastCell: Point; changes: Map<string, CellChange> }
+  | { kind: "select"; start: Point; end: Point }
+  | { kind: "move"; start: Point; bounds: CellBounds; originals: CellRecord[]; base: Map<string, CellRecord>; lastDelta: Point }
   | { kind: "pan"; start: Point; offset: Point };
 
 const CELL_SIZE = 32;
@@ -19,6 +24,20 @@ function typeAtCell(cell: CellRecord | undefined): CellValue {
 
 function fractionValue(value: { n: number; d: number }): number {
   return value.n / value.d;
+}
+
+function selectionBounds(start: Point, end: Point): CellBounds {
+  return { minX: Math.min(start.x, end.x), maxX: Math.max(start.x, end.x), minY: Math.min(start.y, end.y), maxY: Math.max(start.y, end.y) };
+}
+
+function includes(bounds: CellBounds, point: Point): boolean {
+  return point.x >= bounds.minX && point.x <= bounds.maxX && point.y >= bounds.minY && point.y <= bounds.maxY;
+}
+
+function diffCells(before: Map<string, CellRecord>, after: Map<string, CellRecord>): CellChange[] {
+  const keys = new Set([...before.keys(), ...after.keys()]);
+  return [...keys].map((key) => ({ key, before: before.get(key), after: after.get(key) }))
+    .filter((change) => JSON.stringify(change.before) !== JSON.stringify(change.after));
 }
 
 function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: number, centerY: number, side: "top" | "bottom"): void {
@@ -48,8 +67,13 @@ export function App() {
   const dragRef = useRef<Drag | null>(null);
   const spaceRef = useRef(false);
   const cellsRef = useRef(new Map<string, CellRecord>());
+  const historyRef = useRef<HistoryState>(EMPTY_HISTORY);
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
+  const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
+  const [selection, setSelection] = useState<CellBounds | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
   const [tool, setTool] = useState<Tool>("quick");
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
@@ -60,6 +84,114 @@ export function App() {
   const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
   const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns), [horizontalRuns, verticalRuns]);
+
+  const updateCells = useCallback((next: Map<string, CellRecord>) => {
+    cellsRef.current = next;
+    setCells(next);
+  }, []);
+
+  const commitAction = useCallback((label: string, changes: CellChange[]) => {
+    const next = recordAction(historyRef.current, { label, changes });
+    historyRef.current = next;
+    setHistory(next);
+  }, []);
+
+  const applyHistory = useCallback((direction: "undo" | "redo") => {
+    const result = direction === "undo"
+      ? undo(historyRef.current, cellsRef.current)
+      : redo(historyRef.current, cellsRef.current);
+    historyRef.current = result.history;
+    setHistory(result.history);
+    updateCells(result.cells);
+    setSelection(null);
+    setStatus(direction === "undo" ? "הפעולה בוטלה" : "הפעולה שוחזרה");
+  }, [updateCells]);
+
+  const deleteSelection = useCallback(() => {
+    if (!selection) return;
+    const changes: CellChange[] = [];
+    const next = new Map(cellsRef.current);
+    for (const cell of cellsRef.current.values()) {
+      if (cell.x < selection.minX || cell.x > selection.maxX || cell.y < selection.minY || cell.y > selection.maxY) continue;
+      const key = cellKey({ x: cell.x, y: cell.y });
+      changes.push({ key, before: cell });
+      next.delete(key);
+    }
+    updateCells(next);
+    commitAction("מחיקת אזור", changes);
+    setSelection(null);
+    setStatus("האזור נמחק");
+  }, [commitAction, selection, updateCells]);
+
+  const moveSelection = useCallback((dx: number, dy: number) => {
+    if (!selection || (dx === 0 && dy === 0)) return;
+    const originals = [...cellsRef.current.values()].filter((cell) => cell.x >= selection.minX && cell.x <= selection.maxX && cell.y >= selection.minY && cell.y <= selection.maxY);
+    const selectedKeys = new Set(originals.map((cell) => cellKey({ x: cell.x, y: cell.y })));
+    const moved = originals.map((cell) => ({ ...cell, x: cell.x + dx, y: cell.y + dy }));
+    if (moved.some((cell) => {
+      const key = cellKey({ x: cell.x, y: cell.y });
+      return cellsRef.current.has(key) && !selectedKeys.has(key);
+    })) {
+      setStatus("אי אפשר להזיז: יש משבצות מחוץ לבחירה במיקום החדש");
+      return;
+    }
+    const before = new Map(cellsRef.current);
+    const next = new Map(cellsRef.current);
+    for (const cell of originals) {
+      const key = cellKey({ x: cell.x, y: cell.y });
+      next.delete(key);
+    }
+    for (const cell of moved) {
+      const key = cellKey({ x: cell.x, y: cell.y });
+      next.set(key, cell);
+    }
+    updateCells(next);
+    commitAction("הזזת אזור", diffCells(before, next));
+    setSelection({ minX: selection.minX + dx, maxX: selection.maxX + dx, minY: selection.minY + dy, maxY: selection.maxY + dy });
+    setStatus("האזור הוזז");
+  }, [commitAction, selection, updateCells]);
+
+  useEffect(() => {
+    let active = true;
+    void loadActiveDraft().then((draft) => {
+      if (!active) return;
+      const restored = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
+      updateCells(restored);
+      setLoaded(true);
+      setSaveState("saved");
+      void requestPersistentStorage().catch(() => false);
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setLoaded(true);
+      setSaveState("error");
+      setStatus(error instanceof Error ? error.message : "טעינת הטיוטה נכשלה");
+    });
+    return () => { active = false; };
+  }, [updateCells]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    setSaveState("saving");
+    const timer = window.setTimeout(() => {
+      void saveActiveDraft([...cells.values()]).then(() => setSaveState("saved")).catch((error: unknown) => {
+        setSaveState("error");
+        setStatus(error instanceof Error ? error.message : "שמירת הטיוטה נכשלה");
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [cells, loaded]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    const flush = () => { void saveActiveDraft([...cellsRef.current.values()]); };
+    const onVisibilityChange = () => { if (document.visibilityState === "hidden") flush(); };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [loaded]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -78,6 +210,28 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && key === "z") {
+        event.preventDefault();
+        applyHistory(event.shiftKey ? "redo" : "undo");
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && key === "y") {
+        event.preventDefault();
+        applyHistory("redo");
+        return;
+      }
+      if (event.key === "Delete" && selection) {
+        event.preventDefault();
+        deleteSelection();
+        return;
+      }
+      if (selection && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) {
+        event.preventDefault();
+        const delta = event.key === "ArrowLeft" ? [-1, 0] : event.key === "ArrowRight" ? [1, 0] : event.key === "ArrowUp" ? [0, -1] : [0, 1];
+        moveSelection(delta[0], delta[1]);
+        return;
+      }
       if (event.code === "Space" && !(event.target instanceof HTMLButtonElement)) {
         spaceRef.current = true;
         event.preventDefault();
@@ -95,7 +249,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, []);
+  }, [applyHistory, deleteSelection, moveSelection, selection]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -141,6 +295,18 @@ export function App() {
       }
     }
 
+    if (selection) {
+      const left = selection.minX * CELL_SIZE + offset.x;
+      const top = selection.minY * CELL_SIZE + offset.y;
+      const width = (selection.maxX - selection.minX + 1) * CELL_SIZE;
+      const height = (selection.maxY - selection.minY + 1) * CELL_SIZE;
+      context.fillStyle = "rgba(242, 202, 93, .18)";
+      context.strokeStyle = "#b08318";
+      context.lineWidth = 2;
+      context.fillRect(left, top, width, height);
+      context.strokeRect(left + 1, top + 1, width - 2, height - 2);
+    }
+
     context.strokeStyle = "#8f9dad";
     context.lineWidth = 1.5;
     context.beginPath();
@@ -162,25 +328,28 @@ export function App() {
       if (centerX < -CELL_SIZE || centerX > canvasSize.width + CELL_SIZE || centerY < -CELL_SIZE || centerY > canvasSize.height + CELL_SIZE) continue;
       drawRunLabel(context, String(label.length), centerX, centerY, label.side);
     }
-  }, [canvasSize, cells, offset, runLabels]);
+  }, [canvasSize, cells, offset, runLabels, selection]);
 
   const localPoint = (event: PointerEvent<HTMLCanvasElement>): Point => {
     const bounds = event.currentTarget.getBoundingClientRect();
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   };
 
-  const setCell = useCallback((point: Point, value: CellValue) => {
+  const setCell = useCallback((point: Point, value: CellValue, changes: Map<string, CellChange>) => {
     const key = cellKey(point);
-    const current = typeAtCell(cellsRef.current.get(key));
+    const currentRecord = cellsRef.current.get(key);
+    const current = typeAtCell(currentRecord);
     if (current === value) return;
     const next = new Map(cellsRef.current);
-    if (value === null) next.delete(key);
-    else next.set(key, fullCell(point.x, point.y, value));
-    cellsRef.current = next;
-    setCells(next);
-  }, []);
+    const nextRecord = value === null ? undefined : fullCell(point.x, point.y, value);
+    if (nextRecord) next.set(key, nextRecord);
+    else next.delete(key);
+    const existing = changes.get(key);
+    changes.set(key, { key, before: existing ? existing.before : currentRecord, after: nextRecord });
+    updateCells(next);
+  }, [updateCells]);
 
-  const paintSegment = useCallback((from: Point, to: Point, target: CellValue) => {
+  const paintSegment = useCallback((from: Point, to: Point, target: CellValue, changes: Map<string, CellChange>) => {
     const next = new Map(cellsRef.current);
     let changed = false;
     let x = from.x;
@@ -192,10 +361,14 @@ export function App() {
     let error = dx + dy;
     while (true) {
       const key = cellKey({ x, y });
-      const current = typeAtCell(next.get(key));
+      const currentRecord = next.get(key);
+      const current = typeAtCell(currentRecord);
       if (current !== target) {
-        if (target === null) next.delete(key);
-        else next.set(key, fullCell(x, y, target));
+        const nextRecord = target === null ? undefined : fullCell(x, y, target);
+        if (nextRecord) next.set(key, nextRecord);
+        else next.delete(key);
+        const existing = changes.get(key);
+        changes.set(key, { key, before: existing ? existing.before : currentRecord, after: nextRecord });
         changed = true;
       }
       if (x === to.x && y === to.y) break;
@@ -204,12 +377,12 @@ export function App() {
       if (twiceError <= dx) { error += dx; y += sy; }
     }
     if (changed) {
-      cellsRef.current = next;
-      setCells(next);
+      updateCells(next);
     }
-  }, []);
+  }, [updateCells]);
 
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
+    if (!loaded) return;
     const point = localPoint(event);
     if (event.button === 1 || spaceRef.current) {
       dragRef.current = { kind: "pan", start: point, offset };
@@ -220,13 +393,28 @@ export function App() {
     }
     if (event.button !== 0) return;
     const cell = screenToWorld(point, camera);
+    if (tool === "select") {
+      if (selection && includes(selection, cell) && cellsRef.current.has(cellKey(cell))) {
+        const originals = [...cellsRef.current.values()].filter((item) => includes(selection, { x: item.x, y: item.y }));
+        dragRef.current = { kind: "move", start: cell, bounds: selection, originals, base: new Map(cellsRef.current), lastDelta: { x: 0, y: 0 } };
+        setStatus("גררו להזזת האזור הנבחר");
+      } else {
+        dragRef.current = { kind: "select", start: cell, end: cell };
+        setSelection(selectionBounds(cell, cell));
+        setStatus("גררו לבחירת אזור");
+      }
+      event.currentTarget.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
     const current = typeAtCell(cellsRef.current.get(cellKey(cell)));
     const target: CellValue = tool === "quick"
       ? nextQuickType(current)
       : tool === "erase" ? null : tool;
-    dragRef.current = { kind: "paint", target, lastCell: cell };
+    const changes = new Map<string, CellChange>();
+    dragRef.current = { kind: "paint", target, lastCell: cell, changes };
     event.currentTarget.setPointerCapture(event.pointerId);
-    setCell(cell, target);
+    setCell(cell, target, changes);
     setStatus(`ציור משבצת (${cell.x}, ${cell.y})`);
     event.preventDefault();
   };
@@ -243,22 +431,56 @@ export function App() {
       return;
     }
     const cell = screenToWorld(point, camera);
-    paintSegment(drag.lastCell, cell, drag.target);
+    if (drag.kind === "select") {
+      drag.end = cell;
+      setSelection(selectionBounds(drag.start, cell));
+      return;
+    }
+    if (drag.kind === "move") {
+      const dx = cell.x - drag.start.x;
+      const dy = cell.y - drag.start.y;
+      if (dx === drag.lastDelta.x && dy === drag.lastDelta.y) return;
+      const originalKeys = new Set(drag.originals.map((item) => cellKey({ x: item.x, y: item.y })));
+      const moved = drag.originals.map((item) => ({ ...item, x: item.x + dx, y: item.y + dy }));
+      if (moved.some((item) => drag.base.has(cellKey({ x: item.x, y: item.y })) && !originalKeys.has(cellKey({ x: item.x, y: item.y })))) {
+        setStatus("אי אפשר להזיז: יש משבצות במיקום החדש");
+        return;
+      }
+      const next = new Map(drag.base);
+      for (const item of drag.originals) next.delete(cellKey({ x: item.x, y: item.y }));
+      for (const item of moved) next.set(cellKey({ x: item.x, y: item.y }), item);
+      drag.lastDelta = { x: dx, y: dy };
+      updateCells(next);
+      setSelection({ minX: drag.bounds.minX + dx, maxX: drag.bounds.maxX + dx, minY: drag.bounds.minY + dy, maxY: drag.bounds.maxY + dy });
+      return;
+    }
+    paintSegment(drag.lastCell, cell, drag.target, drag.changes);
     drag.lastCell = cell;
   };
 
   const endPointer = () => {
-    if (dragRef.current?.kind === "pan") setStatus("הלוח הוזז");
-    else if (dragRef.current) setStatus("הציור עודכן");
+    const drag = dragRef.current;
+    if (drag?.kind === "pan") setStatus("הלוח הוזז");
+    else if (drag?.kind === "paint") {
+      const changes = [...drag.changes.values()].filter((change) => JSON.stringify(change.before) !== JSON.stringify(change.after));
+      commitAction("ציור", changes);
+      setStatus("הציור עודכן");
+    } else if (drag?.kind === "move") {
+      if (drag.lastDelta.x || drag.lastDelta.y) {
+        commitAction("הזזת אזור", diffCells(drag.base, cellsRef.current));
+      }
+      setStatus("הבחירה עודכנה");
+    } else if (drag?.kind === "select") setStatus("האזור נבחר");
     dragRef.current = null;
   };
 
   const clearBoard = () => {
     if (cellsRef.current.size === 0) return;
-    if (!window.confirm("לנקות את כל הציור הנוכחי? אי אפשר לבטל את הפעולה בשלב הזה.")) return;
+    if (!window.confirm("לנקות את כל הציור הנוכחי? אפשר יהיה לבטל את הפעולה.")) return;
+    const changes = [...cellsRef.current.entries()].map(([key, cell]) => ({ key, before: cell }));
     const empty = new Map<string, CellRecord>();
-    cellsRef.current = empty;
-    setCells(empty);
+    updateCells(empty);
+    commitAction("ניקוי לוח", changes);
     setStatus("הלוח נוקה");
   };
 
@@ -270,7 +492,7 @@ export function App() {
           <p className="eyebrow">סביבת לימוד למסכת עירובין</p>
           <h1>מחברת עירובין</h1>
         </div>
-        <div className="draft-badge"><span /> שלב בנייה · ציור זמני</div>
+        <div className={`draft-badge save-${saveState}`}><span /> {saveState === "loading" ? "טוען ציור" : saveState === "saving" ? "שומר ציור" : saveState === "error" ? "שגיאה בשמירה" : "הטיוטה נשמרה"}</div>
       </header>
 
       <section className="workbench" aria-label="לוח העבודה">
@@ -288,8 +510,14 @@ export function App() {
             <button className={`tool-button ${tool === "erase" ? "selected" : ""}`} onClick={() => setTool("erase")} aria-pressed={tool === "erase"}>
               <span className="tool-icon">⌫</span> מחיקה
             </button>
+            <button className={`tool-button ${tool === "select" ? "selected" : ""}`} onClick={() => setTool("select")} aria-pressed={tool === "select"}>
+              <span className="tool-icon">▧</span> בחירת אזור
+            </button>
           </div>
           <div className="toolbar-actions">
+            <button className="clear-button" onClick={() => applyHistory("undo")} disabled={history.past.length === 0} title="Ctrl+Z">ביטול</button>
+            <button className="clear-button" onClick={() => applyHistory("redo")} disabled={history.future.length === 0} title="Ctrl+Y">ביצוע מחדש</button>
+            {selection && <button className="clear-button" onClick={deleteSelection} title="Delete">מחק אזור</button>}
             <span className="pan-tip"><kbd>רווח</kbd> + גרירה להזזת הלוח</span>
             <button className="clear-button" onClick={clearBoard}>נקה לוח</button>
           </div>
@@ -309,7 +537,7 @@ export function App() {
         <div className="canvas-viewport" ref={viewportRef} style={{ backgroundPosition: `${offset.x}px ${offset.y}px` }}>
           <canvas
             ref={canvasRef}
-            aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. החזקת רווח וגרירה מזיזה את הלוח."
+            aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. בכלי בחירת אזור אפשר לסמן, לגרור ולהזיז אזור. החזקת רווח וגרירה מזיזה את הלוח."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={endPointer}
@@ -323,7 +551,7 @@ export function App() {
 
         <footer className="canvas-footer">
           <p role="status" aria-live="polite">{status}</p>
-          <p className="temporary-note">הציור נשמר בזיכרון בלבד בשלב זה. רענון הדפדפן ינקה אותו.</p>
+          <p className={`temporary-note save-${saveState}`}>{saveState === "loading" ? "טוען את הציור האחרון…" : saveState === "saving" ? "שומר את הציור…" : saveState === "error" ? "השמירה נכשלה — בדוק את הגדרות האחסון בדפדפן" : "הציור נשמר אוטומטית במחשב הזה"}</p>
         </footer>
       </section>
 
