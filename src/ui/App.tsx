@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coordinates";
-import { computeRuns, isFullRegion } from "../domain/geometry";
+import { computeRuns, findConnectedComponent, isFullRegion, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -68,6 +68,7 @@ export function App() {
   const historyRef = useRef<HistoryState>(EMPTY_HISTORY);
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
+  const [selectedArea, setSelectedArea] = useState<CellRecord[] | undefined>();
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -116,8 +117,28 @@ export function App() {
     historyRef.current = result.history;
     setHistory(result.history);
     updateCells(result.cells);
+    setSelectedArea(undefined);
     setStatus(direction === "undo" ? "הפעולה בוטלה" : "הפעולה שוחזרה");
   }, [updateCells]);
+
+  const deleteSelectedArea = useCallback(() => {
+    if (!selectedArea) return;
+    const next = new Map(cellsRef.current);
+    const changes: CellChange[] = [];
+    for (const selectedCell of selectedArea) {
+      const key = cellKey({ x: selectedCell.x, y: selectedCell.y });
+      const before = next.get(key);
+      if (!before) continue;
+      changes.push({ key, before });
+      next.delete(key);
+    }
+    if (changes.length > 0) {
+      updateCells(next);
+      commitAction("מחיקת שטח", changes);
+    }
+    setSelectedArea(undefined);
+    setStatus(`השטח נמחק (${changes.length} משבצות)`);
+  }, [commitAction, selectedArea, updateCells]);
 
   useEffect(() => {
     let active = true;
@@ -193,6 +214,17 @@ export function App() {
         applyHistory("redo");
         return;
       }
+      if (event.key === "Delete" && selectedArea) {
+        event.preventDefault();
+        deleteSelectedArea();
+        return;
+      }
+      if (event.key === "Escape" && selectedArea) {
+        event.preventDefault();
+        setSelectedArea(undefined);
+        setStatus("בחירת השטח בוטלה");
+        return;
+      }
       if (event.code === "Space" && !(target instanceof HTMLButtonElement)) {
         spaceRef.current = true;
         event.preventDefault();
@@ -210,7 +242,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, showLibrary]);
+  }, [applyHistory, deleteSelectedArea, selectedArea, showLibrary]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -258,13 +290,23 @@ export function App() {
       }
     }
 
+    for (const selectedCell of selectedArea ?? []) {
+      const left = selectedCell.x * cellSize + offset.x;
+      const top = selectedCell.y * cellSize + offset.y;
+      context.fillStyle = "rgba(255, 193, 7, .24)";
+      context.fillRect(left + 1, top + 1, cellSize - 2, cellSize - 2);
+      context.strokeStyle = "#a66a00";
+      context.lineWidth = 2;
+      context.strokeRect(left + 2, top + 2, cellSize - 4, cellSize - 4);
+    }
+
     for (const label of runLabels) {
       const centerX = label.centerX * cellSize + offset.x;
       const centerY = label.centerY * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, String(label.length), centerX, centerY, label.side);
     }
-  }, [canvasSize, cellSize, cells, offset, runLabels]);
+  }, [canvasSize, cellSize, cells, offset, runLabels, selectedArea]);
 
   const adjustZoom = (direction: -1 | 1) => {
     const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize + direction * CELL_SIZE_STEP));
@@ -379,6 +421,17 @@ export function App() {
     }
     if (event.button !== 0) return;
     const cell = screenToWorld(point, camera);
+    const isInsideSelectedArea = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
+    if (tool === "erase" && !isInsideSelectedArea) {
+      const component = findConnectedComponent(cellsRef.current.values(), cell.x, cell.y);
+      if (spansTwoDimensions(component)) {
+        setSelectedArea(component);
+        setStatus(`נבחר שטח בן ${component.length} משבצות למחיקה. לחץ על „מחק שטח” או בחר משבצת למחיקה בנפרד.`);
+        event.preventDefault();
+        return;
+      }
+    }
+    if (selectedArea && !isInsideSelectedArea) setSelectedArea(undefined);
     const current = typeAtCell(cellsRef.current.get(cellKey(cell)));
     const target: CellValue = tool === "quick"
       ? nextQuickType(current)
@@ -424,6 +477,7 @@ export function App() {
     const changes = [...cellsRef.current.entries()].map(([key, cell]) => ({ key, before: cell }));
     const empty = new Map<string, CellRecord>();
     updateCells(empty);
+    setSelectedArea(undefined);
     setDraftContext({});
     commitAction("ניקוי לוח", changes);
     setStatus("הלוח נוקה");
@@ -467,6 +521,7 @@ export function App() {
     if (currentHasUnsavedDrawing && !window.confirm("להחליף את הטיוטה הפעילה? ציורים שכבר נשמרו בספרייה יישארו שם.")) return false;
     const next = new Map(geometry.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
     updateCells(next);
+    setSelectedArea(undefined);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id } : {});
@@ -482,6 +537,7 @@ export function App() {
   const startNewDrawing = () => {
     if (cellsRef.current.size > 0 && !window.confirm("להתחיל ציור חדש? הטיוטה הפעילה תוחלף; ציורים שכבר נשמרו בספרייה יישארו שם.")) return;
     updateCells(new Map());
+    setSelectedArea(undefined);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setDraftContext({});
@@ -529,6 +585,10 @@ export function App() {
             </button>
           </div>
           <div className="toolbar-actions">
+            {selectedArea && <>
+              <button className="primary-button" onClick={deleteSelectedArea}>מחק שטח ({selectedArea.length})</button>
+              <button className="clear-button" onClick={() => { setSelectedArea(undefined); setStatus("בחירת השטח בוטלה"); }}>ביטול בחירה</button>
+            </>}
             <button className="clear-button" onClick={() => applyHistory("undo")} disabled={history.past.length === 0} title="Ctrl+Z">ביטול</button>
             <button className="clear-button" onClick={() => applyHistory("redo")} disabled={history.future.length === 0} title="Ctrl+Y">ביצוע מחדש</button>
             <button className="primary-button" onClick={() => void openExplanationDialog()}>שמור בספרייה</button>

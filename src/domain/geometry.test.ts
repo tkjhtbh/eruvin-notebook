@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalizeGeometry, computeRuns, countByType, fingerprintGeometry, measureRectangle, normalizeCellRegions, summarizeLine } from "./geometry";
+import { canonicalizeGeometry, computeRuns, countByType, findConnectedComponent, fingerprintGeometry, measureRectangle, normalizeCellRegions, spansTwoDimensions, summarizeLine } from "./geometry";
 import { fullCell, type CellRecord, type Fraction, type SubCellRegion } from "./model";
 
 const f = (n: number, d = 1): Fraction => ({ n, d });
@@ -87,6 +87,28 @@ describe("canonical cell regions", () => {
       }
       expect(normalizeCellRegions(fine)).toEqual(normalizeCellRegions(rowRuns));
     }
+  });
+});
+
+describe("connected cell components", () => {
+  it("finds same-type cells connected by edges and ignores other types or diagonal contact", () => {
+    const cells = [
+      fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(1, 1, "built"),
+      fullCell(2, 1, "open"), fullCell(0, 2, "built"),
+    ];
+    expect(findConnectedComponent(cells, 0, 0).map(({ x, y }) => `${x},${y}`)).toEqual(["0,0", "1,0", "1,1"]);
+  });
+
+  it("returns an empty component for an unmarked or subdivided starting cell", () => {
+    expect(findConnectedComponent([], 0, 0)).toEqual([]);
+    expect(findConnectedComponent([{ x: 0, y: 0, regions: [
+      region(f(0), f(1, 2), f(0), f(1)), region(f(1, 2), f(1), f(0), f(1), "open"),
+    ] }], 0, 0)).toEqual([]);
+  });
+
+  it("recognizes only components that span more than one row and column", () => {
+    expect(spansTwoDimensions([fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(1, 1, "built")])).toBe(true);
+    expect(spansTwoDimensions([fullCell(0, 0, "built"), fullCell(1, 0, "built")])).toBe(false);
   });
 });
 

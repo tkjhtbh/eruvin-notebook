@@ -224,6 +224,47 @@ export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection
   return runs;
 }
 
+/** Returns a 4-neighbor component of whole cells that share one semantic type. */
+export function findConnectedComponent(cells: Iterable<CellRecord>, startX: number, startY: number): CellRecord[] {
+  const byPosition = new Map<string, CellRecord>();
+  for (const cell of cells) byPosition.set(`${cell.x},${cell.y}`, cell);
+  const start = byPosition.get(`${startX},${startY}`);
+  const startRegion = start?.regions.length === 1 && isFullRegion(start.regions[0]!) ? start.regions[0] : undefined;
+  if (!start || !startRegion) return [];
+
+  const component: CellRecord[] = [];
+  const visited = new Set<string>();
+  const pending: Array<{ x: number; y: number }> = [{ x: startX, y: startY }];
+  while (pending.length > 0) {
+    const point = pending.pop()!;
+    const pointKey = `${point.x},${point.y}`;
+    if (visited.has(pointKey)) continue;
+    visited.add(pointKey);
+    const cell = byPosition.get(pointKey);
+    const region = cell?.regions.length === 1 && isFullRegion(cell.regions[0]!) ? cell.regions[0] : undefined;
+    if (!cell || region?.typeId !== startRegion.typeId) continue;
+    component.push(cell);
+    pending.push(
+      { x: point.x - 1, y: point.y }, { x: point.x + 1, y: point.y },
+      { x: point.x, y: point.y - 1 }, { x: point.x, y: point.y + 1 },
+    );
+  }
+  return component.sort((left, right) => left.y - right.y || left.x - right.x);
+}
+
+export function spansTwoDimensions(cells: readonly CellRecord[]): boolean {
+  if (cells.length < 3) return false;
+  let minX = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const cell of cells) {
+    minX = Math.min(minX, cell.x); maxX = Math.max(maxX, cell.x);
+    minY = Math.min(minY, cell.y); maxY = Math.max(maxY, cell.y);
+  }
+  return minX < maxX && minY < maxY;
+}
+
 export interface RectangleBounds { minX: number; maxX: number; minY: number; maxY: number; }
 export interface RectangleMeasurement extends CellCounts {
   width: number;
