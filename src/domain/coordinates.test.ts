@@ -1,9 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { screenToWorld, worldToScreen, type Camera } from "./coordinates";
+import { chooseDragDirection, constrainCellToDragDirection, screenToWorld, worldToScreen, type Camera } from "./coordinates";
 
 const camera: Camera = { offsetX: 400, offsetY: 250, cellSize: 32 };
 
 describe("world/screen coordinates", () => {
+  it("locks near-horizontal and near-vertical motion, while preserving clear diagonals", () => {
+    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 160, y: 40 }, 32)).toBe("horizontal");
+    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 40, y: 160 }, 32)).toBe("vertical");
+    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 120, y: 120 }, 32)).toBe("free");
+    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 8, y: 7 }, 32)).toBeUndefined();
+  });
+
+  it("constrains cells to the chosen stroke axis", () => {
+    expect(constrainCellToDragDirection({ x: 2, y: 3 }, { x: 8, y: 7 }, "horizontal")).toEqual({ x: 8, y: 3 });
+    expect(constrainCellToDragDirection({ x: 2, y: 3 }, { x: 8, y: 7 }, "vertical")).toEqual({ x: 2, y: 7 });
+  });
+
   it("round trips positive and negative world cell origins", () => {
     for (const point of [{ x: 0, y: 0 }, { x: 8, y: 5 }, { x: -12, y: -7 }]) {
       expect(screenToWorld(worldToScreen(point, camera), camera)).toEqual(point);

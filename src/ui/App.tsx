@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
-import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coordinates";
+import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
 import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
@@ -22,7 +22,7 @@ import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 
 type Tool = "quick" | "erase" | "courtyard";
 type Drag =
-  | { kind: "paint"; target: CellValue; lastCell: Point; changes: Map<string, CellChange> }
+  | { kind: "paint"; target: CellValue; lastCell: Point; startCell: Point; startPoint: Point; direction?: DragDirection; changes: Map<string, CellChange> }
   | { kind: "courtyard"; startCell: Point; currentCell: Point }
   | { kind: "pan"; start: Point; offset: Point };
 
@@ -466,7 +466,7 @@ export function App() {
     const current = typeAtCell(cellsRef.current.get(cellKey(cell)));
     const target: CellValue = tool === "erase" ? null : nextQuickType(current);
     const changes = new Map<string, CellChange>();
-    dragRef.current = { kind: "paint", target, lastCell: cell, changes };
+    dragRef.current = { kind: "paint", target, lastCell: cell, startCell: cell, startPoint: point, changes };
     event.currentTarget.setPointerCapture(event.pointerId);
     setCell(cell, target, changes);
     setStatus(`ציור משבצת (${cell.x}, ${cell.y})`);
@@ -484,12 +484,17 @@ export function App() {
       });
       return;
     }
-    const cell = screenToWorld(point, camera);
     if (drag.kind === "courtyard") {
+      const cell = screenToWorld(point, camera);
       drag.currentCell = cell;
       setCourtyardBounds({ startCell: drag.startCell, currentCell: cell });
       return;
     }
+    const pointerCell = screenToWorld(point, camera);
+    drag.direction ??= chooseDragDirection(drag.startPoint, point, cellSize);
+    const cell = drag.direction
+      ? constrainCellToDragDirection(drag.startCell, pointerCell, drag.direction)
+      : drag.startCell;
     paintSegment(drag.lastCell, cell, drag.target, drag.changes);
     drag.lastCell = cell;
   };
@@ -712,7 +717,7 @@ export function App() {
             aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. החזקת רווח וגרירה מזיזה את הלוח."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={endPointer}
+            onPointerUp={(event) => { onPointerMove(event); endPointer(); }}
             onPointerCancel={endPointer}
             onContextMenu={(event) => event.preventDefault()}
           />
