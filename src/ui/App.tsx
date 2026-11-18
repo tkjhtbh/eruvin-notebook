@@ -344,21 +344,6 @@ export function App() {
       context.strokeRect(left + 1, top + 1, width - 2, height - 2);
     }
 
-    context.strokeStyle = "#8f9dad";
-    context.lineWidth = 1.5;
-    context.beginPath();
-    const axisX = offset.x + 0.5;
-    const axisY = offset.y + 0.5;
-    if (axisX >= 0 && axisX <= canvasSize.width) {
-      context.moveTo(axisX, 0);
-      context.lineTo(axisX, canvasSize.height);
-    }
-    if (axisY >= 0 && axisY <= canvasSize.height) {
-      context.moveTo(0, axisY);
-      context.lineTo(canvasSize.width, axisY);
-    }
-    context.stroke();
-
     for (const label of runLabels) {
       const centerX = label.centerX * cellSize + offset.x;
       const centerY = label.centerY * cellSize + offset.y;
@@ -691,7 +676,7 @@ export function App() {
         <div className="canvas-heading">
           <div>
             <h2>לוח משבצות</h2>
-            <p>משטח ללא גבולות · אפשר לצייר לכל הכיוונים, גם מעבר לראשית הצירים</p>
+            <p>משטח ללא גבולות · אפשר לצייר לכל הכיוונים</p>
           </div>
           <div className="canvas-heading-tools">
             <SvgExportButton cells={cellList} geometryVersion={1} onStatus={setStatus} />
@@ -719,8 +704,6 @@ export function App() {
             onPointerCancel={endPointer}
             onContextMenu={(event) => event.preventDefault()}
           />
-          {offset.x >= 0 && offset.x < canvasSize.width && offset.y >= 0 && offset.y < canvasSize.height &&
-            <div className="origin-label" style={{ left: `${offset.x + 7}px`, top: `${offset.y + 4}px` }} aria-hidden="true">ראשית הצירים</div>}
           {cells.size === 0 && <div className="canvas-hint" aria-hidden="true"><span>＋</span><br />הלוח שלך מתחיל כאן</div>}
         </div>
 
