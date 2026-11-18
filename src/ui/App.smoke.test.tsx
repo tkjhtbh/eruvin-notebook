@@ -11,7 +11,7 @@ describe("application smoke test", () => {
     expect(page).toContain("החלפה מהירה");
     expect(page).toContain("נקה לוח");
     expect(page).toContain("שמור SVG");
-    expect(page).toContain("העתק ל-Word");
+    expect(page).toContain("ייצוא ציור");
     expect(page).toContain("canvas");
   });
 });

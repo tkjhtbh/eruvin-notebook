@@ -134,7 +134,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
       printWindow.document.open();
       printWindow.document.write(buildPdfPrintHtml(svg, title));
       printWindow.document.close();
-      setStatus("נפתח חלון הדפסה עם התרשים. בחרו בו „שמירה כ-PDF”.");
+      setStatus("נפתח חלון הדפסה עם התרשים. כדי לשמור קובץ, בחרו „שמירה כ-PDF”.");
     } catch {
       printWindow.close();
       setStatus("פתיחת חלון ה-PDF נכשלה. נסו שוב מתוך לחיצה על הכפתור.");
@@ -153,16 +153,16 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
       <label><input type="radio" name="export-background" checked={pngBackground === "white"} onChange={() => setPngBackground("white")} /> לבן (מומלץ ל-Word ולהדפסה)</label>
       <label><input type="radio" name="export-background" checked={pngBackground === "transparent"} onChange={() => setPngBackground("transparent")} /> שקוף</label>
     </fieldset>
-    <p className="diagram-export-note">התמונה מוכנה באיכות 300 DPI לפי 150 מ״מ לאורך הצלע הארוכה. העתקה ל-Word תמיד משתמשת ברקע לבן.</p>
+    <p className="diagram-export-note">PNG מוכן באיכות 300 DPI לפי 150 מ״מ לאורך הצלע הארוכה. להפקת PDF לחצו „ייצוא PDF”, ובחלון ההדפסה בחרו „שמירה כ-PDF”. העתקה ל-Word תמיד משתמשת ברקע לבן.</p>
     {status && <p className="diagram-export-status" role="status" aria-live="polite">{status}</p>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="secondary-button" onClick={savePdf} disabled={busy}>הדפס / שמור PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="primary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="primary-button" onClick={savePdf} disabled={busy}>ייצוא PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="secondary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
   </section></div>;
 }
 
 export function DiagramExportActions(props: Props) {
   const [open, setOpen] = useState(false);
   return <>
-    <button type="button" className="secondary-button" onClick={() => setOpen(true)} disabled={props.cells.length === 0}>העתק ל-Word</button>
+    <button type="button" className="secondary-button" onClick={() => setOpen(true)} disabled={props.cells.length === 0}>ייצוא ציור</button>
     {open && <ExportDialog {...props} onClose={() => setOpen(false)} />}
   </>;
 }
