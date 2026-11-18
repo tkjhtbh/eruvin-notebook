@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
 import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
@@ -19,6 +19,8 @@ import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "
 import { SvgExportButton } from "./SvgExportButton";
 import { DiagramExportActions } from "./DiagramExportActions";
 import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
+import { SubdivisionDialog } from "./SubdivisionDialog";
+import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
 
 type Tool = "quick" | "erase" | "courtyard";
 type Drag =
@@ -82,6 +84,8 @@ export function App() {
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
   const [resizeDimensions, setResizeDimensions] = useState<{ width: number; height: number }>();
+  const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; left: number; top: number }>();
+  const [subdivisionCell, setSubdivisionCell] = useState<Point>();
   const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
   const [duplicateGeometry, setDuplicateGeometry] = useState<DiagramGeometry>();
@@ -386,11 +390,33 @@ export function App() {
     return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   };
 
+  const onCanvasContextMenu = (event: MouseEvent<HTMLCanvasElement>) => {
+    event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const cell = screenToWorld({ x: event.clientX - bounds.left, y: event.clientY - bounds.top }, camera);
+    setCellContextMenu({ cell, left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 72) });
+  };
+
+  const applySubdivision = (parts: number, builtParts: number, axis: SplitAxis, position: BuiltPosition) => {
+    if (!subdivisionCell) return;
+    const { x, y } = subdivisionCell;
+    const key = cellKey(subdivisionCell);
+    const before = cellsRef.current.get(key);
+    const after = createSplitCell(x, y, parts, builtParts, axis, position);
+    if (JSON.stringify(before) !== JSON.stringify(after)) {
+      const next = new Map(cellsRef.current);
+      next.set(key, after);
+      updateCells(next);
+      commitAction("חלוקת משבצת", [{ key, before, after }]);
+    }
+    setSubdivisionCell(undefined);
+  };
+
   const setCell = useCallback((point: Point, value: CellValue, changes: Map<string, CellChange>) => {
     const key = cellKey(point);
     const currentRecord = cellsRef.current.get(key);
     const current = typeAtCell(currentRecord);
-    if (current === value) return;
+    if (value === null ? !currentRecord : current === value) return;
     const next = new Map(cellsRef.current);
     const nextRecord = value === null ? undefined : fullCell(point.x, point.y, value);
     if (nextRecord) next.set(key, nextRecord);
@@ -414,7 +440,7 @@ export function App() {
       const key = cellKey({ x, y });
       const currentRecord = next.get(key);
       const current = typeAtCell(currentRecord);
-      if (current !== target) {
+      if (target === null ? Boolean(currentRecord) : current !== target) {
         const nextRecord = target === null ? undefined : fullCell(x, y, target);
         if (nextRecord) next.set(key, nextRecord);
         else next.delete(key);
@@ -719,7 +745,7 @@ export function App() {
             onPointerMove={onPointerMove}
             onPointerUp={(event) => { onPointerMove(event); endPointer(); }}
             onPointerCancel={endPointer}
-            onContextMenu={(event) => event.preventDefault()}
+            onContextMenu={onCanvasContextMenu}
           />
           {cells.size === 0 && <div className="canvas-hint" aria-hidden="true"><span>＋</span><br />הלוח שלך מתחיל כאן</div>}
         </div>
@@ -747,6 +773,18 @@ export function App() {
 
       {showLibraryDrawer && <LibraryScreen mode="drawer" onBack={() => setShowLibraryDrawer(false)} onNew={startNewDrawing} onOpen={openGeometry} />}
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
+      {cellContextMenu && <>
+        <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />
+        <div className="cell-context-menu" role="menu" style={{ left: cellContextMenu.left, top: cellContextMenu.top }}>
+          <button type="button" role="menuitem" onClick={() => { setSubdivisionCell(cellContextMenu.cell); setCellContextMenu(undefined); }}>חלוקת משבצת…</button>
+        </div>
+      </>}
+      {subdivisionCell && <SubdivisionDialog
+        cellX={subdivisionCell.x}
+        cellY={subdivisionCell.y}
+        onClose={() => setSubdivisionCell(undefined)}
+        onApply={applySubdivision}
+      />}
       {resizeDimensions && <ResizeDrawingDialog
         currentWidth={resizeDimensions.width}
         currentHeight={resizeDimensions.height}
