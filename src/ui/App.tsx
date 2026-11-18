@@ -4,12 +4,13 @@ import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coord
 import { computeRuns, isFullRegion } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
+import { DEFAULT_TAGS } from "../domain/tagRegistry";
 import type { ExplanationDefaults } from "./ExplanationDialog";
 import { ExplanationDialog } from "./ExplanationDialog";
 import { LibraryScreen } from "./LibraryScreen";
 import { EMPTY_HISTORY, recordAction, redo, undo, type CellChange, type HistoryState } from "../domain/history";
 import { loadActiveDraft, requestPersistentStorage, saveActiveDraft, type DraftContext } from "../storage/draftStorage";
-import { loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
+import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
 
 type Tool = "quick" | "built" | "open" | "erase" | "select";
@@ -83,6 +84,7 @@ export function App() {
   const [showLibrary, setShowLibrary] = useState(false);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
   const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
+  const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
   const [duplicateGeometry, setDuplicateGeometry] = useState<DiagramGeometry>();
   const [tool, setTool] = useState<Tool>("quick");
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
@@ -499,21 +501,33 @@ export function App() {
 
   const openExplanationDialog = async () => {
     setDuplicateGeometry(undefined);
-    if (!draftContext.explanationId) {
-      setExplanationDefaults(undefined);
-      setShowExplanationDialog(true);
-      return;
-    }
     try {
       const library = await loadLibrary();
-      setExplanationDefaults({
-        explanation: library.explanations.find((item) => item.id === draftContext.explanationId),
-        personalNote: library.notes.find((note) => note.explanationId === draftContext.explanationId)?.content,
-      });
+      setAvailableTags([...DEFAULT_TAGS, ...library.customTags.map((tag) => tag.title)]);
+      setExplanationDefaults(draftContext.explanationId ? {
+          explanation: library.explanations.find((item) => item.id === draftContext.explanationId),
+          personalNote: library.notes.find((note) => note.explanationId === draftContext.explanationId)?.content,
+        } : undefined);
       setShowExplanationDialog(true);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "טעינת פרטי ההסבר נכשלה");
     }
+  };
+
+  const openNewExplanationForGeometry = async () => {
+    try {
+      const library = await loadLibrary();
+      setAvailableTags([...DEFAULT_TAGS, ...library.customTags.map((tag) => tag.title)]);
+      setExplanationDefaults(undefined);
+      setDuplicateGeometry(undefined);
+      setShowExplanationDialog(true);
+    } catch (error) { setStatus(error instanceof Error ? error.message : "טעינת התגיות נכשלה"); }
+  };
+
+  const createCustomTag = async (title: string): Promise<string> => {
+    const tag = await addCustomTag(title);
+    setAvailableTags((current) => [...new Set([...current, tag.title])]);
+    return tag.title;
   };
 
   const saveToLibrary = async (input: ExplanationInput, duplicateAction?: "attach") => {
@@ -564,9 +578,7 @@ export function App() {
     onClone={(geometry) => openGeometry(geometry)}
     onAddExplanation={(geometry) => {
       if (openGeometry(geometry, undefined, true)) {
-        setExplanationDefaults(undefined);
-        setDuplicateGeometry(undefined);
-        setShowExplanationDialog(true);
+        void openNewExplanationForGeometry();
       }
     }}
   />;
@@ -647,10 +659,12 @@ export function App() {
       {showExplanationDialog && <ExplanationDialog
         key={explanationDefaults?.explanation?.id ?? "new-explanation"}
         defaults={explanationDefaults}
+        tags={availableTags}
         duplicate={duplicateGeometry}
         onCancel={() => { setShowExplanationDialog(false); setDuplicateGeometry(undefined); }}
         onSave={(input) => saveToLibrary(input)}
         onAttachDuplicate={(input) => saveToLibrary(input, "attach")}
+        onAddTag={createCustomTag}
         onOpenDuplicate={() => {
           if (duplicateGeometry && openGeometry(duplicateGeometry)) setShowExplanationDialog(false);
         }}

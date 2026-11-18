@@ -1,21 +1,25 @@
 import { canonicalizeGeometry, fingerprintGeometry } from "../domain/geometry";
-import type { CellRecord, DiagramExplanation, DiagramGeometry, PersonalNote } from "../domain/model";
-import { DATABASE_VERSION } from "./draftStorage";
+import type { CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramTag, PersonalNote } from "../domain/model";
+import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
+import { openNotebookDatabase } from "./draftStorage";
 
-const DATABASE_NAME = "eruvin-notebook";
 const GEOMETRIES = "geometries";
 const EXPLANATIONS = "explanations";
 const NOTES = "personalNotes";
+const COLLECTIONS = "collections";
+const CUSTOM_TAGS = "customTags";
 
 export interface LibraryData {
   geometries: DiagramGeometry[];
   explanations: DiagramExplanation[];
   notes: PersonalNote[];
+  collections: DiagramCollection[];
+  customTags: DiagramTag[];
 }
 
 export interface ExplanationInput {
   title: string;
-  source: DiagramExplanation["source"];
+  source: string;
   tags: string[];
   content: string;
   personalNote: string;
@@ -24,21 +28,6 @@ export interface ExplanationInput {
 export type SaveExplanationResult =
   | { kind: "saved"; explanation: DiagramExplanation; geometry: DiagramGeometry }
   | { kind: "duplicate"; geometry: DiagramGeometry };
-
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-    request.onupgradeneeded = () => {
-      const database = request.result;
-      for (const store of ["drafts", GEOMETRIES, EXPLANATIONS, NOTES]) {
-        if (!database.objectStoreNames.contains(store)) database.createObjectStore(store, { keyPath: "id" });
-      }
-    };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("פתיחת הספרייה נכשלה"));
-    request.onblocked = () => reject(new Error("סגירת לשוניות אחרות דרושה לשדרוג האחסון המקומי"));
-  });
-}
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -56,15 +45,125 @@ function transactionResult(transaction: IDBTransaction): Promise<void> {
 }
 
 export async function loadLibrary(): Promise<LibraryData> {
-  const database = await openDatabase();
+  const database = await openNotebookDatabase();
   try {
-    const transaction = database.transaction([GEOMETRIES, EXPLANATIONS, NOTES], "readonly");
-    const [geometries, explanations, notes] = await Promise.all([
+    const transaction = database.transaction([GEOMETRIES, EXPLANATIONS, NOTES, COLLECTIONS, CUSTOM_TAGS], "readonly");
+    const [geometries, explanations, notes, collections, customTags] = await Promise.all([
       requestResult(transaction.objectStore(GEOMETRIES).getAll() as IDBRequest<DiagramGeometry[]>),
       requestResult(transaction.objectStore(EXPLANATIONS).getAll() as IDBRequest<DiagramExplanation[]>),
       requestResult(transaction.objectStore(NOTES).getAll() as IDBRequest<PersonalNote[]>),
+      requestResult(transaction.objectStore(COLLECTIONS).getAll() as IDBRequest<DiagramCollection[]>),
+      requestResult(transaction.objectStore(CUSTOM_TAGS).getAll() as IDBRequest<DiagramTag[]>),
     ]);
-    return { geometries, explanations, notes };
+    return { geometries, explanations, notes, collections, customTags };
+  } finally {
+    database.close();
+  }
+}
+
+export async function addCustomTag(titleInput: string): Promise<DiagramTag> {
+  const title = titleInput.trim();
+  if (!title) throw new Error("צריך לכתוב שם לתגית.");
+  const id = normalizeTagId(title);
+  if (DEFAULT_TAGS.some((tag) => normalizeTagId(tag) === id)) throw new Error("התגית כבר נמצאת ברשימת ברירת המחדל.");
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(CUSTOM_TAGS, "readwrite");
+    const store = transaction.objectStore(CUSTOM_TAGS);
+    const existing = await requestResult(store.get(id) as IDBRequest<DiagramTag | undefined>);
+    if (existing) throw new Error("התגית הזאת כבר קיימת.");
+    const tag = { id, title, createdAt: new Date().toISOString() } satisfies DiagramTag;
+    store.put(tag);
+    await transactionResult(transaction);
+    return tag;
+  } finally { database.close(); }
+}
+
+export async function saveCollection(input: { title: string; source?: string; description?: string }, collectionId?: string): Promise<DiagramCollection> {
+  const title = input.title.trim();
+  if (!title) throw new Error("צריך לתת שם לאוסף.");
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(COLLECTIONS, "readwrite");
+    const store = transaction.objectStore(COLLECTIONS);
+    const existing = collectionId ? await requestResult(store.get(collectionId) as IDBRequest<DiagramCollection | undefined>) : undefined;
+    if (collectionId && !existing) throw new Error("האוסף נערך במקום אחר או נמחק.");
+    const now = new Date().toISOString();
+    const collection: DiagramCollection = {
+      id: existing?.id ?? crypto.randomUUID(), title,
+      ...(input.source?.trim() ? { source: input.source.trim() } : {}),
+      ...(input.description?.trim() ? { description: input.description.trim() } : {}),
+      createdAt: existing?.createdAt ?? now, updatedAt: now,
+    };
+    store.put(collection);
+    await transactionResult(transaction);
+    return collection;
+  } finally {
+    database.close();
+  }
+}
+
+export async function deleteCollection(collectionId: string): Promise<void> {
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction([COLLECTIONS, EXPLANATIONS], "readwrite");
+    const collectionStore = transaction.objectStore(COLLECTIONS);
+    const explanationStore = transaction.objectStore(EXPLANATIONS);
+    const collection = await requestResult(collectionStore.get(collectionId) as IDBRequest<DiagramCollection | undefined>);
+    if (!collection) return;
+    collectionStore.delete(collectionId);
+    const explanations = await requestResult(explanationStore.getAll() as IDBRequest<DiagramExplanation[]>);
+    for (const explanation of explanations.filter((item) => item.collectionId === collectionId)) {
+      const { collectionId: _collectionId, collectionOrder: _collectionOrder, ...withoutCollection } = explanation;
+      explanationStore.put(withoutCollection);
+    }
+    await transactionResult(transaction);
+  } finally {
+    database.close();
+  }
+}
+
+export async function assignExplanationToCollection(explanationId: string, collectionId?: string): Promise<void> {
+  const database = await openNotebookDatabase();
+  try {
+    const stores = collectionId ? [EXPLANATIONS, COLLECTIONS] : [EXPLANATIONS];
+    const transaction = database.transaction(stores, "readwrite");
+    const explanationStore = transaction.objectStore(EXPLANATIONS);
+    const explanation = await requestResult(explanationStore.get(explanationId) as IDBRequest<DiagramExplanation | undefined>);
+    if (!explanation) throw new Error("ההסבר לא נמצא בספרייה.");
+    if (collectionId) {
+      const collection = await requestResult(transaction.objectStore(COLLECTIONS).get(collectionId) as IDBRequest<DiagramCollection | undefined>);
+      if (!collection) throw new Error("האוסף לא נמצא.");
+      const explanations = await requestResult(explanationStore.getAll() as IDBRequest<DiagramExplanation[]>);
+      const order = explanations.filter((item) => item.collectionId === collectionId).reduce((max, item) => Math.max(max, item.collectionOrder ?? -1), -1) + 1;
+      explanationStore.put({ ...explanation, collectionId, collectionOrder: order, updatedAt: new Date().toISOString() });
+    } else {
+      const { collectionId: _collectionId, collectionOrder: _collectionOrder, ...withoutCollection } = explanation;
+      explanationStore.put({ ...withoutCollection, updatedAt: new Date().toISOString() });
+    }
+    await transactionResult(transaction);
+  } finally {
+    database.close();
+  }
+}
+
+export async function moveExplanationInCollection(explanationId: string, direction: -1 | 1): Promise<void> {
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(EXPLANATIONS, "readwrite");
+    const store = transaction.objectStore(EXPLANATIONS);
+    const explanations = await requestResult(store.getAll() as IDBRequest<DiagramExplanation[]>);
+    const target = explanations.find((item) => item.id === explanationId);
+    if (!target?.collectionId) throw new Error("ההסבר אינו משויך לאוסף.");
+    const ordered = explanations.filter((item) => item.collectionId === target.collectionId)
+      .sort((left, right) => (left.collectionOrder ?? 0) - (right.collectionOrder ?? 0));
+    const index = ordered.findIndex((item) => item.id === explanationId);
+    const other = ordered[index + direction];
+    if (index < 0 || !other) return;
+    const now = new Date().toISOString();
+    store.put({ ...target, collectionOrder: other.collectionOrder, updatedAt: now });
+    store.put({ ...other, collectionOrder: target.collectionOrder, updatedAt: now });
+    await transactionResult(transaction);
   } finally {
     database.close();
   }
@@ -78,7 +177,7 @@ export async function saveExplanation(
   const fingerprint = await fingerprintGeometry(cells, geometryVersion);
   if (!fingerprint) throw new Error("צריך לצייר לפחות משבצת אחת לפני שמירה לספרייה.");
   const canonical = canonicalizeGeometry(cells, geometryVersion).cells;
-  const database = await openDatabase();
+  const database = await openNotebookDatabase();
   try {
     const check = database.transaction(GEOMETRIES, "readonly");
     const geometries = await requestResult(check.objectStore(GEOMETRIES).getAll() as IDBRequest<DiagramGeometry[]>);
@@ -105,7 +204,7 @@ export async function saveExplanation(
       id: existing?.id ?? crypto.randomUUID(),
       geometryId: targetGeometry.id,
       title: input.title.trim(),
-      source: { ...input.source },
+      source: input.source.trim(),
       tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],
       content: input.content.trim(),
       visibility: "private",
@@ -145,7 +244,7 @@ async function getExplanation(database: IDBDatabase, id: string): Promise<Diagra
 }
 
 export async function deleteExplanation(explanationId: string): Promise<void> {
-  const database = await openDatabase();
+  const database = await openNotebookDatabase();
   try {
     const transaction = database.transaction([GEOMETRIES, EXPLANATIONS, NOTES], "readwrite");
     const explanationStore = transaction.objectStore(EXPLANATIONS);

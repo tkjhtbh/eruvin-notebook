@@ -1,10 +1,11 @@
 import type { CellRecord } from "../domain/model";
+import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 
 const DATABASE_NAME = "eruvin-notebook";
-export const DATABASE_VERSION = 2;
+export const DATABASE_VERSION = 4;
 const DRAFTS_STORE = "drafts";
 const ACTIVE_DRAFT_ID = "active-board";
-const LIBRARY_STORES = ["geometries", "explanations", "personalNotes"] as const;
+const LIBRARY_STORES = ["geometries", "explanations", "personalNotes", "collections", "customTags"] as const;
 
 export interface StoredDraft {
   id: string;
@@ -17,20 +18,58 @@ export interface StoredDraft {
 
 export interface DraftContext { explanationId?: string; baseGeometryId?: string }
 
-function openDatabase(): Promise<IDBDatabase> {
+function legacySource(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (!value || typeof value !== "object") return "";
+  const source = value as Record<string, unknown>;
+  const page = source.daf ? `דף ${String(source.daf)}${source.side === "a" ? " ע״א" : source.side === "b" ? " ע״ב" : ""}` : "";
+  return [source.tractate, source.chapter, page, source.topic].filter((part) => typeof part === "string" && part.trim()).join(" · ");
+}
+
+export function openNotebookDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (!window.indexedDB) {
       reject(new Error("האחסון המקומי אינו זמין בדפדפן הזה"));
       return;
     }
     const request = window.indexedDB.open(DATABASE_NAME, DATABASE_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const database = request.result;
       if (!database.objectStoreNames.contains(DRAFTS_STORE)) {
         database.createObjectStore(DRAFTS_STORE, { keyPath: "id" });
       }
       for (const store of LIBRARY_STORES) {
         if (!database.objectStoreNames.contains(store)) database.createObjectStore(store, { keyPath: "id" });
+      }
+      if ((event as IDBVersionChangeEvent).oldVersion < 4) {
+        const explanationsStore = request.transaction!.objectStore("explanations");
+        const customTagsStore = request.transaction!.objectStore("customTags");
+        const defaults = new Set(DEFAULT_TAGS.map(normalizeTagId));
+        const migratedTags = new Set<string>();
+        const getExplanations = explanationsStore.getAll();
+        getExplanations.onsuccess = () => {
+          for (const raw of getExplanations.result as Array<Record<string, unknown>>) {
+            const previousSource = raw.source;
+            const source = legacySource(previousSource);
+            if (source !== previousSource) explanationsStore.put({ ...raw, source });
+            const tags = Array.isArray(raw.tags) ? raw.tags : [];
+            for (const item of tags) {
+              if (typeof item !== "string" || !item.trim()) continue;
+              const title = item.trim();
+              const id = normalizeTagId(title);
+              if (defaults.has(id) || migratedTags.has(id)) continue;
+              migratedTags.add(id);
+              customTagsStore.put({ id, title, createdAt: new Date().toISOString() });
+            }
+          }
+        };
+        const collectionsStore = request.transaction!.objectStore("collections");
+        const getCollections = collectionsStore.getAll();
+        getCollections.onsuccess = () => {
+          for (const raw of getCollections.result as Array<Record<string, unknown>>) {
+            if (raw.source && typeof raw.source === "object") collectionsStore.put({ ...raw, source: legacySource(raw.source) });
+          }
+        };
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -40,7 +79,7 @@ function openDatabase(): Promise<IDBDatabase> {
 }
 
 export async function loadActiveDraft(): Promise<StoredDraft | undefined> {
-  const database = await openDatabase();
+  const database = await openNotebookDatabase();
   try {
     return await new Promise((resolve, reject) => {
       const transaction = database.transaction(DRAFTS_STORE, "readonly");
@@ -54,7 +93,7 @@ export async function loadActiveDraft(): Promise<StoredDraft | undefined> {
 }
 
 export async function saveActiveDraft(cells: CellRecord[], context: DraftContext = {}): Promise<void> {
-  const database = await openDatabase();
+  const database = await openNotebookDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(DRAFTS_STORE, "readwrite");

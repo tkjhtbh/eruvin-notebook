@@ -1,0 +1,20 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { fullCell } from "../domain/model";
+import type { DiagramGeometry } from "../domain/model";
+import { DiagramPreview } from "./DiagramPreview";
+
+describe("diagram preview", () => {
+  it("renders structured geometry as vector shapes with an accessible label", () => {
+    const geometry: DiagramGeometry = {
+      id: "preview-test", geometryVersion: 1, fingerprint: "test",
+      cells: [fullCell(-2, 3, "built"), fullCell(-1, 3, "open")], createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const markup = renderToStaticMarkup(createElement(DiagramPreview, { geometry }));
+    expect(markup).toContain("<svg");
+    expect(markup).toContain("תצוגה מקדימה של תרשים בן 2 משבצות");
+    expect(markup).toContain("pattern");
+    expect(markup).toContain("#536579");
+  });
+});

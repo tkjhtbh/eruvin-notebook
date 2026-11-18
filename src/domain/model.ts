@@ -31,13 +31,7 @@ export interface DiagramExplanation {
   id: string;
   geometryId: string;
   title: string;
-  source: {
-    tractate?: string;
-    chapter?: string;
-    daf?: number;
-    side?: "a" | "b" | "unknown";
-    topic?: string;
-  };
+  source: string;
   tags: string[];
   content: string;
   visibility: "private" | "shared";
@@ -59,10 +53,16 @@ export interface PersonalNote {
 export interface DiagramCollection {
   id: string;
   title: string;
-  source?: DiagramExplanation["source"];
+  source?: string;
   description?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DiagramTag {
+  id: string;
+  title: string;
+  createdAt: string;
 }
 
 export interface DiagramDraft {
@@ -81,6 +81,7 @@ export interface LibraryBackup {
   geometries: DiagramGeometry[];
   explanations: DiagramExplanation[];
   collections: DiagramCollection[];
+  customTags: DiagramTag[];
   personalNotes: PersonalNote[];
   drafts?: DiagramDraft[];
 }

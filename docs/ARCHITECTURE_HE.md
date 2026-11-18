@@ -59,7 +59,7 @@ export interface DiagramGeometry {
 export interface DiagramCollection {
   id: string;
   title: string;
-  source?: DiagramExplanation["source"];
+  source?: string;
   description?: string;
   createdAt: string;
   updatedAt: string;
@@ -70,11 +70,7 @@ export interface DiagramExplanation {
   id: string;
   geometryId: string;
   title: string;
-  source: {
-    tractate?: string; chapter?: string;
-    daf?: number;              // מספר שלם (ה = 5); מוצג באותיות עבריות (D-022)
-    side?: "a" | "b" | "unknown"; topic?: string;
-  };
+  source: string;              // טקסט מקור חופשי יחיד (D-026)
   tags: string[];
   content: string;           // טקסט ההסבר (ניתן לשיתוף)
   visibility: "private" | "shared";   // בגרסה מקומית תמיד "private"
@@ -83,6 +79,13 @@ export interface DiagramExplanation {
   authorId?: string;
   createdAt: string;         // אינו משתנה בעריכה
   updatedAt: string;         // מתעדכן בכל שמירה
+}
+
+/** תגית אישית שנוספה; תגיות ברירת מחדל מגיעות מקוד התוכנה ואינן נשמרות כאן. */
+export interface DiagramTag {
+  id: string;
+  title: string;
+  createdAt: string;
 }
 
 /** הערה פרטית. לעולם אינה מועלית אוטומטית (D-007, D-009). */
@@ -111,6 +114,7 @@ export interface LibraryBackup {
   geometries: DiagramGeometry[];
   explanations: DiagramExplanation[];
   collections: DiagramCollection[];
+  customTags: DiagramTag[];
   personalNotes: PersonalNote[];
   drafts?: DiagramDraft[];   // כדי שגיבוי לא יאבד עבודה שטרם נשמרה
 }
@@ -210,6 +214,8 @@ export interface LibraryBackup {
 - בשלב 3 נשמרת טיוטה פעילה אחת (`id: "active-board"`) ב-IndexedDB, עם `schemaVersion`, מערך `CellRecord[]` ו-`updatedAt`. הנתונים נשארים גאומטריה מובנית ולא תמונת לוח; שלב 4 יוסיף מאגרים/חנויות נוספים ומיגרציה בלי לשנות את משמעות המשבצות.
 - בשלב 4א IndexedDB עולה לגרסה 2 ונוספות החנויות `geometries`, `explanations`, `personalNotes`. השדרוג מוסיף חנויות בלבד ושומר על הטיוטה משלב 3. שמירת הסבר, שיוכו לגאומטריה והסרת גאומטריה יתבצעו בעסקה אחת; גאומטריה נמחקת רק כשאין לה הסברים.
 - בדיקת כפילות משווה `fingerprint` של גאומטריה קנונית. ציור חדש זהה נשמר על הגאומטריה הקיימת רק לאחר בחירת המשתמש; טקסט הסבר קיים אינו נדרס.
+- בשלב 4ב IndexedDB עולה לגרסה 4 ונוספות החנויות `collections`, `customTags`; המיגרציה ממירה שדות מקור מובנים של גרסה 2 למחרוזת מקור אחת ומשמרת תגיות אישיות קיימות. קשר אוסף נשמר על ההסבר (`collectionId`, `collectionOrder`), לכל היותר אוסף אחד להסבר. מחיקת אוסף מסירה את הקשר מההסברים אך אינה מוחקת אותם. סדר האוסף מתבטא במספרי `collectionOrder`.
+- תצוגה מקדימה בספרייה נוצרת ישירות מגאומטריה סמנטית כרינדור SVG קטן; היא אינה נשמרת ואינה משמשת כמקור נתונים.
 
 שלב 2 מגדיר את הגאומטריה והפונקציות; שלב 3 משתמש בטיוטה לשמירה; שלב 4 מוסיף הסברים ו-commit. מבנה האחסון בשלב 3 חייב לאפשר מיגרציה לשלב 4 בלי אובדן נתונים.
 
@@ -229,6 +235,7 @@ export interface LibraryBackup {
 - IndexedDB למסמכים (טיוטות, גאומטריות, הסברים, הערות); הגדרות ממשק לא חשובות — localStorage.
 - בשלב 3 נוצרת חנות `drafts` עם מפתח ראשי `id`; הטיוטה הפעילה נכתבת אחרי השהיה קצרה בסיום שינוי ונקראת בפתיחת האפליקציה. גרסת DB מתחילה ב-1.
 - שלב 4א מעלה לגרסת DB 2 ומוסיף חנויות עם מזהה ראשי: `geometries`, `explanations`, `personalNotes`. השדרוג מוסיף חנויות בלי למחוק או לדרוס את `drafts`. שינויי שיוך בין הסבר לגאומטריה מתבצעים באותה עסקה. אין תמיכה בגיבוי לקובץ בשלב הזה (שלב 5).
+- שלב 4ב מעלה לגרסת DB 4 ומוסיף את `collections` ו-`customTags`. המיגרציה משמרת טיוטות, גאומטריות והערות וממירה את המקור הישן למחרוזת יחידה בלי לזרוק את תוכנו. תגיות ברירת מחדל הן קבועות בקוד; תגיות מותאמות נשמרות ב-IndexedDB ונכללות בגיבוי.
 - שמירה אוטומטית יעילה: לא על כל תזוזת עכבר ולא קובץ שלם בכל פעם.
 - חיווי "נשמר" רק אחרי שהכתיבה הצליחה.
 - מרחבי אחסון: טיוטות, גאומטריות, הסברים, אוספים, הערות, מרשם סוגים. מיגרציה בין גרסאות היא חלק מהתשתית.
