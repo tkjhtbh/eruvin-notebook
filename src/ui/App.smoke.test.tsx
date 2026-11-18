@@ -10,6 +10,7 @@ describe("application smoke test", () => {
     expect(page).toContain("לוח משבצות");
     expect(page).toContain("החלפה מהירה");
     expect(page).toContain("נקה לוח");
+    expect(page).toContain("שמור SVG");
     expect(page).toContain("canvas");
   });
 });

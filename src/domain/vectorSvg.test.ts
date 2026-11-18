@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { fullCell, type CellRecord, type Fraction, type SubCellRegion } from "./model";
+import { buildVectorScene } from "./vectorScene";
+import { makeSvgFilename, renderVectorSceneToSvg, type SvgExportOptions } from "./vectorSvg";
+
+const f = (n: number, d = 1): Fraction => ({ n, d });
+const region = (xStart: Fraction, xEnd: Fraction, yStart: Fraction, yEnd: Fraction, typeId = "built"): SubCellRegion => ({ xStart, xEnd, yStart, yEnd, typeId });
+
+function svgFor(cells: CellRecord[], options: Omit<SvgExportOptions, "cells"> = {}) {
+  return renderVectorSceneToSvg(buildVectorScene({ cells }), { cells, ...options });
+}
+
+describe("renderVectorSceneToSvg", () => {
+  it("creates a valid standalone SVG with margins and negative world coordinates", () => {
+    const svg = svgFor([fullCell(-3, 2, "built")], { geometryId: "geom-1", geometryVersion: 1 });
+    const document = new DOMParser().parseFromString(svg, "image/svg+xml");
+    expect(document.querySelector("parsererror")).toBeNull();
+    const root = document.documentElement;
+    expect(root.getAttribute("dir")).toBe("rtl");
+    expect(root.getAttribute("viewBox")).toBe("-3.35 1.65 1.7 1.7");
+    expect(root.getAttribute("width")).toBe("10.2mm");
+    expect(document.querySelector("metadata")?.textContent).toContain("geom-1");
+    expect(document.querySelectorAll("polygon")).toHaveLength(1);
+  });
+
+  it("preserves semantic cells and uses monochrome hatch by default", () => {
+    const cells = [{ x: 0, y: 0, regions: [
+      region(f(0), f(1, 2), f(0), f(1), "built"), region(f(1, 2), f(1), f(0), f(1), "open"),
+    ] }];
+    const svg = svgFor(cells);
+    expect(svg).toContain("fill=\"#222222\"");
+    expect(svg).toContain("fill=\"url(#open-hatch)\"");
+    const metadata = JSON.parse(new DOMParser().parseFromString(svg, "image/svg+xml").querySelector("metadata")!.textContent!) as { cells: CellRecord[] };
+    expect(metadata.cells).toEqual(cells);
+    expect(metadata.cells[0]!.regions[0]!.xEnd).toEqual(f(1, 2));
+  });
+
+  it("renders the color profile and run labels without embedding user notes", () => {
+    const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(1, 1, "open")];
+    const svg = svgFor(cells, { style: "color", title: "ציור & מבחן" });
+    expect(svg).toContain("id=\"open-dots\"");
+    expect(svg).toContain("&amp;");
+    expect(svg).toContain("dimension-label");
+    expect(svg).not.toContain("הערה אישית");
+    expect(svg).toContain("<title id=\"title\">ציור &amp; מבחן</title>");
+  });
+
+  it("caps the physical long side and refuses an empty scene", () => {
+    const cells = Array.from({ length: 100 }, (_, x) => fullCell(x, 0, "built"));
+    const svg = svgFor(cells);
+    expect(svg).toContain("width=\"160mm\"");
+    expect(() => svgFor([])).toThrow("אין ציור לייצא");
+  });
+
+  it("sanitizes the downloaded filename", () => {
+    expect(makeSvgFilename("ציור/א:ב" )).toBe("ציור-א-ב.svg");
+    expect(makeSvgFilename("  ")).toBe("תרשים.svg");
+  });
+});

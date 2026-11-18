@@ -16,6 +16,7 @@ import { BackupDialog } from "./BackupDialog";
 import { createNotebookBackup, importNotebookBackup } from "../storage/backupStorage";
 import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
+import { SvgExportButton } from "./SvgExportButton";
 
 type Tool = "quick" | "built" | "open" | "erase" | "select";
 interface CellBounds { minX: number; maxX: number; minY: number; maxY: number }
@@ -692,6 +693,7 @@ export function App() {
             <p>משטח ללא גבולות · אפשר לצייר לכל הכיוונים, גם מעבר לראשית הצירים</p>
           </div>
           <div className="canvas-heading-tools">
+            <SvgExportButton cells={cellList} geometryVersion={1} onStatus={setStatus} />
             <div className="zoom-controls" aria-label="שינוי גודל המשבצות">
               <button type="button" className="zoom-button" aria-label="הקטן משבצות" onClick={() => adjustZoom(-1)} disabled={cellSize <= MIN_CELL_SIZE}>−</button>
               <output aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output>
