@@ -5,6 +5,10 @@ import { CollectionDialog } from "./CollectionDialog";
 import { DiagramPreview } from "./DiagramPreview";
 import { SvgExportButton } from "./SvgExportButton";
 import { DiagramExportActions } from "./DiagramExportActions";
+import { BatchExportDialog } from "./BatchExportDialog";
+import { buildVectorScene } from "../domain/vectorScene";
+import { renderVectorSceneToSvg } from "../domain/vectorSvg";
+import type { DiagramTableRow } from "../domain/tableExport";
 
 interface Props {
   onBack: () => void;
@@ -27,6 +31,8 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
   const [pendingDelete, setPendingDelete] = useState<DiagramExplanation>();
   const [viewing, setViewing] = useState<{ geometry: DiagramGeometry; explanation: DiagramExplanation }>();
   const [expandedExplanations, setExpandedExplanations] = useState<Set<string>>(() => new Set());
+  const [selectedForExport, setSelectedForExport] = useState<Set<string>>(() => new Set());
+  const [showBatchExport, setShowBatchExport] = useState(false);
   const [collectionFilter, setCollectionFilter] = useState("");
   const [collectionIndex, setCollectionIndex] = useState(0);
   const [showCollectionDialog, setShowCollectionDialog] = useState(false);
@@ -74,6 +80,24 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
     }), [collectionFilter, data]);
   const activeCollectionIndex = Math.min(collectionIndex, Math.max(0, collectionItems.length - 1));
   const activeCollectionItem = collectionItems[activeCollectionIndex];
+  const exportRows = useMemo<DiagramTableRow[]>(() => data.explanations
+    .filter((explanation) => selectedForExport.has(explanation.id))
+    .flatMap((explanation) => {
+      const geometry = data.geometries.find((item) => item.id === explanation.geometryId);
+      if (!geometry) return [];
+      const cells = geometry.cells;
+      return [{
+        title: explanation.title,
+        source: explanation.source,
+        explanation: explanation.content,
+        svg: renderVectorSceneToSvg(buildVectorScene({ cells }), {
+          cells,
+          title: explanation.title,
+          geometryId: geometry.id,
+          geometryVersion: geometry.geometryVersion,
+        }),
+      }];
+    }), [data, selectedForExport]);
 
   const toggleExplanation = (id: string) => setExpandedExplanations((current) => {
     const next = new Set(current);
@@ -81,6 +105,15 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
     else next.add(id);
     return next;
   });
+
+  const toggleExportSelection = (id: string) => setSelectedForExport((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+
+  const selectAllForExport = () => setSelectedForExport(new Set(data.explanations.map((explanation) => explanation.id)));
 
   const saveCollectionFromDialog = async (values: { title: string; source?: string; description?: string }) => {
     const saved = await saveCollection(values, editingCollection?.id);
@@ -133,7 +166,7 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
       <header className="topbar library-topbar"><div className="brand-mark" aria-hidden="true">ע</div><div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><h1>{mode === "drawer" ? "הספרייה שלי" : "ספריית ציורים"}</h1></div><div className="library-top-actions">{mode === "page" && onBackup && <button className="secondary-button" onClick={onBackup}>גיבוי והעברה</button>}<button className="secondary-button" onClick={onBack}>{mode === "drawer" ? "סגירה" : "חזרה ללוח"}</button>{mode === "page" && <button className="primary-button" onClick={onNew}>ציור חדש</button>}</div></header>
       <section className="library-workbench">
         <div className="library-heading"><div><h2>הציורים וההסברים שלך</h2><p>כל צורה מופיעה פעם אחת; אפשר לצרף לה כמה הסברים.</p></div><div className="library-controls"><label>אוסף / סוגיה<select value={collectionFilter} onChange={(event) => { setCollectionFilter(event.target.value); setCollectionIndex(0); }}><option value="">כל הספרייה</option>{data.collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label><label>חיפוש<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="שם, מקור, תגית או תוכן" /></label><label>מיון<select value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="title">לפי שם</option><option value="source">לפי מקור</option></select></label></div></div>
-        <div className="collection-actions"><button className="primary-button" onClick={() => { setEditingCollection(undefined); setShowCollectionDialog(true); }}>אוסף חדש</button><button className="secondary-button" onClick={() => setShowCollectionManager((value) => !value)}>{showCollectionManager ? "סגירת ניהול אוספים" : `ניהול אוספים (${data.collections.length})`}</button></div>
+        <div className="collection-actions"><button className="primary-button" onClick={() => { setEditingCollection(undefined); setShowCollectionDialog(true); }}>אוסף חדש</button><button className="secondary-button" onClick={() => setShowCollectionManager((value) => !value)}>{showCollectionManager ? "סגירת ניהול אוספים" : `ניהול אוספים (${data.collections.length})`}</button><button className="secondary-button" onClick={selectAllForExport} disabled={data.explanations.length === 0}>בחר את כל הספרייה</button><button className="text-button" onClick={() => setSelectedForExport(new Set())} disabled={selectedForExport.size === 0}>בטל בחירה</button><button className="primary-button" onClick={() => setShowBatchExport(true)} disabled={selectedForExport.size === 0}>ייצוא נבחרים ({selectedForExport.size})</button></div>
         {showCollectionManager && <section className="collection-manager" aria-label="ניהול אוספים"><h3>האוספים שלך</h3>{data.collections.length === 0 && <p>עדיין לא יצרת אוספים.</p>}{data.collections.map((collection) => <div className="collection-manager-row" key={collection.id}><div><strong>{collection.title}</strong><span>{collection.description || collection.source || "ללא תיאור"}</span></div><button className="text-button" onClick={() => { setEditingCollection(collection); setShowCollectionDialog(true); }}>עריכה</button>{pendingCollectionDelete === collection.id ? <><button className="text-button danger-text" onClick={() => void removeCollection(collection.id)}>אישור מחיקה</button><button className="text-button" onClick={() => setPendingCollectionDelete(undefined)}>ביטול</button></> : <button className="text-button danger-text" onClick={() => setPendingCollectionDelete(collection.id)}>מחיקה</button>}</div>)}</section>}
         {status && <p className="library-status" role="status">{status}</p>}
         {selectedCollection && <section className="collection-viewer"><div className="collection-viewer-heading"><div><p className="eyebrow">אוסף סוגיה</p><h2>{selectedCollection.title}</h2><p>{selectedCollection.source}{selectedCollection.source && selectedCollection.description ? " · " : ""}{selectedCollection.description}</p></div><span>{collectionItems.length} ציורים</span></div>
@@ -149,7 +182,7 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
               <div className="explanation-list">
                 {explanations.map((explanation) => (
                   <div className="explanation-row" key={explanation.id}>
-                    <div><strong>{explanation.title}</strong><p>{sourceText(explanation) || "ללא מקור"}</p>{explanation.content && <ExplanationExcerpt content={explanation.content} expanded={expandedExplanations.has(explanation.id)} onToggle={() => toggleExplanation(explanation.id)} />}</div>
+                    <div className="explanation-details"><label className="export-selection"><input type="checkbox" aria-label={`בחר לייצוא: ${explanation.title}`} checked={selectedForExport.has(explanation.id)} onChange={() => toggleExportSelection(explanation.id)} /></label><div><strong>{explanation.title}</strong><p>{sourceText(explanation) || "ללא מקור"}</p>{explanation.content && <ExplanationExcerpt content={explanation.content} expanded={expandedExplanations.has(explanation.id)} onToggle={() => toggleExplanation(explanation.id)} />}</div></div>
                     <div className="explanation-actions"><label className="collection-assignment">אוסף<select aria-label={`אוסף עבור ${explanation.title}`} value={explanation.collectionId ?? ""} onChange={(event) => void changeMembership(explanation.id, event.target.value)}><option value="">ללא אוסף</option>{data.collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>{pendingDelete?.id === explanation.id ? <><span className="delete-confirm-text">למחוק את ההסבר וההערה האישית?</span><button className="text-button danger-text" onClick={() => void remove(explanation)}>אישור מחיקה</button><button className="text-button" onClick={() => setPendingDelete(undefined)}>ביטול</button></> : <><button type="button" className="icon-button view-icon-button" aria-label={`צפה: ${explanation.title}`} title="צפה" onClick={() => setViewing({ geometry, explanation })}><EyeIcon /></button><button type="button" className="icon-button delete-icon-button" aria-label={`מחק: ${explanation.title}`} title="מחק" onClick={() => setPendingDelete(explanation)}><TrashIcon /></button></>}</div>
                   </div>
                 ))}
@@ -160,6 +193,7 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
       </section>
       <footer className="app-footer"><span>הציורים נשמרים מקומית בדפדפן</span><span className="app-footer-right">הערות אישיות נשארות פרטיות</span></footer>
       {showCollectionDialog && <CollectionDialog key={editingCollection?.id ?? "new-collection"} collection={editingCollection} onCancel={() => { setShowCollectionDialog(false); setEditingCollection(undefined); }} onSave={saveCollectionFromDialog} />}
+      {showBatchExport && exportRows.length > 0 && <BatchExportDialog rows={exportRows} onClose={() => setShowBatchExport(false)} />}
       {viewing && <DiagramViewDialog key={viewing.explanation.id} geometry={viewing.geometry} explanation={viewing.explanation} personalNote={data.notes.find((note) => note.explanationId === viewing.explanation.id)?.content} links={data.links} explanations={data.explanations} geometries={data.geometries} onClose={() => setViewing(undefined)} onEdit={() => onOpen(viewing.geometry, viewing.explanation)} onAddLink={addLink} onRemoveLink={removeLink} onViewLinked={(explanation, geometry) => setViewing({ explanation, geometry })} />}
     </main>
   );
