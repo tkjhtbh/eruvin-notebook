@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { buildVectorScene } from "../domain/vectorScene";
-import { pngDimensionsForViewBox } from "../domain/pngExport";
+import { paintPngBackground, pngDimensionsForViewBox, setPng300DpiMetadata, type PngBackground } from "../domain/pngExport";
 import { makeSvgFilename, renderVectorSceneToSvg, type SvgStyle } from "../domain/vectorSvg";
 import type { CellRecord } from "../domain/model";
 
@@ -19,7 +19,7 @@ function viewBoxSize(svg: string): { width: number; height: number } {
   return { width: values[2]!, height: values[3]! };
 }
 
-function svgToPng(svg: string): Promise<Blob> {
+function svgToPng(svg: string, background: PngBackground): Promise<Blob> {
   const dimensions = pngDimensionsForViewBox(viewBoxSize(svg).width, viewBoxSize(svg).height);
   const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
   return new Promise((resolve, reject) => {
@@ -32,10 +32,17 @@ function svgToPng(svg: string): Promise<Blob> {
         canvas.height = dimensions.height;
         const context = canvas.getContext("2d");
         if (!context) throw new Error("הדפדפן לא הצליח להכין תמונת PNG.");
-        context.fillStyle = "#ffffff";
-        context.fillRect(0, 0, canvas.width, canvas.height);
+        paintPngBackground(context, canvas.width, canvas.height, background);
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        canvas.toBlob((blob) => blob ? resolve(blob) : reject(new Error("יצירת תמונת PNG נכשלה.")), "image/png");
+        canvas.toBlob((blob) => {
+          if (!blob) { reject(new Error("יצירת תמונת PNG נכשלה.")); return; }
+          void blob.arrayBuffer().then((buffer) => {
+            const png = setPng300DpiMetadata(new Uint8Array(buffer));
+            const pngBuffer = new ArrayBuffer(png.byteLength);
+            new Uint8Array(pngBuffer).set(png);
+            resolve(new Blob([pngBuffer], { type: "image/png" }));
+          }, reject).catch(reject);
+        }, "image/png");
       } catch (error) { reject(error); }
     };
     image.onerror = () => { URL.revokeObjectURL(svgUrl); reject(new Error("התרשים לא נטען לצורך יצירת PNG.")); };
@@ -58,6 +65,7 @@ function downloadPng(blob: Blob, title?: string): void {
 function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClose }: Props & { onClose: () => void }) {
   const [style, setStyle] = useState<SvgStyle>("monochrome");
   const [includeCaption, setIncludeCaption] = useState(false);
+  const [pngBackground, setPngBackground] = useState<PngBackground>("white");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const scene = useMemo(() => buildVectorScene({ cells }), [cells]);
@@ -77,7 +85,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
     setBusy(true);
     setStatus("מכין תמונה להדבקה…");
     try {
-      const png = await svgToPng(svg);
+      const png = await svgToPng(svg, "white");
       try {
         if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("הלוח אינו זמין בדפדפן הזה.");
         await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
@@ -88,6 +96,18 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
       }
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "הכנת התמונה נכשלה.");
+    } finally { setBusy(false); }
+  };
+
+  const savePng = async () => {
+    setBusy(true);
+    setStatus("מכין קובץ PNG…");
+    try {
+      const png = await svgToPng(svg, pngBackground);
+      downloadPng(png, title);
+      setStatus(`קובץ PNG הורד עם ${pngBackground === "white" ? "רקע לבן" : "רקע שקוף"}.`);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "שמירת PNG נכשלה.");
     } finally { setBusy(false); }
   };
 
@@ -105,15 +125,19 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
 
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-export-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-export-title">
     <div className="dialog-heading"><div><p className="eyebrow">ייצוא תרשים</p><h2 id="diagram-export-title">{title || "ציור מהלוח"}</h2></div><button type="button" className="icon-button" aria-label="סגור חלון ייצוא" onClick={onClose}>×</button></div>
-    <div className="diagram-export-preview">{previewUrl && <img src={previewUrl} alt="תצוגה מקדימה של התרשים לייצוא" />}</div>
+    <div className={`diagram-export-preview ${pngBackground === "transparent" ? "transparent-preview" : ""}`}>{previewUrl && <img src={previewUrl} alt="תצוגה מקדימה של התרשים לייצוא" />}</div>
     <fieldset className="export-style-options"><legend>סגנון התרשים</legend>
       <label><input type="radio" name="export-style" checked={style === "monochrome"} onChange={() => setStyle("monochrome")} /> שחור־לבן לדפוס</label>
       <label><input type="radio" name="export-style" checked={style === "color"} onChange={() => setStyle("color")} /> צבעוני ללימוד</label>
     </fieldset>
     <label className="export-caption-option"><input type="checkbox" checked={includeCaption} onChange={(event) => setIncludeCaption(event.target.checked)} /> לכלול שם ומקור מתחת לתרשים</label>
-    <p className="diagram-export-note">התמונה מוכנה באיכות 300 DPI, עם רקע לבן.</p>
+    <fieldset className="export-style-options"><legend>רקע לקובץ PNG</legend>
+      <label><input type="radio" name="export-background" checked={pngBackground === "white"} onChange={() => setPngBackground("white")} /> לבן (מומלץ ל-Word ולהדפסה)</label>
+      <label><input type="radio" name="export-background" checked={pngBackground === "transparent"} onChange={() => setPngBackground("transparent")} /> שקוף</label>
+    </fieldset>
+    <p className="diagram-export-note">התמונה מוכנה באיכות 300 DPI לפי 150 מ״מ לאורך הצלע הארוכה. העתקה ל-Word תמיד משתמשת ברקע לבן.</p>
     {status && <p className="diagram-export-status" role="status" aria-live="polite">{status}</p>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={saveSvg}>שמור SVG</button><button type="button" className="secondary-button" onClick={onClose}>סגור</button><button type="button" className="primary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="primary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
   </section></div>;
 }
 
