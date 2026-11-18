@@ -3,8 +3,13 @@ import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coordinates";
 import { computeRuns, isFullRegion } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
+import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
+import type { ExplanationDefaults } from "./ExplanationDialog";
+import { ExplanationDialog } from "./ExplanationDialog";
+import { LibraryScreen } from "./LibraryScreen";
 import { EMPTY_HISTORY, recordAction, redo, undo, type CellChange, type HistoryState } from "../domain/history";
-import { loadActiveDraft, requestPersistentStorage, saveActiveDraft } from "../storage/draftStorage";
+import { loadActiveDraft, requestPersistentStorage, saveActiveDraft, type DraftContext } from "../storage/draftStorage";
+import { loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
 
 type Tool = "quick" | "built" | "open" | "erase" | "select";
@@ -74,6 +79,11 @@ export function App() {
   const [selection, setSelection] = useState<CellBounds | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
+  const [draftContext, setDraftContext] = useState<DraftContext>({});
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [showExplanationDialog, setShowExplanationDialog] = useState(false);
+  const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
+  const [duplicateGeometry, setDuplicateGeometry] = useState<DiagramGeometry>();
   const [tool, setTool] = useState<Tool>("quick");
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
@@ -157,6 +167,7 @@ export function App() {
       if (!active) return;
       const restored = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(restored);
+      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId });
       setLoaded(true);
       setSaveState("saved");
       void requestPersistentStorage().catch(() => false);
@@ -173,13 +184,13 @@ export function App() {
     if (!loaded) return;
     setSaveState("saving");
     const timer = window.setTimeout(() => {
-      void saveActiveDraft([...cells.values()]).then(() => setSaveState("saved")).catch((error: unknown) => {
+      void saveActiveDraft([...cells.values()], draftContext).then(() => setSaveState("saved")).catch((error: unknown) => {
         setSaveState("error");
         setStatus(error instanceof Error ? error.message : "שמירת הטיוטה נכשלה");
       });
     }, 450);
     return () => window.clearTimeout(timer);
-  }, [cells, loaded]);
+  }, [cells, draftContext, loaded]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -206,10 +217,11 @@ export function App() {
     });
     observer.observe(viewport);
     return () => observer.disconnect();
-  }, []);
+  }, [showLibrary]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (showLibrary) return;
       const key = event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && key === "z") {
         event.preventDefault();
@@ -249,7 +261,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, deleteSelection, moveSelection, selection]);
+  }, [applyHistory, deleteSelection, moveSelection, selection, showLibrary]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -480,9 +492,84 @@ export function App() {
     const changes = [...cellsRef.current.entries()].map(([key, cell]) => ({ key, before: cell }));
     const empty = new Map<string, CellRecord>();
     updateCells(empty);
+    setDraftContext({});
     commitAction("ניקוי לוח", changes);
     setStatus("הלוח נוקה");
   };
+
+  const openExplanationDialog = async () => {
+    setDuplicateGeometry(undefined);
+    if (!draftContext.explanationId) {
+      setExplanationDefaults(undefined);
+      setShowExplanationDialog(true);
+      return;
+    }
+    try {
+      const library = await loadLibrary();
+      setExplanationDefaults({
+        explanation: library.explanations.find((item) => item.id === draftContext.explanationId),
+        personalNote: library.notes.find((note) => note.explanationId === draftContext.explanationId)?.content,
+      });
+      setShowExplanationDialog(true);
+    } catch (error) {
+      setStatus(error instanceof Error ? error.message : "טעינת פרטי ההסבר נכשלה");
+    }
+  };
+
+  const saveToLibrary = async (input: ExplanationInput, duplicateAction?: "attach") => {
+    const result = await saveExplanation([...cellsRef.current.values()], input, draftContext.explanationId, draftContext.baseGeometryId, duplicateAction);
+    if (result.kind === "duplicate") {
+      setDuplicateGeometry(result.geometry);
+      return;
+    }
+    setDraftContext({ explanationId: result.explanation.id, baseGeometryId: result.geometry.id });
+    setDuplicateGeometry(undefined);
+    setShowExplanationDialog(false);
+    setStatus("הציור וההסבר נשמרו בספרייה");
+  };
+
+  const openGeometry = (geometry: DiagramGeometry, explanation?: DiagramExplanation, attachToExisting = false): boolean => {
+    const currentHasUnsavedDrawing = cellsRef.current.size > 0 && geometry.id !== draftContext.baseGeometryId;
+    if (currentHasUnsavedDrawing && !window.confirm("להחליף את הטיוטה הפעילה? ציורים שכבר נשמרו בספרייה יישארו שם.")) return false;
+    const next = new Map(geometry.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
+    updateCells(next);
+    historyRef.current = EMPTY_HISTORY;
+    setHistory(EMPTY_HISTORY);
+    setSelection(null);
+    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id } : attachToExisting ? { baseGeometryId: geometry.id } : {});
+    setShowLibrary(false);
+    setShowExplanationDialog(false);
+    setDuplicateGeometry(undefined);
+    setTool("quick");
+    setStatus(explanation ? `נפתח: ${explanation.title}` : "הציור הקיים נפתח כטיוטה");
+    return true;
+  };
+
+  const startNewDrawing = () => {
+    if (cellsRef.current.size > 0 && !window.confirm("להתחיל ציור חדש? הטיוטה הפעילה תוחלף; ציורים שכבר נשמרו בספרייה יישארו שם.")) return;
+    updateCells(new Map());
+    historyRef.current = EMPTY_HISTORY;
+    setHistory(EMPTY_HISTORY);
+    setSelection(null);
+    setDraftContext({});
+    setShowLibrary(false);
+    setTool("quick");
+    setStatus("ציור חדש");
+  };
+
+  if (showLibrary) return <LibraryScreen
+    onBack={() => setShowLibrary(false)}
+    onNew={startNewDrawing}
+    onOpen={openGeometry}
+    onClone={(geometry) => openGeometry(geometry)}
+    onAddExplanation={(geometry) => {
+      if (openGeometry(geometry, undefined, true)) {
+        setExplanationDefaults(undefined);
+        setDuplicateGeometry(undefined);
+        setShowExplanationDialog(true);
+      }
+    }}
+  />;
 
   return (
     <main className="app-shell">
@@ -493,6 +580,7 @@ export function App() {
           <h1>מחברת עירובין</h1>
         </div>
         <div className={`draft-badge save-${saveState}`}><span /> {saveState === "loading" ? "טוען ציור" : saveState === "saving" ? "שומר ציור" : saveState === "error" ? "שגיאה בשמירה" : "הטיוטה נשמרה"}</div>
+        <button className="secondary-button library-open-button" onClick={() => setShowLibrary(true)}>ספריית ציורים</button>
       </header>
 
       <section className="workbench" aria-label="לוח העבודה">
@@ -518,6 +606,7 @@ export function App() {
             <button className="clear-button" onClick={() => applyHistory("undo")} disabled={history.past.length === 0} title="Ctrl+Z">ביטול</button>
             <button className="clear-button" onClick={() => applyHistory("redo")} disabled={history.future.length === 0} title="Ctrl+Y">ביצוע מחדש</button>
             {selection && <button className="clear-button" onClick={deleteSelection} title="Delete">מחק אזור</button>}
+            <button className="primary-button" onClick={() => void openExplanationDialog()}>שמור בספרייה</button>
             <span className="pan-tip"><kbd>רווח</kbd> + גרירה להזזת הלוח</span>
             <button className="clear-button" onClick={clearBoard}>נקה לוח</button>
           </div>
@@ -554,6 +643,19 @@ export function App() {
           <p className={`temporary-note save-${saveState}`}>{saveState === "loading" ? "טוען את הציור האחרון…" : saveState === "saving" ? "שומר את הציור…" : saveState === "error" ? "השמירה נכשלה — בדוק את הגדרות האחסון בדפדפן" : "הציור נשמר אוטומטית במחשב הזה"}</p>
         </footer>
       </section>
+
+      {showExplanationDialog && <ExplanationDialog
+        key={explanationDefaults?.explanation?.id ?? "new-explanation"}
+        defaults={explanationDefaults}
+        duplicate={duplicateGeometry}
+        onCancel={() => { setShowExplanationDialog(false); setDuplicateGeometry(undefined); }}
+        onSave={(input) => saveToLibrary(input)}
+        onAttachDuplicate={(input) => saveToLibrary(input, "attach")}
+        onOpenDuplicate={() => {
+          if (duplicateGeometry && openGeometry(duplicateGeometry)) setShowExplanationDialog(false);
+        }}
+        onBackToEditing={() => setDuplicateGeometry(undefined)}
+      />}
 
       <footer className="app-footer">
         <span>מחברת עירובין <b>·</b> סביבת עבודה אישית ללימוד</span>

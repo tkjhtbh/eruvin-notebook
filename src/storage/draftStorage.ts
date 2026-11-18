@@ -1,16 +1,21 @@
 import type { CellRecord } from "../domain/model";
 
 const DATABASE_NAME = "eruvin-notebook";
-const DATABASE_VERSION = 1;
+export const DATABASE_VERSION = 2;
 const DRAFTS_STORE = "drafts";
 const ACTIVE_DRAFT_ID = "active-board";
+const LIBRARY_STORES = ["geometries", "explanations", "personalNotes"] as const;
 
-interface StoredDraft {
+export interface StoredDraft {
   id: string;
   schemaVersion: number;
   cells: CellRecord[];
   updatedAt: string;
+  explanationId?: string;
+  baseGeometryId?: string;
 }
+
+export interface DraftContext { explanationId?: string; baseGeometryId?: string }
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -23,6 +28,9 @@ function openDatabase(): Promise<IDBDatabase> {
       const database = request.result;
       if (!database.objectStoreNames.contains(DRAFTS_STORE)) {
         database.createObjectStore(DRAFTS_STORE, { keyPath: "id" });
+      }
+      for (const store of LIBRARY_STORES) {
+        if (!database.objectStoreNames.contains(store)) database.createObjectStore(store, { keyPath: "id" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -45,7 +53,7 @@ export async function loadActiveDraft(): Promise<StoredDraft | undefined> {
   }
 }
 
-export async function saveActiveDraft(cells: CellRecord[]): Promise<void> {
+export async function saveActiveDraft(cells: CellRecord[], context: DraftContext = {}): Promise<void> {
   const database = await openDatabase();
   try {
     await new Promise<void>((resolve, reject) => {
@@ -55,6 +63,7 @@ export async function saveActiveDraft(cells: CellRecord[]): Promise<void> {
         schemaVersion: 1,
         cells,
         updatedAt: new Date().toISOString(),
+        ...context,
       } satisfies StoredDraft);
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error ?? new Error("שמירת הטיוטה נכשלה"));
