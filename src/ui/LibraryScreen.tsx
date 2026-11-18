@@ -182,7 +182,10 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
   const [condition, setCondition] = useState("");
   const [linkError, setLinkError] = useState("");
   const [savingLink, setSavingLink] = useState(false);
+  const [comparisonExplanationId, setComparisonExplanationId] = useState<string>();
   const related = links.filter((link) => link.fromExplanationId === explanation.id || link.toExplanationId === explanation.id);
+  const comparisonExplanation = explanations.find((item) => item.id === comparisonExplanationId);
+  const comparisonGeometry = comparisonExplanation && geometries.find((item) => item.id === comparisonExplanation.geometryId);
   const submitLink = async (event: FormEvent) => {
     event.preventDefault();
     setSavingLink(true); setLinkError("");
@@ -207,10 +210,14 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
         const outgoing = link.fromExplanationId === explanation.id;
         const other = explanations.find((item) => item.id === (outgoing ? link.toExplanationId : link.fromExplanationId));
         const otherGeometry = other && geometries.find((item) => item.id === other.geometryId);
-        return <div className="diagram-link-row" key={link.id}><div><strong>{outgoing ? "מוביל אל" : "מגיע מ־"} {other?.title ?? "ציור חסר"}</strong><p>{link.condition}</p></div>{other && otherGeometry && <button type="button" className="icon-button view-icon-button" aria-label={`צפה: ${other.title}`} onClick={() => onViewLinked(other, otherGeometry)}><EyeIcon /></button>}<button type="button" className="text-button danger-text" onClick={() => void removeLink(link.id)}>הסר קישור</button></div>;
+        return <div className="diagram-link-row" key={link.id}><div><strong>{outgoing ? "מוביל אל" : "מגיע מ־"} {other?.title ?? "ציור חסר"}</strong><p>{link.condition}</p></div>{other && otherGeometry && <><button type="button" className="icon-button view-icon-button" aria-label={`צפה: ${other.title}`} onClick={() => onViewLinked(other, otherGeometry)}><EyeIcon /></button><button type="button" className="text-button" onClick={() => setComparisonExplanationId(other.id)}>השווה לצד הציור</button></>}<button type="button" className="text-button danger-text" onClick={() => void removeLink(link.id)}>הסר קישור</button></div>;
       })}
       <form className="diagram-link-form" onSubmit={(event) => void submitLink(event)}><label>קשר אל<select required value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">בחר הסבר</option>{explanations.filter((item) => item.id !== explanation.id).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><label>מה הקשר? (למשל: אם כך, אז כך)<textarea required rows={2} value={condition} onChange={(event) => setCondition(event.target.value)} /></label>{linkError && <p className="form-error" role="alert">{linkError}</p>}<button type="submit" className="secondary-button" disabled={savingLink || !targetId || !condition.trim()}>{savingLink ? "שומר…" : "צור קישור"}</button></form>
     </section>
+    {comparisonExplanation && comparisonGeometry && <section className="diagram-comparison" aria-label="השוואת ציורים">
+      <div className="diagram-comparison-heading"><h3>השוואת ציורים</h3><button type="button" className="text-button" onClick={() => setComparisonExplanationId(undefined)}>סגירה</button></div>
+      <div className="diagram-comparison-grid"><figure><figcaption>{explanation.title}</figcaption><DiagramPreview geometry={geometry} showNumbers /></figure><figure><figcaption>{comparisonExplanation.title}</figcaption><DiagramPreview geometry={comparisonGeometry} showNumbers /></figure></div>
+    </section>}
     <p className="diagram-view-count">{geometry.cells.length} משבצות</p>
     <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>סגור</button><SvgExportButton cells={geometry.cells} title={explanation.title} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><DiagramExportActions cells={geometry.cells} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><button type="button" className="primary-button" onClick={onEdit}>פתח בלוח לעריכה</button></div>
   </section></div>;

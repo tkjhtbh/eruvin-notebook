@@ -84,6 +84,13 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .explanation-excerpt-wrap { max-width: 760px; }
 .explanation-excerpt-wrap .explanation-excerpt { margin: 6px 0 0; }
 .explanation-expand { padding: 2px 0; }
+.diagram-comparison { margin-top: 16px; padding: 12px; border: 1px solid #dfe6eb; border-radius: 9px; background: #f8fafb; }
+.diagram-comparison-heading { display: flex; justify-content: space-between; align-items: center; }
+.diagram-comparison-heading h3 { margin: 0; font-size: 15px; }
+.diagram-comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.diagram-comparison-grid figure { min-width: 0; margin: 0; }
+.diagram-comparison-grid figcaption { margin: 8px 0 5px; font-size: 13px; font-weight: 700; }
+.diagram-comparison-grid .diagram-preview { height: 220px; }
 .explanation-actions { flex-shrink: 0; }
 .library-empty { text-align: center; padding: 72px 20px; color: #7b8894; border: 1px dashed #dce3e8; border-radius: 12px; background: #fff; }
 .library-empty strong { display: block; color: #334657; font-size: 17px; margin-bottom: 6px; }
@@ -237,6 +244,7 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
   .library-card-actions, .explanation-actions { flex-wrap: wrap; }
   .collection-active-item { grid-template-columns: 1fr; }
   .collection-active-item .diagram-preview { height: 155px; }
+  .diagram-comparison-grid .diagram-preview { height: 150px; }
   .library-card-heading > div:first-child { grid-template-columns: 72px auto; }
   .library-card-heading > div:first-child .diagram-preview { width: 72px; height: 50px; }
   .collection-manager-row { flex-wrap: wrap; }
