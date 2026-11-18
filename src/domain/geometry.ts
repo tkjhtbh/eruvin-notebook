@@ -1,4 +1,5 @@
 import type { CellRecord, Fraction, SubCellRegion } from "./model";
+import type { Point } from "./coordinates";
 
 const MAX_DENOMINATOR = 24;
 const ZERO: Fraction = { n: 0, d: 1 };
@@ -263,6 +264,40 @@ export function spansTwoDimensions(cells: readonly CellRecord[]): boolean {
     minY = Math.min(minY, cell.y); maxY = Math.max(maxY, cell.y);
   }
   return minX < maxX && minY < maxY;
+}
+
+/** Closes a hand-drawn cell path and rasterizes its perimeter; rejects a line or a zero-area loop. */
+export function closeCellLoop(points: readonly Point[]): Point[] | undefined {
+  const distinct = new Set(points.map((point) => `${point.x},${point.y}`));
+  if (distinct.size < 4) return undefined;
+  let twiceArea = 0;
+  for (let index = 0; index < points.length; index++) {
+    const current = points[index]!;
+    const next = points[(index + 1) % points.length]!;
+    twiceArea += current.x * next.y - next.x * current.y;
+  }
+  if (twiceArea === 0) return undefined;
+
+  const perimeter = new Map<string, Point>();
+  for (let segment = 0; segment < points.length; segment++) {
+    const from = points[segment]!;
+    const to = points[(segment + 1) % points.length]!;
+    let x = from.x;
+    let y = from.y;
+    const dx = Math.abs(to.x - from.x);
+    const sx = from.x < to.x ? 1 : -1;
+    const dy = -Math.abs(to.y - from.y);
+    const sy = from.y < to.y ? 1 : -1;
+    let error = dx + dy;
+    while (true) {
+      perimeter.set(`${x},${y}`, { x, y });
+      if (x === to.x && y === to.y) break;
+      const twiceError = 2 * error;
+      if (twiceError >= dy) { error += dy; x += sx; }
+      if (twiceError <= dx) { error += dx; y += sy; }
+    }
+  }
+  return [...perimeter.values()].sort((left, right) => left.y - right.y || left.x - right.x);
 }
 
 export interface RectangleBounds { minX: number; maxX: number; minY: number; maxY: number; }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalizeGeometry, computeRuns, countByType, findConnectedComponent, fingerprintGeometry, measureRectangle, normalizeCellRegions, spansTwoDimensions, summarizeLine } from "./geometry";
+import { canonicalizeGeometry, closeCellLoop, computeRuns, countByType, findConnectedComponent, fingerprintGeometry, measureRectangle, normalizeCellRegions, spansTwoDimensions, summarizeLine } from "./geometry";
 import { fullCell, type CellRecord, type Fraction, type SubCellRegion } from "./model";
 
 const f = (n: number, d = 1): Fraction => ({ n, d });
@@ -109,6 +109,21 @@ describe("connected cell components", () => {
   it("recognizes only components that span more than one row and column", () => {
     expect(spansTwoDimensions([fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(1, 1, "built")])).toBe(true);
     expect(spansTwoDimensions([fullCell(0, 0, "built"), fullCell(1, 0, "built")])).toBe(false);
+  });
+});
+
+describe("courtyard perimeter", () => {
+  it("closes a rectangular outline and includes all boundary cells", () => {
+    expect(closeCellLoop([{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 3, y: 2 }, { x: 0, y: 2 }])).toEqual([
+      { x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }, { x: 3, y: 0 },
+      { x: 0, y: 1 }, { x: 3, y: 1 },
+      { x: 0, y: 2 }, { x: 1, y: 2 }, { x: 2, y: 2 }, { x: 3, y: 2 },
+    ]);
+  });
+
+  it("rejects a line or zero-area path", () => {
+    expect(closeCellLoop([{ x: 0, y: 0 }, { x: 3, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }])).toBeUndefined();
+    expect(closeCellLoop([{ x: 0, y: 0 }, { x: 2, y: 2 }, { x: 0, y: 2 }, { x: 2, y: 0 }])).toBeUndefined();
   });
 });
 

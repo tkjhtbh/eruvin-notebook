@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, screenToWorld, type Camera, type Point } from "../domain/coordinates";
-import { computeRuns, findConnectedComponent, isFullRegion, spansTwoDimensions } from "../domain/geometry";
+import { closeCellLoop, computeRuns, findConnectedComponent, isFullRegion, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CellRecord } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -19,9 +19,10 @@ import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "
 import { SvgExportButton } from "./SvgExportButton";
 import { DiagramExportActions } from "./DiagramExportActions";
 
-type Tool = "quick" | "erase";
+type Tool = "quick" | "erase" | "courtyard";
 type Drag =
   | { kind: "paint"; target: CellValue; lastCell: Point; changes: Map<string, CellChange> }
+  | { kind: "courtyard"; path: Point[] }
   | { kind: "pan"; start: Point; offset: Point };
 
 const DEFAULT_CELL_SIZE = 32;
@@ -69,6 +70,7 @@ export function App() {
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
   const [selectedArea, setSelectedArea] = useState<CellRecord[] | undefined>();
+  const [courtyardPath, setCourtyardPath] = useState<Point[]>([]);
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -300,13 +302,30 @@ export function App() {
       context.strokeRect(left + 2, top + 2, cellSize - 4, cellSize - 4);
     }
 
+    if (courtyardPath.length > 0) {
+      context.save();
+      context.strokeStyle = "#bf6b22";
+      context.lineWidth = Math.max(3, cellSize * 0.12);
+      context.lineCap = "round";
+      context.lineJoin = "round";
+      context.beginPath();
+      courtyardPath.forEach((point, index) => {
+        const x = (point.x + 0.5) * cellSize + offset.x;
+        const y = (point.y + 0.5) * cellSize + offset.y;
+        if (index === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      });
+      context.stroke();
+      context.restore();
+    }
+
     for (const label of runLabels) {
       const centerX = label.centerX * cellSize + offset.x;
       const centerY = label.centerY * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, String(label.length), centerX, centerY, label.side);
     }
-  }, [canvasSize, cellSize, cells, offset, runLabels, selectedArea]);
+  }, [canvasSize, cellSize, cells, courtyardPath, offset, runLabels, selectedArea]);
 
   const adjustZoom = (direction: -1 | 1) => {
     const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize + direction * CELL_SIZE_STEP));
@@ -421,6 +440,14 @@ export function App() {
     }
     if (event.button !== 0) return;
     const cell = screenToWorld(point, camera);
+    if (tool === "courtyard") {
+      dragRef.current = { kind: "courtyard", path: [cell] };
+      setCourtyardPath([cell]);
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setStatus("הקיפו את שטח החצר בגרירה; בשחרור ההיקף ייסגר אוטומטית");
+      event.preventDefault();
+      return;
+    }
     const isInsideSelectedArea = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
     if (tool === "erase" && !isInsideSelectedArea) {
       const component = findConnectedComponent(cellsRef.current.values(), cell.x, cell.y);
@@ -454,6 +481,14 @@ export function App() {
       return;
     }
     const cell = screenToWorld(point, camera);
+    if (drag.kind === "courtyard") {
+      const last = drag.path[drag.path.length - 1];
+      if (last && (last.x !== cell.x || last.y !== cell.y)) {
+        drag.path.push(cell);
+        setCourtyardPath([...drag.path]);
+      }
+      return;
+    }
     paintSegment(drag.lastCell, cell, drag.target, drag.changes);
     drag.lastCell = cell;
   };
@@ -461,6 +496,30 @@ export function App() {
   const endPointer = () => {
     const drag = dragRef.current;
     if (drag?.kind === "pan") setStatus("הלוח הוזז");
+    else if (drag?.kind === "courtyard") {
+      const perimeter = closeCellLoop(drag.path);
+      if (!perimeter) {
+        setStatus("לא זוהה היקף סגור. הקיפו שטח בעל רוחב וגובה ונסו שוב.");
+      } else {
+        const next = new Map(cellsRef.current);
+        const changes: CellChange[] = [];
+        for (const point of perimeter) {
+          const key = cellKey(point);
+          const before = next.get(key);
+          if (typeAtCell(before) === "built") continue;
+          const after = fullCell(point.x, point.y, "built");
+          next.set(key, after);
+          changes.push({ key, before, after });
+        }
+        if (changes.length > 0) {
+          updateCells(next);
+          commitAction("יצירת היקף חצר", changes);
+        }
+        setTool("quick");
+        setStatus(`היקף החצר נוצר (${perimeter.length} משבצות בנוי)`);
+      }
+      setCourtyardPath([]);
+    }
     else if (drag?.kind === "paint") {
       const changes = [...drag.changes.values()].filter((change) => JSON.stringify(change.before) !== JSON.stringify(change.after));
       commitAction("ציור", changes);
@@ -574,6 +633,9 @@ export function App() {
             </button>
             <button className={`tool-button ${tool === "erase" ? "selected" : ""}`} onClick={() => setTool("erase")} aria-pressed={tool === "erase"}>
               <span className="tool-icon">⌫</span> מחיקה
+            </button>
+            <button className={`tool-button ${tool === "courtyard" ? "selected" : ""}`} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); setStatus("גררו סביב שטח החצר ושחררו כדי ליצור היקף"); }} aria-pressed={tool === "courtyard"}>
+              <span className="tool-icon">⌑</span> הוספת חצר
             </button>
           </div>
           <div className="toolbar-actions">
