@@ -81,6 +81,9 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .explanation-row strong { display: block; font-size: 13px; margin-bottom: 4px; }
 .explanation-row p + p { margin-top: 6px; }
 .explanation-excerpt { color: #576675 !important; max-width: 760px; line-height: 1.55; white-space: pre-wrap; }
+.explanation-excerpt-wrap { max-width: 760px; }
+.explanation-excerpt-wrap .explanation-excerpt { margin: 6px 0 0; }
+.explanation-expand { padding: 2px 0; }
 .explanation-actions { flex-shrink: 0; }
 .library-empty { text-align: center; padding: 72px 20px; color: #7b8894; border: 1px dashed #dce3e8; border-radius: 12px; background: #fff; }
 .library-empty strong { display: block; color: #334657; font-size: 17px; margin-bottom: 6px; }

@@ -17,4 +17,16 @@ describe("diagram preview", () => {
     expect(markup).toContain("pattern");
     expect(markup).toContain("#536579");
   });
+
+  it("adds automatic run numbers only when the viewer requests them", () => {
+    const geometry: DiagramGeometry = {
+      id: "numbered-preview", geometryVersion: 1, fingerprint: "test",
+      cells: [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(2, 0, "built")], createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const withoutNumbers = renderToStaticMarkup(createElement(DiagramPreview, { geometry }));
+    const withNumbers = renderToStaticMarkup(createElement(DiagramPreview, { geometry, showNumbers: true }));
+    expect(withoutNumbers).not.toContain("run-label");
+    expect(withNumbers).toContain("aria-hidden=\"true\"");
+    expect(withNumbers).toContain(">3</text>");
+  });
 });

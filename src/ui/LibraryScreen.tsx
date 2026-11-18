@@ -18,12 +18,15 @@ function sourceText(explanation: DiagramExplanation): string {
   return explanation.source;
 }
 
+const EXPLANATION_PREVIEW_LENGTH = 180;
+
 export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }: Props) {
   const [data, setData] = useState<LibraryData>({ geometries: [], explanations: [], notes: [], collections: [], customTags: [], links: [] });
   const [query, setQuery] = useState("");
   const [sortBy, setSortBy] = useState<"title" | "source">("title");
   const [pendingDelete, setPendingDelete] = useState<DiagramExplanation>();
   const [viewing, setViewing] = useState<{ geometry: DiagramGeometry; explanation: DiagramExplanation }>();
+  const [expandedExplanations, setExpandedExplanations] = useState<Set<string>>(() => new Set());
   const [collectionFilter, setCollectionFilter] = useState("");
   const [collectionIndex, setCollectionIndex] = useState(0);
   const [showCollectionDialog, setShowCollectionDialog] = useState(false);
@@ -71,6 +74,13 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
     }), [collectionFilter, data]);
   const activeCollectionIndex = Math.min(collectionIndex, Math.max(0, collectionItems.length - 1));
   const activeCollectionItem = collectionItems[activeCollectionIndex];
+
+  const toggleExplanation = (id: string) => setExpandedExplanations((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
 
   const saveCollectionFromDialog = async (values: { title: string; source?: string; description?: string }) => {
     const saved = await saveCollection(values, editingCollection?.id);
@@ -127,7 +137,7 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
         {showCollectionManager && <section className="collection-manager" aria-label="ניהול אוספים"><h3>האוספים שלך</h3>{data.collections.length === 0 && <p>עדיין לא יצרת אוספים.</p>}{data.collections.map((collection) => <div className="collection-manager-row" key={collection.id}><div><strong>{collection.title}</strong><span>{collection.description || collection.source || "ללא תיאור"}</span></div><button className="text-button" onClick={() => { setEditingCollection(collection); setShowCollectionDialog(true); }}>עריכה</button>{pendingCollectionDelete === collection.id ? <><button className="text-button danger-text" onClick={() => void removeCollection(collection.id)}>אישור מחיקה</button><button className="text-button" onClick={() => setPendingCollectionDelete(undefined)}>ביטול</button></> : <button className="text-button danger-text" onClick={() => setPendingCollectionDelete(collection.id)}>מחיקה</button>}</div>)}</section>}
         {status && <p className="library-status" role="status">{status}</p>}
         {selectedCollection && <section className="collection-viewer"><div className="collection-viewer-heading"><div><p className="eyebrow">אוסף סוגיה</p><h2>{selectedCollection.title}</h2><p>{selectedCollection.source}{selectedCollection.source && selectedCollection.description ? " · " : ""}{selectedCollection.description}</p></div><span>{collectionItems.length} ציורים</span></div>
-          {activeCollectionItem ? <><div className="collection-active-item"><DiagramPreview geometry={activeCollectionItem.geometry} className="collection-preview-large" /><div><p className="eyebrow">ציור {activeCollectionIndex + 1} מתוך {collectionItems.length}</p><h3>{activeCollectionItem.explanation.title}</h3><p>{sourceText(activeCollectionItem.explanation)}</p>{activeCollectionItem.explanation.content && <p className="explanation-excerpt">{activeCollectionItem.explanation.content}</p>}<button className="secondary-button" onClick={() => setViewing(activeCollectionItem)}>צפה <EyeIcon /></button></div></div>
+          {activeCollectionItem ? <><div className="collection-active-item"><DiagramPreview geometry={activeCollectionItem.geometry} className="collection-preview-large" /><div><p className="eyebrow">ציור {activeCollectionIndex + 1} מתוך {collectionItems.length}</p><h3>{activeCollectionItem.explanation.title}</h3><p>{sourceText(activeCollectionItem.explanation) || "ללא מקור"}</p>{activeCollectionItem.explanation.content && <ExplanationExcerpt content={activeCollectionItem.explanation.content} expanded={expandedExplanations.has(activeCollectionItem.explanation.id)} onToggle={() => toggleExplanation(activeCollectionItem.explanation.id)} /> }<button className="secondary-button" onClick={() => setViewing(activeCollectionItem)}>צפה <EyeIcon /></button></div></div>
           <div className="collection-navigation"><button className="secondary-button" disabled={activeCollectionIndex <= 0} onClick={() => setCollectionIndex(activeCollectionIndex - 1)}>הציור הקודם</button><button className="secondary-button" disabled={activeCollectionIndex >= collectionItems.length - 1} onClick={() => setCollectionIndex(activeCollectionIndex + 1)}>הציור הבא</button></div>
           <ol className="collection-order-list">{collectionItems.map(({ explanation, geometry }, index) => <li key={explanation.id} className={index === activeCollectionIndex ? "active" : ""}><button className="collection-order-open" onClick={() => setCollectionIndex(index)}><DiagramPreview geometry={geometry} /><span>{index + 1}. {explanation.title}</span></button><div><button className="text-button" disabled={index === 0} aria-label={`העבר את ${explanation.title} למעלה`} onClick={() => void moveInCollection(explanation.id, -1)}>↑</button><button className="text-button" disabled={index === collectionItems.length - 1} aria-label={`העבר את ${explanation.title} למטה`} onClick={() => void moveInCollection(explanation.id, 1)}>↓</button></div></li>)}</ol></> : <div className="collection-empty">האוסף עדיין ריק. בחר הסברים מספריית הציורים כדי לצרף אותם.</div>}
         </section>}
@@ -135,11 +145,11 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
         <div className="library-list">
           {entries.map(({ geometry, explanations, allExplanations }) => (
             <article className="library-card" key={geometry.id}>
-              <div className="library-card-heading"><div><DiagramPreview geometry={geometry} /><h3>{allExplanations[0]?.title ?? "ציור ללא שם"}</h3><p>{geometry.cells.length} משבצות · {allExplanations.length} {allExplanations.length === 1 ? "הסבר" : "הסברים"}</p></div></div>
+              <div className="library-card-heading"><div><DiagramPreview geometry={geometry} /><p>{geometry.cells.length} משבצות · {allExplanations.length} {allExplanations.length === 1 ? "הסבר" : "הסברים"}</p></div></div>
               <div className="explanation-list">
                 {explanations.map((explanation) => (
                   <div className="explanation-row" key={explanation.id}>
-                    <div><strong>{explanation.title}</strong><p>{sourceText(explanation) || "ללא מקור"}{explanation.tags.length ? ` · ${explanation.tags.join(", ")}` : ""}</p>{explanation.content && <p className="explanation-excerpt">{explanation.content}</p>}</div>
+                    <div><strong>{explanation.title}</strong><p>{sourceText(explanation) || "ללא מקור"}</p>{explanation.content && <ExplanationExcerpt content={explanation.content} expanded={expandedExplanations.has(explanation.id)} onToggle={() => toggleExplanation(explanation.id)} />}</div>
                     <div className="explanation-actions"><label className="collection-assignment">אוסף<select aria-label={`אוסף עבור ${explanation.title}`} value={explanation.collectionId ?? ""} onChange={(event) => void changeMembership(explanation.id, event.target.value)}><option value="">ללא אוסף</option>{data.collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>{pendingDelete?.id === explanation.id ? <><span className="delete-confirm-text">למחוק את ההסבר וההערה האישית?</span><button className="text-button danger-text" onClick={() => void remove(explanation)}>אישור מחיקה</button><button className="text-button" onClick={() => setPendingDelete(undefined)}>ביטול</button></> : <><button type="button" className="icon-button view-icon-button" aria-label={`צפה: ${explanation.title}`} title="צפה" onClick={() => setViewing({ geometry, explanation })}><EyeIcon /></button><button type="button" className="icon-button delete-icon-button" aria-label={`מחק: ${explanation.title}`} title="מחק" onClick={() => setPendingDelete(explanation)}><TrashIcon /></button></>}</div>
                   </div>
                 ))}
@@ -153,6 +163,15 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
       {viewing && <DiagramViewDialog key={viewing.explanation.id} geometry={viewing.geometry} explanation={viewing.explanation} personalNote={data.notes.find((note) => note.explanationId === viewing.explanation.id)?.content} links={data.links} explanations={data.explanations} geometries={data.geometries} onClose={() => setViewing(undefined)} onEdit={() => onOpen(viewing.geometry, viewing.explanation)} onAddLink={addLink} onRemoveLink={removeLink} onViewLinked={(explanation, geometry) => setViewing({ explanation, geometry })} />}
     </main>
   );
+}
+
+function ExplanationExcerpt({ content, expanded, onToggle }: { content: string; expanded: boolean; onToggle: () => void }) {
+  const canExpand = content.length > EXPLANATION_PREVIEW_LENGTH;
+  const excerpt = content.slice(0, EXPLANATION_PREVIEW_LENGTH).trimEnd();
+  return <div className="explanation-excerpt-wrap">
+    <p className="explanation-excerpt">{expanded || !canExpand ? content : `${excerpt}…`}</p>
+    {canExpand && <button type="button" className="text-button explanation-expand" aria-expanded={expanded} onClick={onToggle}>{expanded ? "הצג פחות" : "הצג עוד"}</button>}
+  </div>;
 }
 
 function EyeIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg>; }
@@ -178,7 +197,7 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
   };
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-view-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-view-title">
     <div className="dialog-heading"><div><p className="eyebrow">תצוגת ציור</p><h2 id="diagram-view-title">{explanation.title}</h2></div><button type="button" className="icon-button" aria-label="סגור תצוגה" onClick={onClose}>×</button></div>
-    <DiagramPreview geometry={geometry} className="diagram-view-preview" />
+    <DiagramPreview geometry={geometry} className="diagram-view-preview" showNumbers />
     <p><strong>מקור: </strong>{explanation.source || "לא צוין"}</p>
     {explanation.tags.length > 0 && <p><strong>תגיות: </strong>{explanation.tags.join(", ")}</p>}
     {explanation.content && <div className="diagram-view-text"><strong>הסבר</strong><p>{explanation.content}</p></div>}
