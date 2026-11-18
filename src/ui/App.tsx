@@ -19,7 +19,7 @@ import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "
 import { SvgExportButton } from "./SvgExportButton";
 import { DiagramExportActions } from "./DiagramExportActions";
 
-type Tool = "quick" | "built" | "open" | "erase";
+type Tool = "quick" | "erase";
 type Drag =
   | { kind: "paint"; target: CellValue; lastCell: Point; changes: Map<string, CellChange> }
   | { kind: "pan"; start: Point; offset: Point };
@@ -433,9 +433,7 @@ export function App() {
     }
     if (selectedArea && !isInsideSelectedArea) setSelectedArea(undefined);
     const current = typeAtCell(cellsRef.current.get(cellKey(cell)));
-    const target: CellValue = tool === "quick"
-      ? nextQuickType(current)
-      : tool === "erase" ? null : tool;
+    const target: CellValue = tool === "erase" ? null : nextQuickType(current);
     const changes = new Map<string, CellChange>();
     dragRef.current = { kind: "paint", target, lastCell: cell, changes };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -574,12 +572,6 @@ export function App() {
             <button className={`tool-button ${tool === "quick" ? "selected" : ""}`} onClick={() => setTool("quick")} aria-pressed={tool === "quick"}>
               <span className="tool-icon">⇄</span> החלפה מהירה
             </button>
-            <span className="toolbar-divider" />
-            {CELL_TYPES.map((type) => (
-              <button key={type.id} className={`tool-button ${tool === type.id ? "selected" : ""}`} onClick={() => setTool(type.id as Tool)} aria-pressed={tool === type.id}>
-                <span className={`tool-swatch ${type.id}`} /> צביעה: {type.label}
-              </button>
-            ))}
             <button className={`tool-button ${tool === "erase" ? "selected" : ""}`} onClick={() => setTool("erase")} aria-pressed={tool === "erase"}>
               <span className="tool-icon">⌫</span> מחיקה
             </button>
