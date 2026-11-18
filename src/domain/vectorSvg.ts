@@ -2,9 +2,11 @@ import type { CellRecord } from "./model";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
 
 export type SvgStyle = "monochrome" | "color";
+export type DiagramMode = "cells" | "lines";
 
 export interface SvgExportOptions {
   style?: SvgStyle;
+  diagramMode?: DiagramMode;
   title?: string;
   description?: string;
   geometryId?: string;
@@ -46,9 +48,9 @@ function lineMarkup(item: VectorLinePrimitive): string {
 
 function labelMarkup(item: VectorLabelPrimitive): string {
   const x = world(item.position.x);
-  const y = world(item.position.y) + (item.direction === "horizontal" ? -0.2 : 0.2);
-  const width = Math.max(0.34, item.text.length * 0.22 + 0.12);
-  return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl"><rect x="${formatNumber(x - width / 2)}" y="${formatNumber(y - 0.17)}" width="${formatNumber(width)}" height="0.34" rx="0.08" fill="#ffffff" stroke="#35434e" stroke-width="0.018"/><text x="${formatNumber(x)}" y="${formatNumber(y + 0.005)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.22" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
+  const y = world(item.position.y) + (item.direction === "horizontal" ? -0.28 : 0.28);
+  const width = Math.max(0.5, item.text.length * 0.3 + 0.16);
+  return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl"><rect x="${formatNumber(x - width / 2)}" y="${formatNumber(y - 0.25)}" width="${formatNumber(width)}" height="0.5" rx="0.1" fill="#ffffff" stroke="#35434e" stroke-width="0.022"/><text x="${formatNumber(x)}" y="${formatNumber(y + 0.005)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.34" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
 }
 
 function styleDefs(style: SvgStyle): string {
@@ -73,6 +75,7 @@ function metadata(scene: VectorScene, options: SvgExportOptions): string {
 export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOptions): string {
   if (!scene.bounds || scene.primitives.length === 0) throw new Error("אין ציור לייצא.");
   const style = options.style ?? "monochrome";
+  const diagramMode = options.diagramMode ?? "cells";
   const title = options.title?.trim() || "תרשים עירובין";
   const description = options.description?.trim() || "תרשים שנוצר מנתוני גאומטריה מובנים במחברת עירובין.";
   const { minX, minY, maxX, maxY } = scene.bounds;
@@ -105,7 +108,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${polygons.map((item) => polygonMarkup(item, style)).join("")}${lines.map(lineMarkup).join("")}${labels.map(labelMarkup).join("")}</g>${captionMarkup}`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${diagramMode === "cells" ? polygons.map((item) => polygonMarkup(item, style)).join("") : ""}${lines.map(lineMarkup).join("")}${labels.map(labelMarkup).join("")}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }

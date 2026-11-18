@@ -96,6 +96,13 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
           geometryId: geometry.id,
           geometryVersion: geometry.geometryVersion,
         }),
+          outlineSvg: renderVectorSceneToSvg(buildVectorScene({ cells }), {
+            cells,
+            title: explanation.title,
+            geometryId: geometry.id,
+            geometryVersion: geometry.geometryVersion,
+            diagramMode: "lines",
+          }),
       }];
     }), [data, selectedForExport]);
 

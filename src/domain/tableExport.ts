@@ -3,6 +3,7 @@ export interface DiagramTableRow {
   source: string;
   explanation: string;
   svg: string;
+  outlineSvg?: string;
 }
 
 function escapeHtml(value: string): string {
@@ -10,10 +11,10 @@ function escapeHtml(value: string): string {
 }
 
 /** Builds a standalone, Word-readable HTML document with vector diagrams in a table. */
-export function buildDiagramTableHtml(rows: DiagramTableRow[], includeDetails: boolean): string {
+export function buildDiagramTableHtml(rows: DiagramTableRow[], includeDetails: boolean, diagramMode: "cells" | "lines" = "cells"): string {
   if (rows.length === 0) throw new Error("לא נבחרו ציורים לייצוא.");
   const body = rows.map((row) => {
-    const svg = row.svg.replace(/^\s*<\?xml[^>]*\?>\s*/i, "");
+    const svg = (diagramMode === "lines" ? row.outlineSvg ?? row.svg : row.svg).replace(/^\s*<\?xml[^>]*\?>\s*/i, "");
     const details = includeDetails
       ? `<td dir="rtl"><h2>${escapeHtml(row.title || "ציור ללא שם")}</h2><p><strong>מקור:</strong> ${escapeHtml(row.source || "לא צוין")}</p><p><strong>הסבר:</strong> ${escapeHtml(row.explanation || "לא צוין")}</p></td>`
       : "";

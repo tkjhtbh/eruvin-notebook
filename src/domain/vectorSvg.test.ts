@@ -42,8 +42,17 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain("id=\"open-dots\"");
     expect(svg).toContain("&amp;");
     expect(svg).toContain("dimension-label");
+    expect(svg).toContain('font-size="0.34"');
     expect(svg).not.toContain("הערה אישית");
     expect(svg).toContain("<title id=\"title\">ציור &amp; מבחן</title>");
+  });
+
+  it("can render boundaries and length labels without filled cell polygons", () => {
+    const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built")];
+    const svg = svgFor(cells, { diagramMode: "lines" });
+    expect(svg).not.toContain("<polygon");
+    expect(svg).toContain("<line");
+    expect(svg).toContain("dimension-label");
   });
 
   it("adds title and source only when a caption is explicitly requested", () => {

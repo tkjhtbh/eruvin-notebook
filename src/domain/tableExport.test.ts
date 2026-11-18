@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildDiagramTableHtml } from "./tableExport";
 
 describe("diagram table export", () => {
-  const rows = [{ title: "ציור <א>", source: "מקור & נוסף", explanation: "הסבר \"מלא\"", svg: "<?xml version=\"1.0\"?><svg><text>2</text></svg>" }];
+  const rows = [{ title: "ציור <א>", source: "מקור & נוסף", explanation: "הסבר \"מלא\"", svg: "<?xml version=\"1.0\"?><svg><text>2</text></svg>", outlineSvg: "<svg><line /><text>2</text></svg>" }];
 
   it("creates a Word-readable table with escaped details and inline SVG", () => {
     const html = buildDiagramTableHtml(rows, true);
@@ -18,6 +18,10 @@ describe("diagram table export", () => {
     expect(html).toContain("<td class=\"diagram-cell\">");
     expect(html).not.toContain("מקור והסבר");
     expect(html).not.toContain("מקור &amp; נוסף");
+  });
+
+  it("selects the outline SVG when exporting without cell fills", () => {
+    expect(buildDiagramTableHtml(rows, false, "lines")).toContain("<svg><line /><text>2</text></svg>");
   });
 
   it("rejects an empty export", () => {
