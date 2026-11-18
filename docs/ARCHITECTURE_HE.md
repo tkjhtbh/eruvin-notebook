@@ -298,14 +298,17 @@ export interface VectorLabelPrimitive {
   kind: "label"; id: string;
   position: VectorPoint; text: string;
   role: "dimension" | "note" | "marker";
+  direction?: "horizontal" | "vertical";
 }
 export interface VectorScene {
   sceneVersion: number;
-  bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  /** גבולות עולם מדויקים במספרים; ציור ריק מחזיר bounds=null ורשימת פרימיטיבים ריקה. */
+  bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
   primitives: Array<VectorPolygonPrimitive | VectorLinePrimitive | VectorLabelPrimitive>;
 }
 // buildVectorScene(geometry, options): פונקציה טהורה.
 ```
+קווי סצנה נגזרים משפות האזורים ומפוצלים בנקודות חיתוך; כל מקטע גאומטרי מופיע פעם אחת. שפה חיצונית היא `boundary`, שפה משותפת בין סוגים שונים היא `partition`, ובין אזורים מאותו סוג היא `grid`. תוויות הרצף נשארות סמנטיות וכוללות כיוון כדי שמרנדר יוכל למקם אותן לפי כללי התצוגה.
 פרופיל מסך: צבעים רכים, קווי רשת עדינים, הדגשת בחירה. פרופיל דפוס (שלב 8): שחור-לבן או גווני אפור, קווי מילוי להבחנה בין בנוי לפרוץ ללא תלות בצבע, עובי קווים במילימטרים/נקודות, תוויות מידה.
 
 ## 9. סיכונים לבדיקה מוקדמת

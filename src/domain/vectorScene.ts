@@ -1,0 +1,128 @@
+import type { CellTypeId } from "./cellTypes";
+import { compareFractions, computeRuns, normalizeFraction } from "./geometry";
+import type { CellRecord, DiagramGeometry, Fraction } from "./model";
+
+export interface VectorPoint { x: Fraction; y: Fraction; }
+export interface VectorPolygonPrimitive {
+  kind: "polygon";
+  id: string;
+  cellX: number;
+  cellY: number;
+  typeId: CellTypeId;
+  points: VectorPoint[];
+}
+export interface VectorLinePrimitive {
+  kind: "line";
+  id: string;
+  from: VectorPoint;
+  to: VectorPoint;
+  role: "grid" | "boundary" | "partition" | "dimension";
+}
+export interface VectorLabelPrimitive {
+  kind: "label";
+  id: string;
+  position: VectorPoint;
+  text: string;
+  role: "dimension" | "note" | "marker";
+  direction?: "horizontal" | "vertical";
+}
+export interface VectorScene {
+  sceneVersion: number;
+  bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
+  primitives: Array<VectorPolygonPrimitive | VectorLinePrimitive | VectorLabelPrimitive>;
+}
+export interface VectorSceneOptions {}
+
+type Edge = { axis: "h" | "v"; fixed: Fraction; start: Fraction; end: Fraction; typeId: string };
+type EdgeGroup = { axis: "h" | "v"; fixed: Fraction; edges: Edge[]; points: Fraction[] };
+
+function fractionAtCell(cell: number, offset: Fraction): Fraction {
+  const n = cell * offset.d + offset.n;
+  if (!Number.isSafeInteger(n)) throw new Error("הקואורדינטה גדולה מדי לייצוג וקטורי מדויק.");
+  return normalizeFraction({ n, d: offset.d });
+}
+
+function key(value: Fraction): string {
+  const normalized = normalizeFraction(value);
+  return `${normalized.n}/${normalized.d}`;
+}
+
+function edgeGroupKey(axis: Edge["axis"], fixed: Fraction): string { return `${axis}:${key(fixed)}`; }
+function numeric(value: Fraction): number { return value.n / value.d; }
+
+/** Builds a deterministic, semantic vector scene from stored geometry. */
+export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { cells: CellRecord[] }, _options: VectorSceneOptions = {}): VectorScene {
+  const polygons: VectorPolygonPrimitive[] = [];
+  const edges = new Map<string, EdgeGroup>();
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  const sortedCells = [...geometry.cells].sort((a, b) => a.y - b.y || a.x - b.x);
+
+  const addEdge = (edge: Edge) => {
+    const id = edgeGroupKey(edge.axis, edge.fixed);
+    let group = edges.get(id);
+    if (!group) {
+      group = { axis: edge.axis, fixed: edge.fixed, edges: [], points: [] };
+      edges.set(id, group);
+    }
+    group.edges.push(edge);
+    group.points.push(edge.start, edge.end);
+  };
+
+  for (const cell of sortedCells) {
+    for (const [regionIndex, region] of cell.regions.entries()) {
+      const x0 = fractionAtCell(cell.x, region.xStart);
+      const x1 = fractionAtCell(cell.x, region.xEnd);
+      const y0 = fractionAtCell(cell.y, region.yStart);
+      const y1 = fractionAtCell(cell.y, region.yEnd);
+      const points: VectorPoint[] = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+      polygons.push({ kind: "polygon", id: `${cell.x},${cell.y}:${regionIndex}`, cellX: cell.x, cellY: cell.y, typeId: region.typeId, points });
+      minX = Math.min(minX, numeric(x0)); minY = Math.min(minY, numeric(y0));
+      maxX = Math.max(maxX, numeric(x1)); maxY = Math.max(maxY, numeric(y1));
+      addEdge({ axis: "h", fixed: y0, start: x0, end: x1, typeId: region.typeId });
+      addEdge({ axis: "h", fixed: y1, start: x0, end: x1, typeId: region.typeId });
+      addEdge({ axis: "v", fixed: x0, start: y0, end: y1, typeId: region.typeId });
+      addEdge({ axis: "v", fixed: x1, start: y0, end: y1, typeId: region.typeId });
+    }
+  }
+
+  if (polygons.length === 0) return { sceneVersion: 1, bounds: null, primitives: [] };
+
+  const lines: VectorLinePrimitive[] = [];
+  const groups = [...edges.entries()].sort(([a], [b]) => a.localeCompare(b));
+  for (const [groupKey, group] of groups) {
+    const points = group.points.sort(compareFractions).filter((point, index, all) => index === 0 || compareFractions(point, all[index - 1]!) !== 0);
+    for (let index = 0; index < points.length - 1; index++) {
+      const start = points[index]!;
+      const end = points[index + 1]!;
+      const covering = group.edges.filter((edge) => compareFractions(edge.start, start) <= 0 && compareFractions(edge.end, end) >= 0);
+      if (covering.length === 0) continue;
+      const types = new Set(covering.map((edge) => edge.typeId));
+      const role = covering.length === 1 ? "boundary" : types.size > 1 ? "partition" : "grid";
+      const from: VectorPoint = group.axis === "h" ? { x: start, y: group.fixed } : { x: group.fixed, y: start };
+      const to: VectorPoint = group.axis === "h" ? { x: end, y: group.fixed } : { x: group.fixed, y: end };
+      lines.push({ kind: "line", id: `${groupKey}:${key(start)}-${key(end)}`, from, to, role });
+    }
+  }
+
+  const horizontal = computeRuns(sortedCells, "horizontal");
+  const vertical = computeRuns(sortedCells, "vertical");
+  const labels: VectorLabelPrimitive[] = [];
+  for (const [direction, runs] of [["horizontal", horizontal], ["vertical", vertical]] as const) {
+    for (const [index, run] of runs.entries()) {
+      if (run.length < 2) continue;
+      const center = normalizeFraction({ n: 2 * run.start + run.length, d: 2 });
+      const fixed = normalizeFraction({ n: 2 * run.line + 1, d: 2 });
+      const position = direction === "horizontal" ? { x: center, y: fixed } : { x: fixed, y: center };
+      labels.push({ kind: "label", id: `${direction}:${index}:${run.line}:${run.start}:${run.typeId}`, position, text: String(run.length), role: "dimension", direction });
+    }
+  }
+
+  return {
+    sceneVersion: 1,
+    bounds: { minX, minY, maxX, maxY },
+    primitives: [...polygons, ...lines, ...labels],
+  };
+}
