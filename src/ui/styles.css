@@ -1,18 +1,25 @@
 :root {
-  font-family: "Arial", "Noto Sans Hebrew", sans-serif;
-  color: #263544;
-  background: #f3f5f7;
+  font-family: var(--font-main, "Arial", "Noto Sans Hebrew", sans-serif);
+  color: var(--color-on-surface, #263544);
+  background: var(--color-surface, #f3f5f7);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-optical-sizing: auto;
   font-weight: 400;
-  --ink: #263544;
+  --ink: var(--color-on-surface, #263544);
   --muted: #788593;
   --line: #e2e7ec;
-  --accent: #376584;
+  --accent: var(--color-primary, #376584);
+  --otz-line-height: 1.5;
 }
+
+html[data-otzaria-plugin="true"] body { color: var(--otz-on-surface, #263544); background: var(--otz-surface, #f3f5f7); font-size: var(--otz-font-size, 16px); line-height: var(--otz-line-height, 1.5); }
+html[data-otzaria-plugin="true"] .topbar, html[data-otzaria-plugin="true"] .toolbar, html[data-otzaria-plugin="true"] .ribbon-actions { background-color: var(--otz-surface-high, #fff); color: var(--otz-on-surface, #263544); }
+html[data-otzaria-plugin="true"] .primary-button, html[data-otzaria-plugin="true"] .floating-new-button, html[data-otzaria-plugin="true"] .toolbar-icon-button.emphasized-icon { background-color: var(--otz-primary, #315b78); border-color: var(--otz-primary, #315b78); color: var(--otz-on-primary, #fff); }
+html[data-otzaria-plugin="true"] .ribbon-tabs button.active, html[data-otzaria-plugin="true"] .workspace-tab.active { color: var(--otz-primary, #244d69); }
+html[data-otzaria-plugin="true"] .library-drawer { background-color: var(--otz-surface, #f3f5f7); color: var(--otz-on-surface, #263544); }
 
 /* Compact, icon-led workspace ribbon */
 .app-shell { padding-inline: clamp(8px, 2vw, 34px); }

@@ -28,6 +28,7 @@ import { ToolbarIconButton } from "./ToolbarIconButton";
 import { RecentDraftsDialog } from "./RecentDraftsDialog";
 import { FolderSettingsDialog } from "./FolderSettingsDialog";
 import { CanvasTextDialog } from "./CanvasTextDialog";
+import { isOtzariaHost, loadOtzariaBackup, saveOtzariaBackup } from "../otzaria/api";
 
 type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text";
 type Drag =
@@ -118,6 +119,7 @@ export function App() {
   const folderRevisionRef = useRef<string | null>(null);
   const replacingFolderDataRef = useRef(false);
   const folderReadyRef = useRef(false);
+  const pluginStorageReadyRef = useRef(false);
   const folderWriteTimerRef = useRef<number | undefined>(undefined);
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
@@ -214,29 +216,63 @@ export function App() {
     let active = true;
     void (async () => {
       let draft = await loadActiveDraft();
-      try {
-        const settings = await getLocalDataFolder();
-        if (!active) return;
-        setDataFolder(settings);
-        const shared = await readSharedFolderBackup();
-        if (shared.exists && shared.backup) {
-          replacingFolderDataRef.current = true;
-          await replaceNotebookWithBackup(shared.backup);
-          replacingFolderDataRef.current = false;
-          folderRevisionRef.current = shared.revision;
-          draft = await loadActiveDraft();
-          setFolderSyncStatus("הנתונים נטענו מתיקיית המחברת.");
-        } else {
-          const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations });
-          const saved = await writeSharedFolderBackup(backup, shared.revision);
-          folderRevisionRef.current = saved.revision;
-          setFolderSyncStatus("הנתונים נשמרו בתיקיית המחברת.");
+      if (isOtzariaHost()) {
+        try {
+          const localBackup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations });
+          const localDrafts = localBackup.drafts ?? [];
+          const activeDraftIndex = localDrafts.findIndex((item) => item.id === "active-board");
+          if (activeDraftIndex >= 0 && draft) localDrafts[activeDraftIndex] = { ...localDrafts[activeDraftIndex]!, updatedAt: draft.updatedAt };
+          localBackup.drafts = localDrafts;
+          const hostBackup = await loadOtzariaBackup();
+          const hostDrafts = hostBackup?.drafts ?? [];
+          const hasLocalContent = localBackup.geometries.length > 0 || localBackup.explanations.length > 0 || localBackup.collections.length > 0 || localDrafts.some((item) => item.id !== "active-board" || item.cells.length > 0 || Boolean(item.title?.trim() || item.explanation?.trim() || item.overlayCells?.length || item.annotations?.length));
+          const latestLocalChange = Math.max(0, ...localDrafts.map((item) => Date.parse(item.updatedAt) || 0), ...localBackup.explanations.map((item) => Date.parse(item.updatedAt) || 0), ...localBackup.collections.map((item) => Date.parse(item.updatedAt) || 0));
+          const latestHostChange = hostBackup ? Math.max(0, ...hostDrafts.map((item) => Date.parse(item.updatedAt) || 0), ...hostBackup.explanations.map((item) => Date.parse(item.updatedAt) || 0), ...hostBackup.collections.map((item) => Date.parse(item.updatedAt) || 0)) : 0;
+          if (hostBackup && hasLocalContent && latestLocalChange > latestHostChange) {
+            await saveOtzariaBackup(localBackup);
+            setFolderSyncStatus("נשמרו הנתונים המקומיים הקיימים באחסון אוצריא.");
+          } else if (hostBackup) {
+            replacingFolderDataRef.current = true;
+            await replaceNotebookWithBackup(hostBackup);
+            replacingFolderDataRef.current = false;
+            draft = await loadActiveDraft();
+            setFolderSyncStatus("הנתונים נטענו מאוצריא.");
+          } else {
+            await saveOtzariaBackup(localBackup);
+            setFolderSyncStatus("הנתונים נשמרו באחסון הפרטי של אוצריא.");
+          }
+          pluginStorageReadyRef.current = true;
+          setFolderSyncError("");
+        } catch (error) {
+          pluginStorageReadyRef.current = false;
+          setFolderSyncError(error instanceof Error ? error.message : "שמירה באוצריא נכשלה.");
+          setFolderSyncStatus("הטיוטה המקומית נשארה זמינה, אך הגיבוי באוצריא לא הסתנכרן.");
         }
-        folderReadyRef.current = true;
-      } catch (error) {
-        folderReadyRef.current = false;
-        setFolderSyncError(error instanceof Error ? error.message : "החיבור לתיקיית הנתונים נכשל.");
-        setFolderSyncStatus("הנתונים עדיין זמינים באחסון המקומי של הדפדפן.");
+      } else {
+        try {
+          const settings = await getLocalDataFolder();
+          if (!active) return;
+          setDataFolder(settings);
+          const shared = await readSharedFolderBackup();
+          if (shared.exists && shared.backup) {
+            replacingFolderDataRef.current = true;
+            await replaceNotebookWithBackup(shared.backup);
+            replacingFolderDataRef.current = false;
+            folderRevisionRef.current = shared.revision;
+            draft = await loadActiveDraft();
+            setFolderSyncStatus("הנתונים נטענו מתיקיית המחברת.");
+          } else {
+            const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations });
+            const saved = await writeSharedFolderBackup(backup, shared.revision);
+            folderRevisionRef.current = saved.revision;
+            setFolderSyncStatus("הנתונים נשמרו בתיקיית המחברת.");
+          }
+          folderReadyRef.current = true;
+        } catch (error) {
+          folderReadyRef.current = false;
+          setFolderSyncError(error instanceof Error ? error.message : "החיבור לתיקיית הנתונים נכשל.");
+          setFolderSyncStatus("הנתונים עדיין זמינים באחסון המקומי של הדפדפן.");
+        }
       }
       if (!active) return;
       const restored = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
@@ -271,19 +307,27 @@ export function App() {
   }, [cells, draftContext, loaded]);
 
   useEffect(() => {
-    if (!loaded || !folderReadyRef.current) return;
+    if (!loaded || (!folderReadyRef.current && !(isOtzariaHost() && pluginStorageReadyRef.current))) return;
     const persistFolderSnapshot = () => {
-      if (replacingFolderDataRef.current || !folderReadyRef.current) return;
+      if (replacingFolderDataRef.current || (!folderReadyRef.current && !(isOtzariaHost() && pluginStorageReadyRef.current))) return;
       window.clearTimeout(folderWriteTimerRef.current);
       folderWriteTimerRef.current = window.setTimeout(() => {
-        void createNotebookBackup([...cellsRef.current.values()], draftContext).then((backup) => writeSharedFolderBackup(backup, folderRevisionRef.current)).then((saved) => {
-          folderRevisionRef.current = saved.revision;
-          setFolderSyncStatus("נשמר בתיקיית הנתונים.");
+        void (async () => {
+          const draft = await loadActiveDraft();
+          const backup = await createNotebookBackup(draft?.cells ?? [...cellsRef.current.values()], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations });
+          if (isOtzariaHost()) await saveOtzariaBackup(backup);
+          else {
+            const saved = await writeSharedFolderBackup(backup, folderRevisionRef.current);
+            folderRevisionRef.current = saved.revision;
+          }
+        })().then(() => {
+          setFolderSyncStatus(isOtzariaHost() ? "נשמר באוצריא." : "נשמר בתיקיית הנתונים.");
           setFolderSyncError("");
         }).catch((error: unknown) => {
-          folderReadyRef.current = false;
+          if (isOtzariaHost()) pluginStorageReadyRef.current = false;
+          else folderReadyRef.current = false;
           setFolderSyncError(error instanceof Error ? error.message : "שמירה בתיקיית הנתונים נכשלה.");
-          setFolderSyncStatus("העריכה נשמרה בדפדפן, אך לא בתיקייה המשותפת.");
+          setFolderSyncStatus(isOtzariaHost() ? "העריכה נשמרה מקומית, אך לא באוצריא." : "העריכה נשמרה בדפדפן, אך לא בתיקייה המשותפת.");
         });
       }, 700);
     };
@@ -1030,7 +1074,7 @@ export function App() {
         <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><input className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
         <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} />
         <ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void showDraftHistory()} />
-        <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />
+        {!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}
         <div className={`draft-badge save-${saveState}`} title={saveState === "error" ? status : undefined}><span /> {saveState === "loading" ? "טוען" : saveState === "saving" ? "שומר" : saveState === "error" ? "שגיאת שמירה" : "נשמר"}</div>
         <ToolbarIconButton icon="backup" label={`${backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"} · גיבוי אחרון: ${formatBackupDate(backupStatus.lastBackupAt)}`} className={backupStatus.shouldBackup ? "backup-due-button" : ""} onClick={() => setShowBackupDialog(true)} />
       </header>

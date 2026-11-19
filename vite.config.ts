@@ -2,7 +2,8 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { notebookDataPlugin } from "./server/notebookDataPlugin";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: mode === "otzaria" ? "./" : "/",
   plugins: [react(), notebookDataPlugin()],
   server: {
     host: "localhost",
@@ -13,4 +14,4 @@ export default defineConfig({
     environment: "jsdom",
     include: ["src/**/*.{test,spec}.{ts,tsx}"],
   },
-});
+}));

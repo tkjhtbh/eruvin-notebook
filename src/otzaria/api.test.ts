@@ -1,0 +1,44 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { connectOtzariaTheme, isOtzariaHost, saveOtzariaBackup, type OtzariaApi } from "./api";
+
+const originalApi = window.Otzaria;
+
+afterEach(() => {
+  window.Otzaria = originalApi;
+  document.documentElement.removeAttribute("data-otzaria-plugin");
+  document.documentElement.removeAttribute("style");
+});
+
+describe("Otzaria host bridge", () => {
+  it("detects the host and stores the notebook as a plugin-private value", async () => {
+    const call = vi.fn(async () => ({ success: true }));
+    window.Otzaria = { call, on: vi.fn() } satisfies OtzariaApi;
+
+    expect(isOtzariaHost()).toBe(true);
+    await saveOtzariaBackup({} as never);
+
+    expect(call).toHaveBeenCalledWith("storage.set", expect.objectContaining({
+      key: "eruvin-notebook.backup.v1",
+      value: {},
+    }));
+  });
+
+  it("applies Otzaria theme colors and typography from the boot event", () => {
+    let bootListener: ((payload: unknown) => void) | undefined;
+    const on = vi.fn((eventName: string, listener: (payload: unknown) => void) => {
+      if (eventName === "plugin.boot") bootListener = listener;
+    });
+    window.Otzaria = { call: vi.fn(), on } satisfies OtzariaApi;
+
+    connectOtzariaTheme();
+    bootListener?.({ theme: {
+      colorScheme: { primary: "#123456", onSurface: "#111111" },
+      typography: { fontFamily: "FrankRuhlCLM", fontSize: 21, lineHeight: 1.6 },
+    } });
+
+    expect(on).toHaveBeenCalledWith("theme.changed", expect.any(Function));
+    expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#123456");
+    expect(document.documentElement.style.getPropertyValue("--font-main")).toContain("FrankRuhlCLM");
+    expect(document.documentElement.dataset.otzariaPlugin).toBe("true");
+  });
+});

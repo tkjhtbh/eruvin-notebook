@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host localhost --port 5173 --strictPort",
     "build": "tsc -b && vite build",
+    "build:otzaria": "tsc -b && vite build --mode otzaria",
     "typecheck": "tsc -b --pretty",
     "test": "vitest run",
     "test:watch": "vitest"
