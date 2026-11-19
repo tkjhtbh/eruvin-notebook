@@ -116,6 +116,17 @@
   .fraction-picker { gap: 17px; }
   .fraction-preview { width: 118px; height: 118px; flex-basis: 118px; }
 }
+
+/* Keep the ribbon visible even when an older toolbar rule or cached stylesheet wins. */
+.workbench > .toolbar { display: block !important; height: auto !important; min-height: 134px !important; overflow: visible !important; visibility: visible !important; opacity: 1 !important; }
+.workbench > .toolbar > .ribbon-tabs { display: flex !important; width: 100% !important; height: 42px !important; visibility: visible !important; opacity: 1 !important; }
+.workbench > .toolbar > .ribbon-actions { display: flex !important; min-height: 92px !important; visibility: visible !important; opacity: 1 !important; }
+.workbench > .toolbar .ribbon-group, .workbench > .toolbar .ribbon-group-actions, .workbench > .toolbar .toolbar-icon-button { visibility: visible !important; opacity: 1 !important; }
+@media (max-width: 700px) {
+  .workbench > .toolbar { min-height: 121px !important; }
+  .workbench > .toolbar > .ribbon-tabs { height: 39px !important; }
+  .workbench > .toolbar > .ribbon-actions { min-height: 82px !important; }
+}
 .recent-drafts-dialog { width: min(620px, 100%); }
 .recent-drafts-empty { padding: 25px 10px; color: #74818c; text-align: center; }
 .recent-drafts-list { max-height: min(55vh, 520px); overflow: auto; margin: 0; padding: 0; list-style: none; }
