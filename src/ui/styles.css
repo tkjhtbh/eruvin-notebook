@@ -14,6 +14,54 @@
   --accent: #376584;
 }
 
+/* Compact, icon-led workspace ribbon */
+.app-shell { padding-inline: clamp(8px, 2vw, 34px); }
+.topbar { height: 64px; gap: 10px; }
+.brand-mark { flex: 0 0 36px; width: 36px; height: 36px; }
+.brand-copy h1 { font-size: 16px; white-space: nowrap; }
+.draft-badge { margin-inline-start: auto; padding: 6px 9px; white-space: nowrap; }
+.toolbar-icon-button { width: 36px; height: 36px; flex: 0 0 36px; display: inline-grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #42596a; cursor: pointer; transition: color .15s, background .15s, border-color .15s; }
+.toolbar-icon-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.toolbar-icon-button:hover:not(:disabled), .toolbar-icon-button:focus-visible { color: #244d69; background: #eef4f8; border-color: #d9e5ed; outline: none; }
+.toolbar-icon-button.selected { color: #244d69; background: #eaf2f7; border-color: #d0e0eb; }
+.toolbar-icon-button:disabled { opacity: .36; cursor: not-allowed; }
+.toolbar-icon-button.emphasized-icon { color: #fff; border-color: #315b78; background: #315b78; }
+.toolbar-icon-button.danger-icon { color: #9b4e4e; }
+.backup-due-button { border-color: #ddb777; }
+.workspace-tabs { align-self: stretch; display: flex; align-items: end; gap: 3px; margin-inline-start: 14px; }
+.workspace-tab { height: 38px; min-width: 76px; padding: 0 14px; border: 1px solid transparent; border-bottom: 0; border-radius: 9px 9px 0 0; background: transparent; color: #667582; cursor: pointer; }
+.workspace-tab:hover { background: #f1f5f7; }
+.workspace-tab.active { color: #315b78; border-color: #dfe6eb; background: #fff; box-shadow: 0 2px 0 #fff; font-weight: 700; }
+.workbench { margin-top: 0; display: flex; flex-direction: column; min-height: calc(100vh - 74px); }
+.toolbar { min-height: 53px; height: 53px; flex: 0 0 53px; justify-content: flex-start; gap: 14px; padding: 6px 12px; overflow-x: auto; }
+.ribbon-tabs { height: 100%; display: flex; align-items: stretch; flex: 0 0 auto; gap: 3px; }
+.ribbon-tabs button { min-width: 55px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: #6f7d89; cursor: pointer; }
+.ribbon-tabs button:hover { background: #f3f6f8; }
+.ribbon-tabs button.active { color: #315b78; background: #eaf2f7; font-weight: 700; }
+.ribbon-actions { min-width: 0; display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.ribbon-divider { width: 1px; height: 25px; flex: 0 0 1px; margin: 0 5px; background: #e3e8ec; }
+.zoom-output { min-width: 42px; color: #5c6b77; font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.legend { margin-inline-start: auto; }
+.canvas-viewport { flex: 1 1 auto; height: auto; min-height: 420px; max-height: calc(100vh - 140px); margin: 10px 12px 12px; }
+.library-top-spacer { flex: 1; }
+.library-topbar { margin-bottom: 0; }
+.visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; white-space: nowrap !important; border: 0 !important; }
+@media (max-width: 700px) {
+  .topbar { height: 58px; gap: 6px; }
+  .brand-mark { width: 32px; height: 32px; flex-basis: 32px; font-size: 20px; }
+  .brand-copy h1 { font-size: 14px; }
+  .workspace-tabs { margin-inline-start: auto; }
+  .workspace-tab { min-width: 54px; padding-inline: 8px; font-size: 12px; }
+  .draft-badge { display: none; }
+  .toolbar { height: 49px; min-height: 49px; flex-basis: 49px; padding: 5px 7px; gap: 6px; }
+  .ribbon-tabs button { min-width: 48px; padding-inline: 8px; font-size: 12px; }
+  .toolbar-icon-button { width: 32px; height: 32px; flex-basis: 32px; }
+  .canvas-viewport { min-height: 54vh; max-height: none; margin: 7px; }
+}
+@media (max-width: 1080px) {
+  .toolbar { flex-direction: row; align-items: center; }
+}
+
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 360px; min-height: 100vh; }
 button { font: inherit; }

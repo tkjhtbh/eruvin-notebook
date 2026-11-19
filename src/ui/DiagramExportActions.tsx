@@ -4,6 +4,7 @@ import { paintPngBackground, pngDimensionsForViewBox, setPng300DpiMetadata, type
 import { makeSvgFilename, renderVectorSceneToSvg, type DiagramMode, type SvgStyle } from "../domain/vectorSvg";
 import { buildPdfPrintHtml } from "../domain/pdfExport";
 import type { CellRecord } from "../domain/model";
+import { ToolbarIconButton } from "./ToolbarIconButton";
 
 interface Props {
   cells: CellRecord[];
@@ -20,7 +21,7 @@ function viewBoxSize(svg: string): { width: number; height: number } {
   return { width: values[2]!, height: values[3]! };
 }
 
-function svgToPng(svg: string, background: PngBackground): Promise<Blob> {
+export function svgToPng(svg: string, background: PngBackground = "white"): Promise<Blob> {
   const dimensions = pngDimensionsForViewBox(viewBoxSize(svg).width, viewBoxSize(svg).height);
   const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
   return new Promise((resolve, reject) => {
@@ -167,7 +168,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
 export function DiagramExportActions(props: Props) {
   const [open, setOpen] = useState(false);
   return <>
-    <button type="button" className="secondary-button" onClick={() => setOpen(true)} disabled={props.cells.length === 0}>ייצוא ציור</button>
+    <ToolbarIconButton icon="export" label="ייצוא ציור" onClick={() => setOpen(true)} disabled={props.cells.length === 0} />
     {open && <ExportDialog {...props} onClose={() => setOpen(false)} />}
   </>;
 }

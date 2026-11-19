@@ -3,9 +3,10 @@ import type { DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLin
 import { assignExplanationToCollection, createDiagramLink, deleteCollection, deleteDiagramLink, deleteExplanation, loadLibrary, moveExplanationInCollection, saveCollection, type LibraryData } from "../storage/libraryStorage";
 import { CollectionDialog } from "./CollectionDialog";
 import { DiagramPreview } from "./DiagramPreview";
-import { SvgExportButton } from "./SvgExportButton";
 import { DiagramExportActions } from "./DiagramExportActions";
 import { BatchExportDialog } from "./BatchExportDialog";
+import { WorkspaceTabs } from "./WorkspaceTabs";
+import { ToolbarIconButton } from "./ToolbarIconButton";
 import { buildVectorScene } from "../domain/vectorScene";
 import { renderVectorSceneToSvg } from "../domain/vectorSvg";
 import type { DiagramTableRow } from "../domain/tableExport";
@@ -170,7 +171,7 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
 
   return (
     <main className={`app-shell library-shell ${mode === "drawer" ? "library-drawer" : ""}`} dir="rtl">
-      <header className="topbar library-topbar"><div className="brand-mark" aria-hidden="true">ע</div><div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><h1>{mode === "drawer" ? "הספרייה שלי" : "ספריית ציורים"}</h1></div><div className="library-top-actions">{mode === "page" && onBackup && <button className="secondary-button" onClick={onBackup}>גיבוי והעברה</button>}<button className="secondary-button" onClick={onBack}>{mode === "drawer" ? "סגירה" : "חזרה ללוח"}</button>{mode === "page" && <button className="primary-button" onClick={onNew}>ציור חדש</button>}</div></header>
+      <header className="topbar library-topbar"><div className="brand-mark" aria-hidden="true">ע</div><div className="brand-copy"><h1>מחברת עירובין</h1></div><WorkspaceTabs active="library" onBoard={onBack} onLibrary={() => undefined} /><span className="library-top-spacer" />{mode === "page" && <ToolbarIconButton icon="new" label="ציור חדש" onClick={onNew} />}{mode === "page" && onBackup && <ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={onBackup} />}</header>
       <section className="library-workbench">
         <div className="library-heading"><div><h2>הציורים וההסברים שלך</h2><p>כל צורה מופיעה פעם אחת; אפשר לצרף לה כמה הסברים.</p></div><div className="library-controls"><label>אוסף / סוגיה<select value={collectionFilter} onChange={(event) => { setCollectionFilter(event.target.value); setCollectionIndex(0); }}><option value="">כל הספרייה</option>{data.collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label><label>חיפוש<input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="שם, מקור, תגית או תוכן" /></label><label>מיון<select value={sortBy} onChange={(event) => setSortBy(event.target.value as typeof sortBy)}><option value="title">לפי שם</option><option value="source">לפי מקור</option></select></label></div></div>
         <div className="collection-actions"><button className="primary-button" onClick={() => { setEditingCollection(undefined); setShowCollectionDialog(true); }}>אוסף חדש</button><button className="secondary-button" onClick={() => setShowCollectionManager((value) => !value)}>{showCollectionManager ? "סגירת ניהול אוספים" : `ניהול אוספים (${data.collections.length})`}</button><button className="secondary-button" onClick={selectAllForExport} disabled={data.explanations.length === 0}>בחר את כל הספרייה</button><button className="text-button" onClick={() => setSelectedForExport(new Set())} disabled={selectedForExport.size === 0}>בטל בחירה</button><button className="primary-button" onClick={() => setShowBatchExport(true)} disabled={selectedForExport.size === 0}>ייצוא נבחרים ({selectedForExport.size})</button></div>
@@ -198,7 +199,6 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
           ))}
         </div>
       </section>
-      <footer className="app-footer"><span>הציורים נשמרים מקומית בדפדפן</span><span className="app-footer-right">הערות אישיות נשארות פרטיות</span></footer>
       {showCollectionDialog && <CollectionDialog key={editingCollection?.id ?? "new-collection"} collection={editingCollection} onCancel={() => { setShowCollectionDialog(false); setEditingCollection(undefined); }} onSave={saveCollectionFromDialog} />}
       {showBatchExport && exportRows.length > 0 && <BatchExportDialog rows={exportRows} onClose={() => setShowBatchExport(false)} />}
       {viewing && <DiagramViewDialog key={viewing.explanation.id} geometry={viewing.geometry} explanation={viewing.explanation} personalNote={data.notes.find((note) => note.explanationId === viewing.explanation.id)?.content} links={data.links} explanations={data.explanations} geometries={data.geometries} onClose={() => setViewing(undefined)} onEdit={() => onOpen(viewing.geometry, viewing.explanation)} onAddLink={addLink} onRemoveLink={removeLink} onViewLinked={(explanation, geometry) => setViewing({ explanation, geometry })} />}
@@ -260,6 +260,6 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
       <div className="diagram-comparison-grid"><figure><figcaption>{explanation.title}</figcaption><DiagramPreview geometry={geometry} showNumbers /></figure><figure><figcaption>{comparisonExplanation.title}</figcaption><DiagramPreview geometry={comparisonGeometry} showNumbers /></figure></div>
     </section>}
     <p className="diagram-view-count">{geometry.cells.length} משבצות</p>
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>סגור</button><SvgExportButton cells={geometry.cells} title={explanation.title} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><DiagramExportActions cells={geometry.cells} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><button type="button" className="primary-button" onClick={onEdit}>פתח בלוח לעריכה</button></div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>סגור</button><DiagramExportActions cells={geometry.cells} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><button type="button" className="primary-button" onClick={onEdit}>פתח בלוח לעריכה</button></div>
   </section></div>;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
 import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
@@ -16,11 +16,12 @@ import { BackupDialog } from "./BackupDialog";
 import { createNotebookBackup, importNotebookBackup } from "../storage/backupStorage";
 import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
-import { SvgExportButton } from "./SvgExportButton";
 import { DiagramExportActions } from "./DiagramExportActions";
 import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 import { SubdivisionDialog } from "./SubdivisionDialog";
 import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
+import { WorkspaceTabs } from "./WorkspaceTabs";
+import { ToolbarIconButton } from "./ToolbarIconButton";
 
 type Tool = "quick" | "erase" | "courtyard";
 type Drag =
@@ -79,7 +80,6 @@ export function App() {
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
   const [draftContext, setDraftContext] = useState<DraftContext>({});
   const [showLibrary, setShowLibrary] = useState(false);
-  const [showLibraryDrawer, setShowLibraryDrawer] = useState(false);
   const [showBackupDialog, setShowBackupDialog] = useState(false);
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
@@ -90,6 +90,7 @@ export function App() {
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
   const [duplicateGeometry, setDuplicateGeometry] = useState<DiagramGeometry>();
   const [tool, setTool] = useState<Tool>("quick");
+  const [ribbonTab, setRibbonTab] = useState<"draw" | "view" | "file">("draw");
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [cellSize, setCellSize] = useState(DEFAULT_CELL_SIZE);
@@ -335,24 +336,31 @@ export function App() {
     }
   }, [canvasSize, cellSize, cells, courtyardBounds, offset, runLabels, selectedArea]);
 
+  const zoomToAt = (point: Point, nextSize: number) => {
+    if (nextSize === cellSize) return;
+    const worldCenterX = (point.x - offset.x) / cellSize;
+    const worldCenterY = (point.y - offset.y) / cellSize;
+    setCellSize(nextSize);
+    setOffset({ x: point.x - worldCenterX * nextSize, y: point.y - worldCenterY * nextSize });
+  };
+
   const adjustZoom = (direction: -1 | 1) => {
     const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize + direction * CELL_SIZE_STEP));
-    if (nextSize === cellSize) return;
-    const centerX = canvasSize.width / 2;
-    const centerY = canvasSize.height / 2;
-    const worldCenterX = (centerX - offset.x) / cellSize;
-    const worldCenterY = (centerY - offset.y) / cellSize;
-    setCellSize(nextSize);
-    setOffset({ x: centerX - worldCenterX * nextSize, y: centerY - worldCenterY * nextSize });
+    zoomToAt({ x: canvasSize.width / 2, y: canvasSize.height / 2 }, nextSize);
   };
 
   const resetZoom = () => {
     const centerX = canvasSize.width / 2;
     const centerY = canvasSize.height / 2;
-    const worldCenterX = (centerX - offset.x) / cellSize;
-    const worldCenterY = (centerY - offset.y) / cellSize;
-    setCellSize(DEFAULT_CELL_SIZE);
-    setOffset({ x: centerX - worldCenterX * DEFAULT_CELL_SIZE, y: centerY - worldCenterY * DEFAULT_CELL_SIZE });
+    zoomToAt({ x: centerX, y: centerY }, DEFAULT_CELL_SIZE);
+  };
+
+  const onCanvasWheel = (event: WheelEvent<HTMLDivElement>) => {
+    if (!event.ctrlKey) return;
+    event.preventDefault();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize * Math.exp(-event.deltaY * 0.002)));
+    zoomToAt({ x: event.clientX - bounds.left, y: event.clientY - bounds.top }, nextSize);
   };
 
   const exportBackup = async () => {
@@ -646,7 +654,6 @@ export function App() {
     setHistory(EMPTY_HISTORY);
     setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id } : {});
     setShowLibrary(false);
-    setShowLibraryDrawer(false);
     setShowExplanationDialog(false);
     setDuplicateGeometry(undefined);
     setTool("quick");
@@ -662,7 +669,6 @@ export function App() {
     setHistory(EMPTY_HISTORY);
     setDraftContext({});
     setShowLibrary(false);
-    setShowLibraryDrawer(false);
     setTool("quick");
     setStatus("ציור חדש");
   };
@@ -679,65 +685,57 @@ export function App() {
       <header className="topbar">
         <div className="brand-mark" aria-hidden="true">ע</div>
         <div className="brand-copy">
-          <p className="eyebrow">סביבת לימוד למסכת עירובין</p>
           <h1>מחברת עירובין</h1>
         </div>
-        <div className={`draft-badge save-${saveState}`}><span /> {saveState === "loading" ? "טוען ציור" : saveState === "saving" ? "שומר ציור" : saveState === "error" ? "שגיאה בשמירה" : "הטיוטה נשמרה"}</div>
-        <span className={`backup-header-status ${backupStatus.shouldBackup ? "backup-due" : ""}`}>גיבוי אחרון: {formatBackupDate(backupStatus.lastBackupAt)}</span>
-        <button className={`secondary-button ${backupStatus.shouldBackup ? "backup-due-button" : ""}`} onClick={() => setShowBackupDialog(true)}>{backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"}</button>
-        <button className="secondary-button library-open-button" onClick={() => setShowLibraryDrawer(true)}>☷ ספרייה</button>
+        <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} />
+        <div className={`draft-badge save-${saveState}`} title={saveState === "error" ? status : undefined}><span /> {saveState === "loading" ? "טוען" : saveState === "saving" ? "שומר" : saveState === "error" ? "שגיאת שמירה" : "נשמר"}</div>
+        <ToolbarIconButton icon="backup" label={`${backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"} · גיבוי אחרון: ${formatBackupDate(backupStatus.lastBackupAt)}`} className={backupStatus.shouldBackup ? "backup-due-button" : ""} onClick={() => setShowBackupDialog(true)} />
       </header>
 
       <section className="workbench" aria-label="לוח העבודה">
         <div className="toolbar">
-          <div className="tool-group" role="toolbar" aria-label="כלי ציור">
-            <button className={`tool-button ${tool === "quick" ? "selected" : ""}`} onClick={() => setTool("quick")} aria-pressed={tool === "quick"}>
-              <span className="tool-icon">⇄</span> החלפה מהירה
-            </button>
-            <button className={`tool-button ${tool === "erase" ? "selected" : ""}`} onClick={() => setTool("erase")} aria-pressed={tool === "erase"}>
-              <span className="tool-icon">⌫</span> מחיקה
-            </button>
-            <button className={`tool-button ${tool === "courtyard" ? "selected" : ""}`} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); setStatus("גררו סביב שטח החצר ושחררו כדי ליצור היקף"); }} aria-pressed={tool === "courtyard"}>
-              <span className="tool-icon">⌑</span> הוספת חצר
-            </button>
+          <div className="ribbon-tabs" role="tablist" aria-label="פקודות לוח">
+            <button type="button" role="tab" aria-selected={ribbonTab === "draw"} className={ribbonTab === "draw" ? "active" : ""} onClick={() => setRibbonTab("draw")}>ציור</button>
+            <button type="button" role="tab" aria-selected={ribbonTab === "view"} className={ribbonTab === "view" ? "active" : ""} onClick={() => setRibbonTab("view")}>תצוגה</button>
+            <button type="button" role="tab" aria-selected={ribbonTab === "file"} className={ribbonTab === "file" ? "active" : ""} onClick={() => setRibbonTab("file")}>ייצוא</button>
           </div>
-          <div className="toolbar-actions">
-            <button className="secondary-button" onClick={openResizeDialog} disabled={cells.size === 0}>שינוי גודל ציור</button>
-            {selectedArea && <>
-              <button className="primary-button" onClick={deleteSelectedArea}>מחק שטח ({selectedArea.length})</button>
-              <button className="clear-button" onClick={() => { setSelectedArea(undefined); setStatus("בחירת השטח בוטלה"); }}>ביטול בחירה</button>
+          <div className="ribbon-actions" role="toolbar" aria-label="פעולות ללשונית הנבחרת">
+            {ribbonTab === "draw" && <>
+              <ToolbarIconButton icon="quick" label="החלפה מהירה" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
+              <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
+              <ToolbarIconButton icon="courtyard" label="הוספת חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
+              <span className="ribbon-divider" />
+              <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
+              <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
+              <ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} />
+              <ToolbarIconButton icon="save" label="שמור בספרייה" className="emphasized-icon" onClick={() => void openExplanationDialog()} />
+              <ToolbarIconButton icon="clear" label="נקה לוח" onClick={clearBoard} />
+              {selectedArea && <>
+                <span className="ribbon-divider" />
+                <ToolbarIconButton icon="clear" label={`מחק שטח (${selectedArea.length} משבצות)`} className="danger-icon" onClick={deleteSelectedArea} />
+                <ToolbarIconButton icon="close" label="בטל בחירת שטח" onClick={() => setSelectedArea(undefined)} />
+              </>}
             </>}
-            <button className="clear-button" onClick={() => applyHistory("undo")} disabled={history.past.length === 0} title="Ctrl+Z">ביטול</button>
-            <button className="clear-button" onClick={() => applyHistory("redo")} disabled={history.future.length === 0} title="Ctrl+Y">ביצוע מחדש</button>
-            <button className="primary-button" onClick={() => void openExplanationDialog()}>שמור בספרייה</button>
-            <span className="pan-tip"><kbd>רווח</kbd> + גרירה להזזת הלוח</span>
-            <button className="secondary-button" onClick={() => setShowLibrary(true)}>מסך הספרייה</button>
-            <button className="clear-button" onClick={clearBoard}>נקה לוח</button>
+            {ribbonTab === "view" && <>
+              <ToolbarIconButton icon="zoomOut" label="הקטן משבצות" disabled={cellSize <= MIN_CELL_SIZE} onClick={() => adjustZoom(-1)} />
+              <output className="zoom-output" aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output>
+              <ToolbarIconButton icon="zoomIn" label="הגדל משבצות" disabled={cellSize >= MAX_CELL_SIZE} onClick={() => adjustZoom(1)} />
+              <ToolbarIconButton icon="reset" label="איפוס גודל תצוגה" onClick={resetZoom} />
+              <span className="ribbon-divider" />
+              <ToolbarIconButton icon="resize" label="שינוי גודל הציור" disabled={cells.size === 0} onClick={openResizeDialog} />
+              <div className="legend" aria-label="מקרא סוגי משבצות">
+                {CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}
+                <span><i className="legend-swatch empty" />ריק</span>
+              </div>
+            </>}
+            {ribbonTab === "file" && <>
+              <DiagramExportActions cells={cellList} geometryVersion={1} />
+              <ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} />
+            </>}
           </div>
         </div>
 
-        <div className="canvas-heading">
-          <div>
-            <h2>לוח משבצות</h2>
-            <p>משטח ללא גבולות · אפשר לצייר לכל הכיוונים</p>
-          </div>
-          <div className="canvas-heading-tools">
-            <SvgExportButton cells={cellList} geometryVersion={1} onStatus={setStatus} />
-            <DiagramExportActions cells={cellList} geometryVersion={1} />
-            <div className="zoom-controls" aria-label="שינוי גודל המשבצות">
-              <button type="button" className="zoom-button" aria-label="הקטן משבצות" onClick={() => adjustZoom(-1)} disabled={cellSize <= MIN_CELL_SIZE}>−</button>
-              <output aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output>
-              <button type="button" className="zoom-button" aria-label="הגדל משבצות" onClick={() => adjustZoom(1)} disabled={cellSize >= MAX_CELL_SIZE}>+</button>
-              <button type="button" className="zoom-reset" onClick={resetZoom}>איפוס</button>
-            </div>
-            <div className="legend" aria-label="מקרא סוגי משבצות">
-              {CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}
-              <span><i className="legend-swatch empty" />ריק</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
+        <div className="canvas-viewport" ref={viewportRef} onWheel={onCanvasWheel} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
           <canvas
             ref={canvasRef}
             aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. החזקת רווח וגרירה מזיזה את הלוח."
@@ -750,10 +748,7 @@ export function App() {
           {cells.size === 0 && <div className="canvas-hint" aria-hidden="true"><span>＋</span><br />הלוח שלך מתחיל כאן</div>}
         </div>
 
-        <footer className="canvas-footer">
-          <p role="status" aria-live="polite">{status}</p>
-          <p className={`temporary-note save-${saveState}`}>{saveState === "loading" ? "טוען את הציור האחרון…" : saveState === "saving" ? "שומר את הציור…" : saveState === "error" ? "השמירה נכשלה — בדוק את הגדרות האחסון בדפדפן" : "הציור נשמר אוטומטית במחשב הזה"}</p>
-        </footer>
+        <p className="visually-hidden" role="status" aria-live="polite">{status}</p>
       </section>
 
       {showExplanationDialog && <ExplanationDialog
@@ -771,7 +766,6 @@ export function App() {
         onBackToEditing={() => setDuplicateGeometry(undefined)}
       />}
 
-      {showLibraryDrawer && <LibraryScreen mode="drawer" onBack={() => setShowLibraryDrawer(false)} onNew={startNewDrawing} onOpen={openGeometry} />}
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
       {cellContextMenu && <>
         <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />

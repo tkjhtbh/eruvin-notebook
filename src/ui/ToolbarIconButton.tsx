@@ -1,0 +1,33 @@
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+
+export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close";
+
+const paths: Record<ToolbarIcon, ReactNode> = {
+  new: <><path d="M12 5v14M5 12h14" /></>,
+  save: <><path d="M4 4h14l2 2v14H4z" /><path d="M8 4v6h8V4M8 20v-6h8v6" /></>,
+  undo: <><path d="M9 14 4 9l5-5" /><path d="M4 9h9a7 7 0 0 1 0 14h-2" /></>,
+  redo: <><path d="m15 14 5-5-5-5" /><path d="M20 9h-9a7 7 0 0 0 0 14h2" /></>,
+  erase: <><path d="m3 14 9-10a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-7 7H8z" /><path d="m9 8 8 8" /></>,
+  quick: <><path d="M4 8h14l-3-3M20 16H6l3 3" /><path d="M18 5v6M6 13v6" /></>,
+  courtyard: <><path d="M4 4h16v16H4z" /><path d="M7 7h10v10H7z" /></>,
+  resize: <><path d="M8 4H4v4M16 4h4v4M4 16v4h4M20 16v4h-4" /><path d="m4 4 5 5m11-5-5 5M4 20l5-5m11 5-5-5" /></>,
+  clear: <><path d="M4 7h16M10 11v7m4-7v7M6 7l1 14h10l1-14M9 7V4h6v3" /></>,
+  zoomIn: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5M10.5 7.5v6M7.5 10.5h6" /></>,
+  zoomOut: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5M7.5 10.5h6" /></>,
+  reset: <><path d="M4 8V3m0 0h5M4 3l4 4a8 8 0 1 1-2 8" /></>,
+  backup: <><path d="M12 3 4 6v5c0 5 3.4 8.3 8 10 4.6-1.7 8-5 8-10V6z" /><path d="M8 12h8M12 8v8" /></>,
+  export: <><path d="M12 3v12M7 8l5-5 5 5" /><path d="M5 13v7h14v-7" /></>,
+  close: <><path d="m6 6 12 12M18 6 6 18" /></>,
+};
+
+interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> {
+  icon: ToolbarIcon;
+  label: string;
+  children?: never;
+}
+
+export function ToolbarIconButton({ icon, label, className = "", ...props }: Props) {
+  return <button type="button" className={`toolbar-icon-button ${className}`} aria-label={label} title={label} {...props}>
+    <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{paths[icon]}</svg>
+  </button>;
+}
