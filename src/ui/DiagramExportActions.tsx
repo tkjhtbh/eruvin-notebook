@@ -67,15 +67,16 @@ function downloadPng(blob: Blob, title?: string): void {
 function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClose }: Props & { onClose: () => void }) {
   const [style, setStyle] = useState<SvgStyle>("monochrome");
   const [diagramMode, setDiagramMode] = useState<DiagramMode>("cells");
+  const [showDimensions, setShowDimensions] = useState(true);
   const [includeCaption, setIncludeCaption] = useState(false);
   const [pngBackground, setPngBackground] = useState<PngBackground>("white");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const scene = useMemo(() => buildVectorScene({ cells }), [cells]);
   const svg = useMemo(() => renderVectorSceneToSvg(scene, {
-    cells, style, diagramMode, geometryId, geometryVersion,
+    cells, style, diagramMode, showDimensions, geometryId, geometryVersion,
     ...(includeCaption ? { caption: { title, source } } : {}),
-  }), [scene, cells, style, diagramMode, geometryId, geometryVersion, includeCaption, title, source]);
+  }), [scene, cells, style, diagramMode, showDimensions, geometryId, geometryVersion, includeCaption, title, source]);
   const [previewUrl, setPreviewUrl] = useState("");
 
   useEffect(() => {
@@ -154,6 +155,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
       <label><input type="radio" name="diagram-mode" checked={diagramMode === "cells"} onChange={() => setDiagramMode("cells")} /> משבצות מלאות</label>
       <label><input type="radio" name="diagram-mode" checked={diagramMode === "lines"} onChange={() => setDiagramMode("lines")} /> קווים בלבד ומספרי אורך</label>
     </fieldset>
+    <label className="export-caption-option"><input type="checkbox" checked={showDimensions} onChange={(event) => setShowDimensions(event.target.checked)} /> להציג מספרי אורך מחוץ לקווים</label>
     <label className="export-caption-option"><input type="checkbox" checked={includeCaption} onChange={(event) => setIncludeCaption(event.target.checked)} /> לכלול שם ומקור מתחת לתרשים</label>
     <fieldset className="export-style-options"><legend>רקע לקובץ PNG</legend>
       <label><input type="radio" name="export-background" checked={pngBackground === "white"} onChange={() => setPngBackground("white")} /> לבן (מומלץ ל-Word ולהדפסה)</label>

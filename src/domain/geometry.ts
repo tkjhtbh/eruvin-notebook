@@ -189,37 +189,31 @@ export type RunDirection = "horizontal" | "vertical";
 export interface CellRun { typeId: string; line: number; start: number; length: number; }
 
 export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection): CellRun[] {
-  const points = [...cells]
-    .map((cell) => ({
-      line: direction === "horizontal" ? cell.y : cell.x,
-      position: direction === "horizontal" ? cell.x : cell.y,
-      typeId: cell.regions.length === 1 && isFullRegion(cell.regions[0]!) ? cell.regions[0]!.typeId : null,
-    }))
-    .sort((left, right) => left.line - right.line || left.position - right.position);
+  const segments = [...cells].flatMap((cell) => cell.regions.map((region) => {
+    const crossStart = direction === "horizontal" ? cell.y + region.yStart.n / region.yStart.d : cell.x + region.xStart.n / region.xStart.d;
+    const crossEnd = direction === "horizontal" ? cell.y + region.yEnd.n / region.yEnd.d : cell.x + region.xEnd.n / region.xEnd.d;
+    const start = direction === "horizontal" ? cell.x + region.xStart.n / region.xStart.d : cell.y + region.yStart.n / region.yStart.d;
+    const end = direction === "horizontal" ? cell.x + region.xEnd.n / region.xEnd.d : cell.y + region.yEnd.n / region.yEnd.d;
+    return { typeId: region.typeId, crossStart, crossEnd, start, end };
+  })).sort((left, right) => left.crossStart - right.crossStart || left.crossEnd - right.crossEnd || left.start - right.start || left.typeId.localeCompare(right.typeId));
   const runs: CellRun[] = [];
-  let active: CellRun | undefined;
-  let previousPosition: number | undefined;
-  let previousLine: number | undefined;
-  let previousType: string | null = null;
-  const finish = () => { if (active) runs.push(active); active = undefined; };
+  let active: { typeId: string; crossStart: number; crossEnd: number; start: number; end: number } | undefined;
+  const finish = () => {
+    if (active) runs.push({ typeId: active.typeId, line: (active.crossStart + active.crossEnd) / 2 - 0.5, start: active.start, length: active.end - active.start });
+    active = undefined;
+  };
+  const epsilon = 1e-8;
 
-  for (const point of points) {
-    if (point.typeId === null) {
-      finish();
-      previousLine = point.line;
-      previousPosition = point.position;
-      previousType = null;
+  for (const segment of segments) {
+    const sameBand = active && Math.abs(active.crossStart - segment.crossStart) < epsilon && Math.abs(active.crossEnd - segment.crossEnd) < epsilon;
+    if (active && sameBand && active.typeId === segment.typeId && segment.start <= active.end + epsilon && segment.end > active.end) {
+      active.end = segment.end;
+    } else if (active && sameBand && active.typeId === segment.typeId && segment.start <= active.end + epsilon) {
       continue;
-    }
-    if (active && point.line === previousLine && point.position === previousPosition! + 1 && point.typeId === previousType) {
-      active.length++;
     } else {
       finish();
-      active = { typeId: point.typeId, line: point.line, start: point.position, length: 1 };
+      active = { typeId: segment.typeId, crossStart: segment.crossStart, crossEnd: segment.crossEnd, start: segment.start, end: segment.end };
     }
-    previousLine = point.line;
-    previousPosition = point.position;
-    previousType = point.typeId;
   }
   finish();
   return runs;

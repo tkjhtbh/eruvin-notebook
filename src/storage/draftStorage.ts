@@ -117,6 +117,67 @@ export async function saveActiveDraft(cells: CellRecord[], context: DraftContext
   }
 }
 
+export async function saveDraftSnapshot(cells: CellRecord[], context: DraftContext = {}): Promise<StoredDraft> {
+  const database = await openNotebookDatabase();
+  const draft: StoredDraft = { id: `draft-${crypto.randomUUID()}`, schemaVersion: 1, cells, updatedAt: new Date().toISOString(), ...context };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(DRAFTS_STORE, "readwrite");
+      transaction.objectStore(DRAFTS_STORE).put(draft);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("שמירת הציור הקודם נכשלה"));
+      transaction.onabort = () => reject(transaction.error ?? new Error("שמירת הציור הקודם בוטלה"));
+    });
+    markNotebookChanged();
+    return draft;
+  } finally { database.close(); }
+}
+
+export async function loadDraftSnapshots(): Promise<StoredDraft[]> {
+  const database = await openNotebookDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(DRAFTS_STORE, "readonly");
+      const request = transaction.objectStore(DRAFTS_STORE).getAll();
+      request.onsuccess = () => resolve((request.result as StoredDraft[]).filter((draft) => draft.id !== ACTIVE_DRAFT_ID).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)));
+      request.onerror = () => reject(request.error ?? new Error("טעינת הציורים הקודמים נכשלה"));
+    });
+  } finally { database.close(); }
+}
+
+export async function activateDraftSnapshot(id: string): Promise<StoredDraft> {
+  const database = await openNotebookDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const transaction = database.transaction(DRAFTS_STORE, "readwrite");
+      const store = transaction.objectStore(DRAFTS_STORE);
+      const request = store.get(id);
+      request.onsuccess = () => {
+        const draft = request.result as StoredDraft | undefined;
+        if (!draft) { transaction.abort(); reject(new Error("הציור השמור כבר אינו קיים.")); return; }
+        store.put({ ...draft, id: ACTIVE_DRAFT_ID, updatedAt: new Date().toISOString() });
+        store.delete(id);
+        transaction.oncomplete = () => { markNotebookChanged(); resolve(draft); };
+      };
+      request.onerror = () => reject(request.error ?? new Error("פתיחת הציור השמור נכשלה"));
+      transaction.onerror = () => reject(transaction.error ?? new Error("פתיחת הציור השמור נכשלה"));
+    });
+  } finally { database.close(); }
+}
+
+export async function deleteDraftSnapshot(id: string): Promise<void> {
+  const database = await openNotebookDatabase();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = database.transaction(DRAFTS_STORE, "readwrite");
+      transaction.objectStore(DRAFTS_STORE).delete(id);
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("מחיקת הציור נכשלה"));
+    });
+    markNotebookChanged();
+  } finally { database.close(); }
+}
+
 export async function requestPersistentStorage(): Promise<boolean> {
   if (!navigator.storage?.persist) return false;
   return navigator.storage.persist();

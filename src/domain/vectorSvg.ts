@@ -7,6 +7,7 @@ export type DiagramMode = "cells" | "lines";
 export interface SvgExportOptions {
   style?: SvgStyle;
   diagramMode?: DiagramMode;
+  showDimensions?: boolean;
   title?: string;
   description?: string;
   geometryId?: string;
@@ -47,8 +48,8 @@ function lineMarkup(item: VectorLinePrimitive): string {
 }
 
 function labelMarkup(item: VectorLabelPrimitive): string {
-  const x = world(item.position.x);
-  const y = world(item.position.y) + (item.direction === "horizontal" ? -0.28 : 0.28);
+  const x = world(item.position.x) + (item.side === "right" ? 0.72 : item.side === "left" ? -0.72 : 0);
+  const y = world(item.position.y) + (item.side === "bottom" ? 0.72 : item.side === "top" ? -0.72 : 0);
   const width = Math.max(0.5, item.text.length * 0.3 + 0.16);
   return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl"><rect x="${formatNumber(x - width / 2)}" y="${formatNumber(y - 0.25)}" width="${formatNumber(width)}" height="0.5" rx="0.1" fill="#ffffff" stroke="#35434e" stroke-width="0.022"/><text x="${formatNumber(x)}" y="${formatNumber(y + 0.005)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.34" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
 }
@@ -79,14 +80,25 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const title = options.title?.trim() || "תרשים עירובין";
   const description = options.description?.trim() || "תרשים שנוצר מנתוני גאומטריה מובנים במחברת עירובין.";
   const { minX, minY, maxX, maxY } = scene.bounds;
-  const diagramWidth = maxX - minX + PADDING * 2;
-  const diagramHeight = maxY - minY + PADDING * 2;
+  const sceneLabels = options.showDimensions === false ? [] : scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label");
+  const labelBounds = sceneLabels.map((item) => {
+    const x = world(item.position.x) + (item.side === "right" ? 0.72 : item.side === "left" ? -0.72 : 0);
+    const y = world(item.position.y) + (item.side === "bottom" ? 0.72 : item.side === "top" ? -0.72 : 0);
+    const width = Math.max(0.5, item.text.length * 0.3 + 0.16);
+    return { minX: x - width / 2, maxX: x + width / 2, minY: y - 0.25, maxY: y + 0.25 };
+  });
+  const contentMinX = Math.min(minX, ...labelBounds.map((bounds) => bounds.minX));
+  const contentMaxX = Math.max(maxX, ...labelBounds.map((bounds) => bounds.maxX));
+  const contentMinY = Math.min(minY, ...labelBounds.map((bounds) => bounds.minY));
+  const contentMaxY = Math.max(maxY, ...labelBounds.map((bounds) => bounds.maxY));
+  const diagramWidth = contentMaxX - contentMinX + PADDING * 2;
+  const diagramHeight = contentMaxY - contentMinY + PADDING * 2;
   const captions = [options.caption?.title?.trim(), options.caption?.source?.trim()].filter((line): line is string => Boolean(line));
   const captionWidth = captions.length ? Math.max(...captions.map((line) => line.length * 0.2 + 0.45)) : 0;
   const viewWidth = Math.max(diagramWidth, captionWidth);
   const viewHeight = diagramHeight + (captions.length ? 0.12 + captions.length * 0.38 : 0);
-  const viewMinX = (minX + maxX - viewWidth) / 2;
-  const viewMinY = minY - PADDING;
+  const viewMinX = (contentMinX + contentMaxX - viewWidth) / 2;
+  const viewMinY = contentMinY - PADDING;
   if (![viewMinX, viewMinY, viewWidth, viewHeight].every(Number.isFinite) || viewWidth <= 0 || viewHeight <= 0) {
     throw new Error("גבולות התרשים אינם מתאימים לייצוא SVG.");
   }
@@ -95,7 +107,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const heightMm = viewHeight * millimetersPerUnit;
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
   const lines = scene.primitives.filter((item): item is VectorLinePrimitive => item.kind === "line");
-  const labels = scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label");
+  const labels = sceneLabels;
   const captionMarkup = captions.map((line, index) => {
     const y = maxY + 0.32 + index * 0.38;
     return `<text x="${formatNumber(viewMinX + viewWidth - 0.08)}" y="${formatNumber(y)}" text-anchor="end" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.22" fill="#222222" direction="rtl" unicode-bidi="isolate">${escapeXml(line)}</text>`;

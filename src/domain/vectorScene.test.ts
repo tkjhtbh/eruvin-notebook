@@ -39,6 +39,13 @@ describe("buildVectorScene", () => {
     ]));
   });
 
+  it("labels a fractional extension of a run with its decimal length", () => {
+    const scene = buildVectorScene({ cells: [fullCell(0, 0, "built"), fullCell(1, 0, "built"), { x: 2, y: 0, regions: [
+      region(f(0), f(1, 4), f(0), f(1), "built"), region(f(1, 4), f(1), f(0), f(1), "open"),
+    ] }] });
+    expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "label", text: "2.25", direction: "horizontal" }));
+  });
+
   it("produces deterministic primitives regardless of cell insertion order", () => {
     const cells = [fullCell(1, 0, "open"), fullCell(0, 0, "built")];
     expect(buildVectorScene({ cells })).toEqual(buildVectorScene({ cells: [...cells].reverse() }));

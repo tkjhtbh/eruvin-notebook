@@ -9,7 +9,7 @@ import type { ExplanationDefaults } from "./ExplanationDialog";
 import { ExplanationDialog } from "./ExplanationDialog";
 import { LibraryScreen } from "./LibraryScreen";
 import { EMPTY_HISTORY, recordAction, redo, undo, type CellChange, type HistoryState } from "../domain/history";
-import { loadActiveDraft, requestPersistentStorage, saveActiveDraft, type DraftContext } from "../storage/draftStorage";
+import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftSnapshots, requestPersistentStorage, saveActiveDraft, saveDraftSnapshot, type DraftContext, type StoredDraft } from "../storage/draftStorage";
 import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
 import { BackupDialog } from "./BackupDialog";
@@ -22,6 +22,7 @@ import { SubdivisionDialog } from "./SubdivisionDialog";
 import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ToolbarIconButton } from "./ToolbarIconButton";
+import { RecentDraftsDialog } from "./RecentDraftsDialog";
 
 type Tool = "quick" | "erase" | "courtyard";
 type Drag =
@@ -43,13 +44,16 @@ function fractionValue(value: { n: number; d: number }): number {
   return value.n / value.d;
 }
 
-function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: number, centerY: number, side: "top" | "bottom"): void {
-  const yOffset = side === "top" ? -8 : side === "bottom" ? 8 : 0;
+function formatRunLength(value: number): string {
+  return String(Number(value.toFixed(2)));
+}
+
+function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: number, centerY: number): void {
   context.save();
   context.font = "700 12px Arial, sans-serif";
   const width = Math.max(18, context.measureText(text).width + 8);
   const height = 14;
-  const y = centerY + yOffset;
+  const y = centerY;
   context.fillStyle = "rgba(255,255,255,.96)";
   context.strokeStyle = "rgba(74,91,105,.40)";
   context.lineWidth = 1;
@@ -92,6 +96,10 @@ export function App() {
   const [tool, setTool] = useState<Tool>("quick");
   const [ribbonTab, setRibbonTab] = useState<"draw" | "view" | "file">("draw");
   const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
+  const [showRunNumbers, setShowRunNumbers] = useState(true);
+  const [showRecentDrafts, setShowRecentDrafts] = useState(false);
+  const [recentDrafts, setRecentDrafts] = useState<StoredDraft[]>([]);
+  const [previousDraftSaved, setPreviousDraftSaved] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [cellSize, setCellSize] = useState(DEFAULT_CELL_SIZE);
@@ -333,13 +341,13 @@ export function App() {
       context.restore();
     }
 
-    for (const label of runLabels) {
-      const centerX = label.centerX * cellSize + offset.x;
-      const centerY = label.centerY * cellSize + offset.y;
+    for (const label of showRunNumbers ? runLabels : []) {
+      const centerX = (label.centerX + (label.side === "right" ? 0.72 : label.side === "left" ? -0.72 : 0)) * cellSize + offset.x;
+      const centerY = (label.centerY + (label.side === "bottom" ? 0.72 : label.side === "top" ? -0.72 : 0)) * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
-      drawRunLabel(context, String(label.length), centerX, centerY, label.side);
+      drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
     }
-  }, [canvasSize, cellSize, cells, courtyardBounds, offset, runLabels, selectedArea]);
+  }, [canvasSize, cellSize, cells, courtyardBounds, offset, runLabels, selectedArea, showRunNumbers]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -670,17 +678,56 @@ export function App() {
     return true;
   };
 
-  const startNewDrawing = () => {
-    if (cellsRef.current.size > 0 && !window.confirm("להתחיל ציור חדש? הטיוטה הפעילה תוחלף; ציורים שכבר נשמרו בספרייה יישארו שם.")) return;
+  const startNewDrawing = async () => {
+    const hadPrevious = cellsRef.current.size > 0 || Boolean(draftContext.title?.trim() || draftContext.explanation?.trim());
+    if (hadPrevious) {
+      try {
+        await saveDraftSnapshot([...cellsRef.current.values()], draftContext);
+        setStatus("הציור הקודם נשמר בטיוטות");
+      } catch (error) {
+        setStatus(error instanceof Error ? error.message : "שמירת הציור הקודם נכשלה");
+        return;
+      }
+    }
     updateCells(new Map());
     setSelectedArea(undefined);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setDraftContext({});
     setShowCanvasExplanation(false);
+    setPreviousDraftSaved(hadPrevious);
     setShowLibrary(false);
     setTool("quick");
-    setStatus("ציור חדש");
+    setStatus("ציור חדש — הקודם נשמר בטיוטות");
+  };
+
+  const showDraftHistory = async () => {
+    try { setRecentDrafts(await loadDraftSnapshots()); setShowRecentDrafts(true); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "טעינת הטיוטות נכשלה"); }
+  };
+
+  const openSavedDraft = async (draft: StoredDraft) => {
+    try {
+      if (cellsRef.current.size > 0 || draftContext.title?.trim() || draftContext.explanation?.trim()) {
+        await saveDraftSnapshot([...cellsRef.current.values()], draftContext);
+      }
+      const restored = await activateDraftSnapshot(draft.id);
+      const next = new Map(restored.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
+      updateCells(next);
+      setDraftContext({ explanationId: restored.explanationId, baseGeometryId: restored.baseGeometryId, title: restored.title ?? "", explanation: restored.explanation ?? "" });
+      historyRef.current = EMPTY_HISTORY;
+      setHistory(EMPTY_HISTORY);
+      setSelectedArea(undefined);
+      setShowRecentDrafts(false);
+      setPreviousDraftSaved(false);
+      setStatus("הטיוטה נפתחה");
+    } catch (error) { setStatus(error instanceof Error ? error.message : "פתיחת הטיוטה נכשלה"); }
+  };
+
+  const removeSavedDraft = async (draft: StoredDraft) => {
+    if (!window.confirm(`למחוק את הטיוטה „${draft.title || "ציור ללא שם"}”?`)) return;
+    try { await deleteDraftSnapshot(draft.id); setRecentDrafts(await loadDraftSnapshots()); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "מחיקת הטיוטה נכשלה"); }
   };
 
   if (showLibrary) return <LibraryScreen
@@ -696,6 +743,7 @@ export function App() {
         <div className="brand-mark" aria-hidden="true">ע</div>
         <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><input className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
         <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} />
+        <ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void showDraftHistory()} />
         <div className={`draft-badge save-${saveState}`} title={saveState === "error" ? status : undefined}><span /> {saveState === "loading" ? "טוען" : saveState === "saving" ? "שומר" : saveState === "error" ? "שגיאת שמירה" : "נשמר"}</div>
         <ToolbarIconButton icon="backup" label={`${backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"} · גיבוי אחרון: ${formatBackupDate(backupStatus.lastBackupAt)}`} className={backupStatus.shouldBackup ? "backup-due-button" : ""} onClick={() => setShowBackupDialog(true)} />
       </header>
@@ -727,6 +775,7 @@ export function App() {
             {ribbonTab === "view" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="zoomOut" label="הקטן משבצות" disabled={cellSize <= MIN_CELL_SIZE} onClick={() => adjustZoom(-1)} /><output className="zoom-output" aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output><ToolbarIconButton icon="zoomIn" label="הגדל משבצות" disabled={cellSize >= MAX_CELL_SIZE} onClick={() => adjustZoom(1)} /><ToolbarIconButton icon="reset" label="איפוס גודל תצוגה" onClick={resetZoom} /></div><span className="ribbon-group-title">תצוגת הלוח</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="resize" label="שינוי גודל הציור" disabled={cells.size === 0} onClick={openResizeDialog} /></div><span className="ribbon-group-title">גודל ציור</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="numbers" label={showRunNumbers ? "הסתר מספרי רצפים" : "הצג מספרי רצפים"} aria-pressed={showRunNumbers} className={showRunNumbers ? "selected" : ""} onClick={() => setShowRunNumbers((visible) => !visible)} /></div><span className="ribbon-group-title">מספרים</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><div className="legend" aria-label="מקרא סוגי משבצות">{CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}<span><i className="legend-swatch empty" />ריק</span></div></div><span className="ribbon-group-title">מקרא</span></div>
             </>}
             {ribbonTab === "file" && <>
@@ -772,6 +821,8 @@ export function App() {
       />}
 
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
+      {showRecentDrafts && <RecentDraftsDialog drafts={recentDrafts} onClose={() => setShowRecentDrafts(false)} onOpen={(draft) => void openSavedDraft(draft)} onDelete={(draft) => void removeSavedDraft(draft)} />}
+      {previousDraftSaved && <div className="saved-draft-toast" role="status"><span>הציור הקודם נשמר.</span><button type="button" className="text-button" onClick={() => void showDraftHistory()}>פתח ציורים קודמים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setPreviousDraftSaved(false)}>×</button></div>}
       <ToolbarIconButton icon="new" label="הוסף ציור חדש" className="floating-new-button" onClick={startNewDrawing} />
       {cellContextMenu && <>
         <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />

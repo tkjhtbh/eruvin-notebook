@@ -25,6 +25,7 @@ export interface VectorLabelPrimitive {
   text: string;
   role: "dimension" | "note" | "marker";
   direction?: "horizontal" | "vertical";
+  side?: "top" | "bottom" | "left" | "right";
 }
 export interface VectorScene {
   sceneVersion: number;
@@ -49,6 +50,16 @@ function key(value: Fraction): string {
 
 function edgeGroupKey(axis: Edge["axis"], fixed: Fraction): string { return `${axis}:${key(fixed)}`; }
 function numeric(value: Fraction): number { return value.n / value.d; }
+
+function fractionFromNumber(value: number): Fraction {
+  const scale = Math.max(1, Math.min(1_000_000, Math.floor(Number.MAX_SAFE_INTEGER / Math.max(1, Math.abs(value)))));
+  const numerator = Math.round(value * scale);
+  let left = Math.abs(numerator);
+  let right = scale;
+  while (right) [left, right] = [right, left % right];
+  const divisor = Math.max(1, left);
+  return { n: numerator / divisor, d: scale / divisor };
+}
 
 /** Builds a deterministic, semantic vector scene from stored geometry. */
 export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { cells: CellRecord[] }, _options: VectorSceneOptions = {}): VectorScene {
@@ -122,10 +133,14 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   for (const [direction, runs] of [["horizontal", horizontal], ["vertical", vertical]] as const) {
     for (const [index, run] of runs.entries()) {
       if (run.length < 2) continue;
-      const center = normalizeFraction({ n: 2 * run.start + run.length, d: 2 });
-      const fixed = normalizeFraction({ n: 2 * run.line + 1, d: 2 });
+      const center = fractionFromNumber(run.start + run.length / 2);
+      const fixed = fractionFromNumber(run.line + 0.5);
       const position = direction === "horizontal" ? { x: center, y: fixed } : { x: fixed, y: center };
-      labels.push({ kind: "label", id: `${direction}:${index}:${run.line}:${run.start}:${run.typeId}`, position, text: String(run.length), role: "dimension", direction });
+      const centerValue = run.line + 0.5;
+      const side = direction === "horizontal"
+        ? centerValue - minY <= maxY - centerValue ? "top" : "bottom"
+        : centerValue - minX <= maxX - centerValue ? "left" : "right";
+      labels.push({ kind: "label", id: `${direction}:${index}:${run.line}:${run.start}:${run.typeId}`, position, text: String(Number(run.length.toFixed(2))), role: "dimension", direction, side });
     }
   }
 

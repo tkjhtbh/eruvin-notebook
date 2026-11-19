@@ -55,6 +55,13 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain("dimension-label");
   });
 
+  it("can omit dimensions when labels are not wanted", () => {
+    const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built")];
+    const scene = buildVectorScene({ cells });
+    const svg = renderVectorSceneToSvg(scene, { cells, showDimensions: false });
+    expect(svg).not.toContain("dimension-label");
+  });
+
   it("adds title and source only when a caption is explicitly requested", () => {
     const cells = [fullCell(0, 0, "built")];
     const withoutCaption = svgFor(cells);
@@ -86,7 +93,7 @@ describe("renderVectorSceneToSvg", () => {
     ]);
     const svg = renderVectorSceneToSvg(scene, { cells });
     expect((svg.match(/<polygon\b/g) ?? [])).toHaveLength(10_000);
-    expect(svg).toContain('viewBox="-5000.35 -2.35 10000.7 1.7"');
+    expect(svg).toContain('viewBox="-5000.35 -2.82 10000.7 2.17"');
     const printHtml = buildPdfPrintHtml(svg, "תרשים גדול");
     expect(printHtml).toContain("size: A4 portrait");
     expect(printHtml).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");

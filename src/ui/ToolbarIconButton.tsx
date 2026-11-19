@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note";
+export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers";
 
 const paths: Record<ToolbarIcon, ReactNode> = {
   new: <><path d="M12 5v14M5 12h14" /></>,
@@ -19,6 +19,8 @@ const paths: Record<ToolbarIcon, ReactNode> = {
   export: <><path d="M12 3v12M7 8l5-5 5 5" /><path d="M5 13v7h14v-7" /></>,
   close: <><path d="m6 6 12 12M18 6 6 18" /></>,
   note: <><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-6a7.5 7.5 0 1 1 17-3.5Z" /><path d="M7 10h8M7 14h5" /></>,
+  recent: <><path d="M4 7h16M4 12h16M4 17h10" /><circle cx="3" cy="7" r="1" /><circle cx="3" cy="12" r="1" /><circle cx="3" cy="17" r="1" /></>,
+  numbers: <><path d="M4 7h5M4 17h5M6.5 5v4M6.5 15v4M13 7h7M13 17h7" /><path d="M12 5v4M12 15v4" /></>,
 };
 
 interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "aria-label"> {

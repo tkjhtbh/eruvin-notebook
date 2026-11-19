@@ -9,7 +9,7 @@ describe("automatic run label placement", () => {
     );
     expect(labels.map((label) => label.direction)).toEqual(["horizontal", "vertical"]);
     expect(labels[0]?.side).toBe("top");
-    expect(labels[1]?.side).toBe("bottom");
+    expect(labels[1]?.side).toBe("left");
     expect(labels[0]?.length).toBe(3);
     expect(labels[1]?.length).toBe(3);
   });

@@ -27,18 +27,20 @@ export async function createNotebookBackup(cells: CellRecord[], context: { expla
   try {
     const transaction = database.transaction(STORE_NAMES, "readonly");
     const store = (name: typeof STORE_NAMES[number]) => transaction.objectStore(name);
-    const [geometries, explanations, collections, customTags, personalNotes, links] = await Promise.all([
+    const [geometries, explanations, collections, customTags, personalNotes, links, storedDrafts] = await Promise.all([
       requestResult(store("geometries").getAll() as IDBRequest<DiagramGeometry[]>),
       requestResult(store("explanations").getAll() as IDBRequest<DiagramExplanation[]>),
       requestResult(store("collections").getAll() as IDBRequest<DiagramCollection[]>),
       requestResult(store("customTags").getAll() as IDBRequest<DiagramTag[]>),
       requestResult(store("personalNotes").getAll() as IDBRequest<PersonalNote[]>),
       requestResult(store("links").getAll() as IDBRequest<DiagramLink[]>),
+      requestResult(store("drafts").getAll() as IDBRequest<StoredDraft[]>),
     ]);
     const draft: DiagramDraft = { id: ACTIVE_DRAFT_ID, cells, updatedAt: new Date().toISOString(), ...context };
     return {
       format: "eruvin-notebook-backup", schemaVersion: BACKUP_SCHEMA_VERSION, exportedAt: new Date().toISOString(),
-      cellTypes: [...CELL_TYPES], geometries, explanations, collections, customTags, personalNotes, links, drafts: [draft],
+      cellTypes: [...CELL_TYPES], geometries, explanations, collections, customTags, personalNotes, links,
+      drafts: [...storedDrafts.filter((item) => item.id !== ACTIVE_DRAFT_ID), draft],
     };
   } finally { database.close(); }
 }

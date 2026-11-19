@@ -169,6 +169,15 @@ describe("counts, rectangle measurements, and runs", () => {
     ]);
   });
 
+  it("adds exact partial-cell width to a horizontal run", () => {
+    const partial: CellRecord = { x: 2, y: 0, regions: [
+      region(f(0), f(1, 4), f(0), f(1), "built"), region(f(1, 4), f(1), f(0), f(1), "open"),
+    ] };
+    expect(computeRuns([fullCell(0, 0, "built"), fullCell(1, 0, "built"), partial], "horizontal")).toContainEqual({
+      typeId: "built", line: 0, start: 0, length: 2.25,
+    });
+  });
+
   it("returns no runs for an empty board and handles ten thousand marked cells", () => {
     expect(computeRuns([], "horizontal")).toEqual([]);
     const large = Array.from({ length: 10_000 }, (_, index) => fullCell(index % 200, Math.floor(index / 200), "built"));
@@ -178,14 +187,16 @@ describe("counts, rectangle measurements, and runs", () => {
     expect(countByType(large).byType.built).toBe(10_000);
   });
 
-  it("finds vertical runs and treats a partial cell as a break", () => {
+  it("finds vertical runs and measures a partial cell's occupied strip", () => {
     const column = [fullCell(-3, -2, "open"), fullCell(-3, -1, "open"), fullCell(-3, 0, "open"), fullCell(-3, 2, "open")];
     expect(computeRuns(column, "vertical")).toEqual([
       { typeId: "open", line: -3, start: -2, length: 3 }, { typeId: "open", line: -3, start: 2, length: 1 },
     ]);
     const partial: CellRecord = { x: -3, y: 0, regions: [region(f(0), f(1, 2), f(0), f(1), "open")] };
     expect(computeRuns([column[0]!, column[1]!, partial, column[3]!], "vertical")).toEqual([
-      { typeId: "open", line: -3, start: -2, length: 2 }, { typeId: "open", line: -3, start: 2, length: 1 },
+      { typeId: "open", line: -3.25, start: 0, length: 1 },
+      { typeId: "open", line: -3, start: -2, length: 2 },
+      { typeId: "open", line: -3, start: 2, length: 1 },
     ]);
   });
 
