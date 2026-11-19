@@ -12,6 +12,8 @@ import { EMPTY_HISTORY, recordAction, redo, undo, type CanvasLayerState, type Ce
 import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftSnapshots, requestPersistentStorage, saveActiveDraft, saveDraftSnapshot, type DraftContext, type StoredDraft } from "../storage/draftStorage";
 import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
+import { layoutOverlayRunLabels } from "./overlayRunLabels";
+import { canvasTextHitTest } from "./canvasTextHitTest";
 import { BackupDialog } from "./BackupDialog";
 import { createNotebookBackup, importNotebookBackup, replaceNotebookWithBackup } from "../storage/backupStorage";
 import { chooseLocalDataFolder, getLocalDataFolder, readSharedFolderBackup, writeSharedFolderBackup, type LocalDataFolder } from "../storage/localFolderData";
@@ -89,6 +91,23 @@ function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: 
   context.restore();
 }
 
+function findCanvasTextAtPoint(
+  context: CanvasRenderingContext2D,
+  annotations: CanvasText[],
+  point: Point,
+  cellSize: number,
+  offset: Point,
+): CanvasText | undefined {
+  for (const annotation of [...annotations].reverse()) {
+    context.save();
+    context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px Arial, sans-serif`;
+    const lineWidths = annotation.text.split("\n").map((line) => context.measureText(line).width);
+    context.restore();
+    if (canvasTextHitTest(annotation, point, lineWidths, cellSize, offset)) return annotation;
+  }
+  return undefined;
+}
+
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -147,6 +166,7 @@ export function App() {
   const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
   const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns), [horizontalRuns, verticalRuns]);
+  const diagonalRunLabels = useMemo(() => layoutOverlayRunLabels(draftContext.overlayCells ?? []), [draftContext.overlayCells]);
 
   const updateCells = useCallback((next: Map<string, CellRecord>) => {
     cellsRef.current = next;
@@ -467,7 +487,13 @@ export function App() {
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
     }
-  }, [canvasSize, cellSize, cells, courtyardBounds, diagonalPreview, draftContext.annotations, draftContext.overlayCells, offset, runLabels, selectedArea, showRunNumbers]);
+    for (const label of showRunNumbers ? diagonalRunLabels : []) {
+      const centerX = (label.centerX + label.normalX * 0.72) * cellSize + offset.x;
+      const centerY = (label.centerY + label.normalY * 0.72) * cellSize + offset.y;
+      if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
+      drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
+    }
+  }, [canvasSize, cellSize, cells, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, offset, runLabels, selectedArea, showRunNumbers]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -668,7 +694,8 @@ export function App() {
       return;
     }
     if (tool === "text") {
-      const existing = [...(draftContext.annotations ?? [])].reverse().find((item) => Math.hypot(item.x - worldPoint.x, item.y - worldPoint.y) < 0.55);
+      const context = event.currentTarget.getContext("2d");
+      const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset) : undefined;
       if (existing) {
         dragRef.current = { kind: "textMove", annotation: existing, currentAnnotation: existing, startWorld: worldPoint, startPoint: point, moved: false, layersBefore: { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] } };
         event.currentTarget.setPointerCapture(event.pointerId);
