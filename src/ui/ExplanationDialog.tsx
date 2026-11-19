@@ -5,6 +5,8 @@ import type { ExplanationInput } from "../storage/libraryStorage";
 export interface ExplanationDefaults {
   explanation?: DiagramExplanation;
   personalNote?: string;
+  title?: string;
+  content?: string;
 }
 
 interface Props {
@@ -21,12 +23,12 @@ interface Props {
 
 export function ExplanationDialog({ defaults, tags, duplicate, onCancel, onSave, onAttachDuplicate, onAddTag, onOpenDuplicate, onBackToEditing }: Props) {
   const existing = defaults?.explanation;
-  const [title, setTitle] = useState(existing?.title ?? "");
+  const [title, setTitle] = useState(existing?.title ?? defaults?.title ?? "");
   const [source, setSource] = useState(existing?.source ?? "");
   const [availableTags, setAvailableTags] = useState(() => [...new Set([...tags, ...(existing?.tags ?? [])])]);
   const [selectedTags, setSelectedTags] = useState<string[]>(existing?.tags ?? []);
   const [newTag, setNewTag] = useState("");
-  const [content, setContent] = useState(existing?.content ?? "");
+  const [content, setContent] = useState(existing?.content ?? defaults?.content ?? "");
   const [personalNote, setPersonalNote] = useState(defaults?.personalNote ?? "");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);

@@ -4,6 +4,10 @@ import { fullCell } from "./model";
 export type SplitAxis = "vertical" | "horizontal";
 export type BuiltPosition = "start" | "end";
 
+function greatestCommonDivisor(a: number, b: number): number {
+  return b === 0 ? a : greatestCommonDivisor(b, a % b);
+}
+
 function fraction(n: number, d: number): Fraction {
   return { n, d };
 }
@@ -22,6 +26,9 @@ export function createSplitCell(
     throw new Error("יש לבחור בין 2 ל-24 חלקים, ולפחות חלק אחד מכל סוג.");
   }
   if (!Number.isSafeInteger(x) || !Number.isSafeInteger(y)) throw new Error("מיקום המשבצת אינו תקין.");
+  const divisor = greatestCommonDivisor(parts, builtParts);
+  parts /= divisor;
+  builtParts /= divisor;
   const base = fullCell(x, y, "built");
   base.regions = Array.from({ length: parts }, (_, index) => {
     const isBuilt = builtPosition === "start" ? index < builtParts : index >= parts - builtParts;

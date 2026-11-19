@@ -11,15 +11,14 @@ export interface Camera {
 
 export type DragDirection = "horizontal" | "vertical" | "free";
 
-/** Locks a predominantly straight drag to its major axis; balanced movement remains diagonal. */
+/** Corrects small axis drift, then returns free motion as soon as a real tilt is visible. */
 export function chooseDragDirection(start: Point, current: Point, cellSize: number): DragDirection | undefined {
   const dx = Math.abs(current.x - start.x);
   const dy = Math.abs(current.y - start.y);
   const major = Math.max(dx, dy);
   if (major < cellSize * 0.75) return undefined;
-  const tolerance = Math.max(cellSize * 0.8, major * 0.62);
-  if (dx > dy && dy <= tolerance) return "horizontal";
-  if (dy > dx && dx <= tolerance) return "vertical";
+  if (dx >= dy * 1.45) return "horizontal";
+  if (dy >= dx * 1.45) return "vertical";
   return "free";
 }
 

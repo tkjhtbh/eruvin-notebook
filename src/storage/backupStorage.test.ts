@@ -19,7 +19,7 @@ function validBackup() {
     customTags: [{ id: "my-tag", title: "תגית אישית", createdAt: "2026-01-01T00:00:00.000Z" }],
     links: [{ id: "link-1", fromExplanationId: "explanation-1", toExplanationId: "explanation-2", condition: "אם המבוי כך אז החצר כך", createdAt: "2026-01-01T00:00:00.000Z" }],
     personalNotes: [{ id: "note-1", explanationId: "explanation-1", content: "פרטי", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" }],
-    drafts: [{ id: "active-board", cells: [fullCell(0, 0, "open")], updatedAt: "2026-01-01T00:00:00.000Z" }],
+    drafts: [{ id: "active-board", cells: [fullCell(0, 0, "open")], updatedAt: "2026-01-01T00:00:00.000Z", title: "ציור חדש", explanation: "הסבר על הלוח" }],
   };
 }
 
@@ -29,6 +29,8 @@ describe("notebook backup validation", () => {
     expect(parsed.explanations).toHaveLength(2);
     expect(parsed.personalNotes[0].content).toBe("פרטי");
     expect(parsed.drafts?.[0].cells).toHaveLength(1);
+    expect(parsed.drafts?.[0].title).toBe("ציור חדש");
+    expect(parsed.drafts?.[0].explanation).toBe("הסבר על הלוח");
     expect(parsed.links[0].condition).toContain("אם המבוי");
   });
 

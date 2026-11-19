@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState } from "react";
 import type { BuiltPosition, SplitAxis } from "../domain/subdivision";
 
 interface Props {
@@ -8,29 +8,30 @@ interface Props {
   onApply: (parts: number, builtParts: number, axis: SplitAxis, position: BuiltPosition) => void;
 }
 
-const PART_OPTIONS = [2, 3, 4, 6, 8, 12, 24];
+const SCALE = 24;
+
+function gcd(a: number, b: number): number { return b ? gcd(b, a % b) : a; }
 
 export function SubdivisionDialog({ cellX, cellY, onClose, onApply }: Props) {
-  const [parts, setParts] = useState(2);
-  const [builtParts, setBuiltParts] = useState(1);
-  const [axis, setAxis] = useState<SplitAxis>("vertical");
-  const [position, setPosition] = useState<BuiltPosition>("start");
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    onApply(parts, builtParts, axis, position);
-  };
+  const [builtParts, setBuiltParts] = useState(12);
+  const builtRatio = builtParts / SCALE;
+  const divisor = gcd(SCALE, builtParts);
+  const submit = () => onApply(SCALE, builtParts, "horizontal", "start");
 
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog subdivision-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="subdivision-dialog-title">
-    <div className="dialog-heading"><div><p className="eyebrow">משבצת ({cellX}, {cellY})</p><h2 id="subdivision-dialog-title">חלוקת משבצת</h2></div><button type="button" className="icon-button" aria-label="סגירה" onClick={onClose}>×</button></div>
-    <p>בחר כמה חלקים שווים יהיו בנויים. שאר החלקים יהיו פרוצים. הפעולה אינה משנה משבצות אחרות.</p>
-    <form onSubmit={submit}>
-      <div className="form-grid">
-        <label>מספר חלקים<select value={parts} onChange={(event) => { const next = Number(event.target.value); setParts(next); setBuiltParts((current) => Math.min(current, next - 1)); }}>{PART_OPTIONS.map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
-        <label>חלקים בנויים<select value={builtParts} onChange={(event) => setBuiltParts(Number(event.target.value))}>{Array.from({ length: parts - 1 }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}</option>)}</select></label>
+    <div className="dialog-heading"><div><p className="eyebrow">משבצת ({cellX}, {cellY})</p><h2 id="subdivision-dialog-title">כמה מהמשבצת בנוי?</h2></div><button type="button" className="icon-button" aria-label="סגירה" onClick={onClose}>×</button></div>
+    <div className="fraction-picker">
+      <div className="fraction-preview" aria-label={`${builtParts} מתוך 24 חלקים בנויים, היתר פרוץ`}>
+        <div className="fraction-preview-built" style={{ height: `${builtRatio * 100}%` }} />
+        <div className="fraction-preview-open" style={{ height: `${(1 - builtRatio) * 100}%` }} />
       </div>
-      <fieldset className="subdivision-options"><legend>כיוון הרצועות</legend><label><input type="radio" name="split-axis" checked={axis === "vertical"} onChange={() => setAxis("vertical")} /> זו לצד זו</label><label><input type="radio" name="split-axis" checked={axis === "horizontal"} onChange={() => setAxis("horizontal")} /> זו מעל זו</label></fieldset>
-      <fieldset className="subdivision-options"><legend>מיקום החלקים הבנויים</legend><label><input type="radio" name="built-position" checked={position === "start"} onChange={() => setPosition("start")} /> בתחילת החלוקה</label><label><input type="radio" name="built-position" checked={position === "end"} onChange={() => setPosition("end")} /> בסוף החלוקה</label></fieldset>
-      <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>ביטול</button><button type="submit" className="primary-button">החל חלוקה</button></div>
-    </form>
+      <div className="fraction-slider-area">
+        <output className="fraction-value" htmlFor="built-fraction-slider">{builtParts / divisor}/{SCALE / divisor} בנוי · {(SCALE - builtParts) / divisor}/{SCALE / divisor} פרוץ</output>
+        <input id="built-fraction-slider" className="fraction-slider" type="range" min={1} max={SCALE - 1} step={1} value={builtParts} onChange={(event) => setBuiltParts(Number(event.target.value))} aria-label="יחס בנוי לפרוץ" aria-valuetext={`${builtParts} מתוך ${SCALE} בנוי`} />
+        <div className="fraction-scale-labels"><span>הכול פרוץ</span><span>הכול בנוי</span></div>
+      </div>
+    </div>
+    <p className="fraction-hint">גרור את הסמן למעלה או למטה. החלק העליון יהיה בנוי, והחלק התחתון פרוץ.</p>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>ביטול</button><button type="button" className="primary-button" onClick={submit}>החל חלוקה</button></div>
   </section></div>;
 }

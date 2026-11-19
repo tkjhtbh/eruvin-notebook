@@ -77,6 +77,8 @@ export interface DiagramDraft {
   id: string;
   explanationId?: string;
   baseGeometryId?: string;
+  title?: string;
+  explanation?: string;
   cells: CellRecord[];
   updatedAt: string;
 }

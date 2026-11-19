@@ -4,9 +4,10 @@ import { chooseDragDirection, constrainCellToDragDirection, screenToWorld, world
 const camera: Camera = { offsetX: 400, offsetY: 250, cellSize: 32 };
 
 describe("world/screen coordinates", () => {
-  it("locks near-horizontal and near-vertical motion, while preserving clear diagonals", () => {
-    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 160, y: 40 }, 32)).toBe("horizontal");
-    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 40, y: 160 }, 32)).toBe("vertical");
+  it("corrects slight drift but frees the stroke when it starts to lean", () => {
+    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 160, y: 80 }, 32)).toBe("horizontal");
+    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 80, y: 160 }, 32)).toBe("vertical");
+    expect(chooseDragDirection({ x: 0, y: 0 }, { x: 160, y: 125 }, 32)).toBe("free");
     expect(chooseDragDirection({ x: 0, y: 0 }, { x: 120, y: 120 }, 32)).toBe("free");
     expect(chooseDragDirection({ x: 0, y: 0 }, { x: 8, y: 7 }, 32)).toBeUndefined();
   });

@@ -91,6 +91,7 @@ export function App() {
   const [duplicateGeometry, setDuplicateGeometry] = useState<DiagramGeometry>();
   const [tool, setTool] = useState<Tool>("quick");
   const [ribbonTab, setRibbonTab] = useState<"draw" | "view" | "file">("draw");
+  const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [cellSize, setCellSize] = useState(DEFAULT_CELL_SIZE);
@@ -155,7 +156,11 @@ export function App() {
       if (!active) return;
       const restored = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(restored);
-      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId });
+      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "" });
+      if (draft?.explanationId) void loadLibrary().then((library) => {
+        const saved = library.explanations.find((item) => item.id === draft.explanationId);
+        if (saved) setDraftContext((current) => ({ ...current, title: current.title || saved.title, explanation: current.explanation || saved.content }));
+      }).catch(() => undefined);
       setLoaded(true);
       setSaveState("saved");
       void requestPersistentStorage().catch(() => false);
@@ -182,7 +187,7 @@ export function App() {
 
   useEffect(() => {
     if (!loaded) return;
-    const flush = () => { void saveActiveDraft([...cellsRef.current.values()]); };
+    const flush = () => { void saveActiveDraft([...cellsRef.current.values()], draftContext); };
     const onVisibilityChange = () => { if (document.visibilityState === "hidden") flush(); };
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -190,7 +195,7 @@ export function App() {
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [loaded]);
+  }, [draftContext, loaded]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -389,7 +394,7 @@ export function App() {
     updateCells(next);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
-    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId });
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "" });
     setStatus("הגיבוי נטען לדפדפן הזה");
   };
 
@@ -525,7 +530,7 @@ export function App() {
       return;
     }
     const pointerCell = screenToWorld(point, camera);
-    drag.direction ??= chooseDragDirection(drag.startPoint, point, cellSize);
+    drag.direction = chooseDragDirection(drag.startPoint, point, cellSize);
     const cell = drag.direction
       ? constrainCellToDragDirection(drag.startCell, pointerCell, drag.direction)
       : drag.startCell;
@@ -616,10 +621,13 @@ export function App() {
     try {
       const library = await loadLibrary();
       setAvailableTags([...DEFAULT_TAGS, ...library.customTags.map((tag) => tag.title)]);
-      setExplanationDefaults(draftContext.explanationId ? {
-          explanation: library.explanations.find((item) => item.id === draftContext.explanationId),
-          personalNote: library.notes.find((note) => note.explanationId === draftContext.explanationId)?.content,
-        } : undefined);
+      const existingExplanation = draftContext.explanationId ? library.explanations.find((item) => item.id === draftContext.explanationId) : undefined;
+      setExplanationDefaults({
+        explanation: existingExplanation ? { ...existingExplanation, title: draftContext.title || existingExplanation.title, content: draftContext.explanation ?? existingExplanation.content } : undefined,
+        personalNote: draftContext.explanationId ? library.notes.find((note) => note.explanationId === draftContext.explanationId)?.content : undefined,
+        title: draftContext.title,
+        content: draftContext.explanation,
+      });
       setShowExplanationDialog(true);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "טעינת פרטי ההסבר נכשלה");
@@ -638,7 +646,7 @@ export function App() {
       setDuplicateGeometry(result.geometry);
       return;
     }
-    setDraftContext({ explanationId: result.explanation.id, baseGeometryId: result.geometry.id });
+    setDraftContext((current) => ({ ...current, explanationId: result.explanation.id, baseGeometryId: result.geometry.id, title: input.title, explanation: input.content }));
     setDuplicateGeometry(undefined);
     setShowExplanationDialog(false);
     setStatus("הציור וההסבר נשמרו בספרייה");
@@ -652,7 +660,8 @@ export function App() {
     setSelectedArea(undefined);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
-    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id } : {});
+    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id, title: explanation.title, explanation: explanation.content } : {});
+    setShowCanvasExplanation(false);
     setShowLibrary(false);
     setShowExplanationDialog(false);
     setDuplicateGeometry(undefined);
@@ -668,6 +677,7 @@ export function App() {
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setDraftContext({});
+    setShowCanvasExplanation(false);
     setShowLibrary(false);
     setTool("quick");
     setStatus("ציור חדש");
@@ -684,9 +694,7 @@ export function App() {
     <main className="app-shell">
       <header className="topbar">
         <div className="brand-mark" aria-hidden="true">ע</div>
-        <div className="brand-copy">
-          <h1>מחברת עירובין</h1>
-        </div>
+        <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><input className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
         <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} />
         <div className={`draft-badge save-${saveState}`} title={saveState === "error" ? status : undefined}><span /> {saveState === "loading" ? "טוען" : saveState === "saving" ? "שומר" : saveState === "error" ? "שגיאת שמירה" : "נשמר"}</div>
         <ToolbarIconButton icon="backup" label={`${backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"} · גיבוי אחרון: ${formatBackupDate(backupStatus.lastBackupAt)}`} className={backupStatus.shouldBackup ? "backup-due-button" : ""} onClick={() => setShowBackupDialog(true)} />
@@ -701,41 +709,38 @@ export function App() {
           </div>
           <div className="ribbon-actions" role="toolbar" aria-label="פעולות ללשונית הנבחרת">
             {ribbonTab === "draw" && <>
-              <ToolbarIconButton icon="quick" label="החלפה מהירה" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
-              <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
-              <ToolbarIconButton icon="courtyard" label="הוספת חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
-              <span className="ribbon-divider" />
-              <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
-              <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
-              <ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} />
-              <ToolbarIconButton icon="save" label="שמור בספרייה" className="emphasized-icon" onClick={() => void openExplanationDialog()} />
-              <ToolbarIconButton icon="clear" label="נקה לוח" onClick={clearBoard} />
-              {selectedArea && <>
-                <span className="ribbon-divider" />
-                <ToolbarIconButton icon="clear" label={`מחק שטח (${selectedArea.length} משבצות)`} className="danger-icon" onClick={deleteSelectedArea} />
-                <ToolbarIconButton icon="close" label="בטל בחירת שטח" onClick={() => setSelectedArea(undefined)} />
-              </>}
+              <div className="ribbon-group"><div className="ribbon-group-actions">
+                <ToolbarIconButton icon="quick" label="החלפה מהירה" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
+                <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
+                <ToolbarIconButton icon="courtyard" label="הוספת חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
+              </div><span className="ribbon-group-title">כלי ציור</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions">
+                <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
+                <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
+              </div><span className="ribbon-group-title">היסטוריה</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions">
+                <ToolbarIconButton icon="save" label="שמור בספרייה" className="emphasized-icon" onClick={() => void openExplanationDialog()} />
+                <ToolbarIconButton icon="clear" label="נקה לוח" onClick={clearBoard} />
+                {selectedArea && <><ToolbarIconButton icon="clear" label={`מחק שטח (${selectedArea.length} משבצות)`} className="danger-icon" onClick={deleteSelectedArea} /><ToolbarIconButton icon="close" label="בטל בחירת שטח" onClick={() => setSelectedArea(undefined)} /></>}
+              </div><span className="ribbon-group-title">לוח</span></div>
             </>}
             {ribbonTab === "view" && <>
-              <ToolbarIconButton icon="zoomOut" label="הקטן משבצות" disabled={cellSize <= MIN_CELL_SIZE} onClick={() => adjustZoom(-1)} />
-              <output className="zoom-output" aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output>
-              <ToolbarIconButton icon="zoomIn" label="הגדל משבצות" disabled={cellSize >= MAX_CELL_SIZE} onClick={() => adjustZoom(1)} />
-              <ToolbarIconButton icon="reset" label="איפוס גודל תצוגה" onClick={resetZoom} />
-              <span className="ribbon-divider" />
-              <ToolbarIconButton icon="resize" label="שינוי גודל הציור" disabled={cells.size === 0} onClick={openResizeDialog} />
-              <div className="legend" aria-label="מקרא סוגי משבצות">
-                {CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}
-                <span><i className="legend-swatch empty" />ריק</span>
-              </div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="zoomOut" label="הקטן משבצות" disabled={cellSize <= MIN_CELL_SIZE} onClick={() => adjustZoom(-1)} /><output className="zoom-output" aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output><ToolbarIconButton icon="zoomIn" label="הגדל משבצות" disabled={cellSize >= MAX_CELL_SIZE} onClick={() => adjustZoom(1)} /><ToolbarIconButton icon="reset" label="איפוס גודל תצוגה" onClick={resetZoom} /></div><span className="ribbon-group-title">תצוגת הלוח</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="resize" label="שינוי גודל הציור" disabled={cells.size === 0} onClick={openResizeDialog} /></div><span className="ribbon-group-title">גודל ציור</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><div className="legend" aria-label="מקרא סוגי משבצות">{CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}<span><i className="legend-swatch empty" />ריק</span></div></div><span className="ribbon-group-title">מקרא</span></div>
             </>}
             {ribbonTab === "file" && <>
-              <DiagramExportActions cells={cellList} geometryVersion={1} />
-              <ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} />
+              <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions cells={cellList} geometryVersion={1} /></div><span className="ribbon-group-title">ייצוא ציורים</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} /></div><span className="ribbon-group-title">גיבוי</span></div>
             </>}
           </div>
         </div>
 
         <div className="canvas-viewport" ref={viewportRef} onWheel={onCanvasWheel} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
+          <div className="canvas-note-anchor">
+            <button type="button" className={`canvas-note-toggle ${showCanvasExplanation ? "active" : ""}`} aria-label="הסבר לציור" aria-expanded={showCanvasExplanation} onClick={() => setShowCanvasExplanation((open) => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-6a7.5 7.5 0 1 1 17-3.5Z" /><path d="M7 10h8M7 14h5" /></svg><span>הסבר</span></button>
+            {showCanvasExplanation && <section className="canvas-note-popover" aria-label="הסבר לציור"><div className="canvas-note-heading"><strong>הסבר לציור</strong><button type="button" className="icon-button" aria-label="סגור הסבר" onClick={() => setShowCanvasExplanation(false)}>×</button></div><textarea autoFocus value={draftContext.explanation ?? ""} onChange={(event) => setDraftContext((current) => ({ ...current, explanation: event.target.value }))} placeholder="כתוב כאן את ההסבר. הוא יישמר יחד עם הטיוטה." rows={6} /><button type="button" className="text-button canvas-note-library" onClick={() => void openExplanationDialog()}>פרטי מקור ותגיות בספרייה…</button></section>}
+          </div>
           <canvas
             ref={canvasRef}
             aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. החזקת רווח וגרירה מזיזה את הלוח."
@@ -767,6 +772,7 @@ export function App() {
       />}
 
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
+      <ToolbarIconButton icon="new" label="הוסף ציור חדש" className="floating-new-button" onClick={startNewDrawing} />
       {cellContextMenu && <>
         <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />
         <div className="cell-context-menu" role="menu" style={{ left: cellContextMenu.left, top: cellContextMenu.top }}>

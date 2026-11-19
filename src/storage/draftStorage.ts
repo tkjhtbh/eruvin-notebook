@@ -15,9 +15,11 @@ export interface StoredDraft {
   updatedAt: string;
   explanationId?: string;
   baseGeometryId?: string;
+  title?: string;
+  explanation?: string;
 }
 
-export interface DraftContext { explanationId?: string; baseGeometryId?: string }
+export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string }
 
 function legacySource(value: unknown): string {
   if (typeof value === "string") return value;

@@ -16,6 +16,12 @@ describe("fractional cell splits", () => {
     expect(cell.regions[3]!.yStart).toEqual({ n: 3, d: 4 });
   });
 
+  it("reduces slider ratios to their simplest exact fraction", () => {
+    const cell = createSplitCell(0, 0, 24, 8, "horizontal", "start");
+    expect(cell.regions).toHaveLength(3);
+    expect(cell.regions[0]!.yEnd).toEqual({ n: 1, d: 3 });
+  });
+
   it("rejects empty sides or excessive denominators", () => {
     expect(() => createSplitCell(0, 0, 3, 0, "vertical", "start")).toThrow();
     expect(() => createSplitCell(0, 0, 25, 2, "vertical", "start")).toThrow();
