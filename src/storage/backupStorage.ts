@@ -2,6 +2,7 @@ import { CELL_TYPES } from "../domain/cellTypes";
 import type { CellRecord, DiagramDraft, DiagramGeometry, DiagramExplanation, DiagramCollection, DiagramLink, DiagramTag, LibraryBackup, PersonalNote } from "../domain/model";
 import { openNotebookDatabase } from "./draftStorage";
 import type { StoredDraft } from "./draftStorage";
+import { markNotebookChanged } from "./backupReminder";
 
 const ACTIVE_DRAFT_ID = "active-board";
 const BACKUP_SCHEMA_VERSION = 1;
@@ -121,6 +122,26 @@ export async function importNotebookBackup(input: unknown): Promise<LibraryBacku
     for (const row of backup.links) transaction.objectStore("links").put(row);
     for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation } satisfies StoredDraft);
     await transactionResult(transaction);
+    return backup;
+  } finally { database.close(); }
+}
+
+/** Replaces the browser working copy with an already-validated shared-folder file. */
+export async function replaceNotebookWithBackup(input: unknown): Promise<LibraryBackup> {
+  const backup = validateNotebookBackup(input);
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(STORE_NAMES, "readwrite");
+    for (const name of STORE_NAMES) transaction.objectStore(name).clear();
+    for (const row of backup.geometries) transaction.objectStore("geometries").put(row);
+    for (const row of backup.explanations) transaction.objectStore("explanations").put(row);
+    for (const row of backup.collections) transaction.objectStore("collections").put(row);
+    for (const row of backup.customTags) transaction.objectStore("customTags").put(row);
+    for (const row of backup.personalNotes) transaction.objectStore("personalNotes").put(row);
+    for (const row of backup.links) transaction.objectStore("links").put(row);
+    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation } satisfies StoredDraft);
+    await transactionResult(transaction);
+    markNotebookChanged();
     return backup;
   } finally { database.close(); }
 }

@@ -13,7 +13,8 @@ import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftS
 import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
 import { BackupDialog } from "./BackupDialog";
-import { createNotebookBackup, importNotebookBackup } from "../storage/backupStorage";
+import { createNotebookBackup, importNotebookBackup, replaceNotebookWithBackup } from "../storage/backupStorage";
+import { chooseLocalDataFolder, getLocalDataFolder, readSharedFolderBackup, writeSharedFolderBackup, type LocalDataFolder } from "../storage/localFolderData";
 import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 import { DiagramExportActions } from "./DiagramExportActions";
@@ -23,6 +24,7 @@ import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/s
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 import { RecentDraftsDialog } from "./RecentDraftsDialog";
+import { FolderSettingsDialog } from "./FolderSettingsDialog";
 
 type Tool = "quick" | "erase" | "courtyard";
 type Drag =
@@ -75,6 +77,10 @@ export function App() {
   const spaceRef = useRef(false);
   const cellsRef = useRef(new Map<string, CellRecord>());
   const historyRef = useRef<HistoryState>(EMPTY_HISTORY);
+  const folderRevisionRef = useRef<string | null>(null);
+  const replacingFolderDataRef = useRef(false);
+  const folderReadyRef = useRef(false);
+  const folderWriteTimerRef = useRef<number | undefined>(undefined);
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
   const [selectedArea, setSelectedArea] = useState<CellRecord[] | undefined>();
@@ -85,6 +91,10 @@ export function App() {
   const [draftContext, setDraftContext] = useState<DraftContext>({});
   const [showLibrary, setShowLibrary] = useState(false);
   const [showBackupDialog, setShowBackupDialog] = useState(false);
+  const [showFolderSettings, setShowFolderSettings] = useState(false);
+  const [dataFolder, setDataFolder] = useState<LocalDataFolder>();
+  const [folderSyncStatus, setFolderSyncStatus] = useState("נתוני המחברת מסונכרנים עם התיקייה המקומית.");
+  const [folderSyncError, setFolderSyncError] = useState("");
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
   const [resizeDimensions, setResizeDimensions] = useState<{ width: number; height: number }>();
@@ -160,7 +170,32 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    void loadActiveDraft().then((draft) => {
+    void (async () => {
+      let draft = await loadActiveDraft();
+      try {
+        const settings = await getLocalDataFolder();
+        if (!active) return;
+        setDataFolder(settings);
+        const shared = await readSharedFolderBackup();
+        if (shared.exists && shared.backup) {
+          replacingFolderDataRef.current = true;
+          await replaceNotebookWithBackup(shared.backup);
+          replacingFolderDataRef.current = false;
+          folderRevisionRef.current = shared.revision;
+          draft = await loadActiveDraft();
+          setFolderSyncStatus("הנתונים נטענו מתיקיית המחברת.");
+        } else {
+          const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation });
+          const saved = await writeSharedFolderBackup(backup, shared.revision);
+          folderRevisionRef.current = saved.revision;
+          setFolderSyncStatus("הנתונים נשמרו בתיקיית המחברת.");
+        }
+        folderReadyRef.current = true;
+      } catch (error) {
+        folderReadyRef.current = false;
+        setFolderSyncError(error instanceof Error ? error.message : "החיבור לתיקיית הנתונים נכשל.");
+        setFolderSyncStatus("הנתונים עדיין זמינים באחסון המקומי של הדפדפן.");
+      }
       if (!active) return;
       const restored = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(restored);
@@ -172,7 +207,7 @@ export function App() {
       setLoaded(true);
       setSaveState("saved");
       void requestPersistentStorage().catch(() => false);
-    }).catch((error: unknown) => {
+    })().catch((error: unknown) => {
       if (!active) return;
       setLoaded(true);
       setSaveState("error");
@@ -192,6 +227,30 @@ export function App() {
     }, 450);
     return () => window.clearTimeout(timer);
   }, [cells, draftContext, loaded]);
+
+  useEffect(() => {
+    if (!loaded || !folderReadyRef.current) return;
+    const persistFolderSnapshot = () => {
+      if (replacingFolderDataRef.current || !folderReadyRef.current) return;
+      window.clearTimeout(folderWriteTimerRef.current);
+      folderWriteTimerRef.current = window.setTimeout(() => {
+        void createNotebookBackup([...cellsRef.current.values()], draftContext).then((backup) => writeSharedFolderBackup(backup, folderRevisionRef.current)).then((saved) => {
+          folderRevisionRef.current = saved.revision;
+          setFolderSyncStatus("נשמר בתיקיית הנתונים.");
+          setFolderSyncError("");
+        }).catch((error: unknown) => {
+          folderReadyRef.current = false;
+          setFolderSyncError(error instanceof Error ? error.message : "שמירה בתיקיית הנתונים נכשלה.");
+          setFolderSyncStatus("העריכה נשמרה בדפדפן, אך לא בתיקייה המשותפת.");
+        });
+      }, 700);
+    };
+    window.addEventListener("notebook-backup-status-change", persistFolderSnapshot);
+    return () => {
+      window.removeEventListener("notebook-backup-status-change", persistFolderSnapshot);
+      window.clearTimeout(folderWriteTimerRef.current);
+    };
+  }, [draftContext, loaded]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -404,6 +463,53 @@ export function App() {
     setHistory(EMPTY_HISTORY);
     setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "" });
     setStatus("הגיבוי נטען לדפדפן הזה");
+  };
+
+  const applyFolderBackup = async (backup: import("../domain/model").LibraryBackup, revision: string | null) => {
+    replacingFolderDataRef.current = true;
+    try { await replaceNotebookWithBackup(backup); }
+    finally { replacingFolderDataRef.current = false; }
+    folderRevisionRef.current = revision;
+    const draft = await loadActiveDraft();
+    updateCells(new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell])));
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "" });
+    historyRef.current = EMPTY_HISTORY;
+    setHistory(EMPTY_HISTORY);
+    setSelectedArea(undefined);
+  };
+
+  const chooseDataFolder = async () => {
+    try {
+      const chosen = await chooseLocalDataFolder();
+      if (chosen.cancelled) return;
+      setDataFolder(chosen);
+      const shared = await readSharedFolderBackup();
+      if (shared.exists && shared.backup) {
+        await applyFolderBackup(shared.backup, shared.revision);
+        setFolderSyncStatus("הנתונים נטענו מהתיקייה שנבחרה.");
+      } else {
+        const backup = await createNotebookBackup([...cellsRef.current.values()], draftContext);
+        const saved = await writeSharedFolderBackup(backup, shared.revision);
+        folderRevisionRef.current = saved.revision;
+        setFolderSyncStatus("התיקייה ריקה; הנתונים הנוכחיים הועתקו אליה.");
+      }
+      folderReadyRef.current = true;
+      setFolderSyncError("");
+    } catch (error) {
+      setFolderSyncError(error instanceof Error ? error.message : "בחירת תיקיית הנתונים נכשלה.");
+      setFolderSyncStatus("הנתונים נשארו בתיקייה הקודמת.");
+    }
+  };
+
+  const reloadDataFolder = async () => {
+    try {
+      const shared = await readSharedFolderBackup();
+      if (!shared.exists || !shared.backup) throw new Error("לא נמצא קובץ נתונים בתיקייה.");
+      await applyFolderBackup(shared.backup, shared.revision);
+      folderReadyRef.current = true;
+      setFolderSyncStatus("הנתונים נטענו מחדש מהתיקייה.");
+      setFolderSyncError("");
+    } catch (error) { setFolderSyncError(error instanceof Error ? error.message : "טעינת התיקייה נכשלה."); }
   };
 
   const localPoint = (event: PointerEvent<HTMLCanvasElement>): Point => {
@@ -744,6 +850,7 @@ export function App() {
         <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><input className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
         <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} />
         <ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void showDraftHistory()} />
+        <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />
         <div className={`draft-badge save-${saveState}`} title={saveState === "error" ? status : undefined}><span /> {saveState === "loading" ? "טוען" : saveState === "saving" ? "שומר" : saveState === "error" ? "שגיאת שמירה" : "נשמר"}</div>
         <ToolbarIconButton icon="backup" label={`${backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"} · גיבוי אחרון: ${formatBackupDate(backupStatus.lastBackupAt)}`} className={backupStatus.shouldBackup ? "backup-due-button" : ""} onClick={() => setShowBackupDialog(true)} />
       </header>
@@ -821,6 +928,7 @@ export function App() {
       />}
 
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
+      {showFolderSettings && <FolderSettingsDialog path={dataFolder?.dataDirectory ?? ""} fileName={dataFolder?.fileName ?? "eruvin-notebook-data.json"} syncStatus={folderSyncStatus} error={folderSyncError} onChoose={() => void chooseDataFolder()} onReload={() => void reloadDataFolder()} onClose={() => setShowFolderSettings(false)} />}
       {showRecentDrafts && <RecentDraftsDialog drafts={recentDrafts} onClose={() => setShowRecentDrafts(false)} onOpen={(draft) => void openSavedDraft(draft)} onDelete={(draft) => void removeSavedDraft(draft)} />}
       {previousDraftSaved && <div className="saved-draft-toast" role="status"><span>הציור הקודם נשמר.</span><button type="button" className="text-button" onClick={() => void showDraftHistory()}>פתח ציורים קודמים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setPreviousDraftSaved(false)}>×</button></div>}
       <ToolbarIconButton icon="new" label="הוסף ציור חדש" className="floating-new-button" onClick={startNewDrawing} />
