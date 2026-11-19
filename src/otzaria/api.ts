@@ -41,8 +41,12 @@ export async function saveOtzariaBackup(backup: LibraryBackup): Promise<void> {
 }
 
 interface OtzariaTheme {
+  mode?: "light" | "dark";
   colorScheme?: Record<string, unknown>;
-  typography?: { fontFamily?: unknown; fontSize?: unknown; lineHeight?: unknown };
+  typography?: { fontFamily?: unknown; uiFontFamily?: unknown; uiFont?: unknown; fontSize?: unknown; lineHeight?: unknown };
+  surfaces?: { panel?: unknown; card?: unknown; topBar?: unknown };
+  radius?: unknown;
+  density?: { topBarHeight?: unknown };
 }
 
 function applyThemePayload(payload: unknown): void {
@@ -51,42 +55,51 @@ function applyThemePayload(payload: unknown): void {
   const outer = payload as Record<string, unknown>;
   const theme = (outer.theme && typeof outer.theme === "object" ? outer.theme : outer) as OtzariaTheme;
   const colors = theme.colorScheme;
-  const colorVariables: Record<string, string> = {
-    primary: "--otz-primary",
-    onPrimary: "--otz-on-primary",
-    secondary: "--otz-secondary",
-    onSecondary: "--otz-on-secondary",
-    secondaryContainer: "--otz-secondary-container",
-    onSecondaryContainer: "--otz-on-secondary-container",
-    surface: "--otz-surface",
-    onSurface: "--otz-on-surface",
-    surfaceContainerHigh: "--otz-surface-high",
-    surfaceContainerHighest: "--otz-surface-highest",
-    error: "--otz-error",
-    outline: "--otz-outline",
-  };
-  for (const [key, variable] of Object.entries(colorVariables)) {
+  const colorRoles = [
+    "primary", "onPrimary", "primaryContainer", "onPrimaryContainer",
+    "secondary", "onSecondary", "secondaryContainer", "onSecondaryContainer",
+    "tertiary", "onTertiary", "tertiaryContainer", "onTertiaryContainer",
+    "surface", "onSurface", "onSurfaceVariant", "surfaceContainerLowest",
+    "surfaceContainerLow", "surfaceContainer", "surfaceContainerHigh", "surfaceContainerHighest",
+    "error", "onError", "errorContainer", "onErrorContainer", "outline", "outlineVariant",
+    "inverseSurface", "onInverseSurface", "inversePrimary", "shadow", "scrim", "surfaceTint",
+  ];
+  for (const key of colorRoles) {
     const value = colors?.[key];
     if (typeof value === "string" && /^#[\da-f]{6}$/i.test(value)) {
-      root.style.setProperty(variable, value);
       const designToken = `--color-${key.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
       root.style.setProperty(designToken, value);
     }
   }
   const typography = theme.typography;
   if (typeof typography?.fontFamily === "string" && typography.fontFamily.trim()) {
-    const family = `"${typography.fontFamily.replace(/["\\]/g, "")}"`;
-    root.style.setProperty("--otz-font-family", family);
-    root.style.setProperty("--font-main", family);
+    root.style.setProperty("--font-main", `'${typography.fontFamily.replace(/[;'"\\]/g, "")}', serif`);
+  }
+  if (typeof typography?.uiFont === "string" && typography.uiFont.trim()) {
+    root.style.setProperty("--font-ui", typography.uiFont.replace(/[;{}<>]/g, ""));
+  } else if (typeof typography?.uiFontFamily === "string" && typography.uiFontFamily.trim()) {
+    root.style.setProperty("--font-ui", `'${typography.uiFontFamily.replace(/[;'"\\]/g, "")}', system-ui, sans-serif`);
   }
   if (typeof typography?.fontSize === "number" && Number.isFinite(typography.fontSize)) {
     const size = `${Math.min(40, Math.max(12, typography.fontSize))}px`;
-    root.style.setProperty("--otz-font-size", size);
     root.style.setProperty("--font-size-base", size);
   }
   if (typeof typography?.lineHeight === "number" && Number.isFinite(typography.lineHeight)) {
-    root.style.setProperty("--otz-line-height", String(Math.min(2.5, Math.max(1, typography.lineHeight))));
+    root.style.setProperty("--line-height", String(Math.min(2.5, Math.max(1, typography.lineHeight))));
   }
+  const surfaces = theme.surfaces;
+  const applySurface = (key: "panel" | "card" | "topBar", token: string) => {
+    const value = surfaces?.[key];
+    if (typeof value === "string" && /^#[\da-f]{6}$/i.test(value)) root.style.setProperty(token, value);
+  };
+  applySurface("panel", "--surface-panel");
+  applySurface("card", "--surface-card");
+  applySurface("topBar", "--surface-top-bar");
+  if (typeof theme.radius === "number" && Number.isFinite(theme.radius)) root.style.setProperty("--radius", `${Math.max(4, Math.min(16, theme.radius))}px`);
+  if (typeof theme.density?.topBarHeight === "number" && Number.isFinite(theme.density.topBarHeight)) {
+    root.style.setProperty("--top-bar-height", `${Math.max(44, Math.min(80, theme.density.topBarHeight))}px`);
+  }
+  if (theme.mode === "light" || theme.mode === "dark") document.body.classList.toggle("dark-mode", theme.mode === "dark");
   root.dataset.otzariaPlugin = "true";
 }
 

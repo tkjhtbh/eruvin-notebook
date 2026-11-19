@@ -33,12 +33,18 @@ describe("Otzaria host bridge", () => {
     connectOtzariaTheme();
     bootListener?.({ theme: {
       colorScheme: { primary: "#123456", onSurface: "#111111" },
-      typography: { fontFamily: "FrankRuhlCLM", fontSize: 21, lineHeight: 1.6 },
+      typography: { fontFamily: "FrankRuhlCLM", uiFontFamily: "Rubik", fontSize: 21, lineHeight: 1.6 },
+      surfaces: { panel: "#f1f2f3", topBar: "#e7e8e9" },
+      radius: 8,
+      density: { topBarHeight: 56 },
     } });
 
     expect(on).toHaveBeenCalledWith("theme.changed", expect.any(Function));
     expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#123456");
     expect(document.documentElement.style.getPropertyValue("--font-main")).toContain("FrankRuhlCLM");
+    expect(document.documentElement.style.getPropertyValue("--font-ui")).toContain("Rubik");
+    expect(document.documentElement.style.getPropertyValue("--surface-panel")).toBe("#f1f2f3");
+    expect(document.documentElement.style.getPropertyValue("--top-bar-height")).toBe("56px");
     expect(document.documentElement.dataset.otzariaPlugin).toBe("true");
   });
 });

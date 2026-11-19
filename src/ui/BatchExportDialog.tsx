@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DiagramTableRow } from "../domain/tableExport";
 import type { DiagramMode } from "../domain/vectorSvg";
+import { FeedbackButton } from "./FeedbackButton";
 
 export function BatchExportDialog({ rows, onClose }: { rows: DiagramTableRow[]; onClose: () => void }) {
   const [includeDetails, setIncludeDetails] = useState(true);
@@ -32,6 +33,6 @@ export function BatchExportDialog({ rows, onClose }: { rows: DiagramTableRow[]; 
     <fieldset className="export-style-options"><legend>אופן הצגת הציורים</legend><label><input type="radio" name="batch-diagram-mode" checked={diagramMode === "cells"} onChange={() => setDiagramMode("cells")} /> משבצות מלאות</label><label><input type="radio" name="batch-diagram-mode" checked={diagramMode === "lines"} onChange={() => setDiagramMode("lines")} /> קווים בלבד ומספרי אורך</label></fieldset>
     <p>ייווצר מסמך Word אמיתי עם עמודות נפרדות לציור, למקור ולהסבר. הערות אישיות אינן נכללות.</p>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>ביטול</button><button type="button" className="primary-button" disabled={busy} onClick={() => void exportFile()}>{busy ? "מכין מסמך…" : "הורדת מסמך Word"}</button></div>
+    <div className="dialog-actions"><FeedbackButton label="הערה על ייצוא נבחרים" context={{ location: "חלון ייצוא הספרייה", targetLabel: `${rows.length} ציורים נבחרו`, details: `פרטים בטבלה: ${includeDetails ? "כלולים" : "לא כלולים"}; תצוגה: ${diagramMode === "cells" ? "משבצות" : "קווים בלבד"}` }} /><button type="button" className="secondary-button" onClick={onClose}>ביטול</button><button type="button" className="primary-button" disabled={busy} onClick={() => void exportFile()}>{busy ? "מכין מסמך…" : "הורדת מסמך Word"}</button></div>
   </section></div>;
 }

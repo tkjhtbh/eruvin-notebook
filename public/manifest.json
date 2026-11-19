@@ -1,10 +1,10 @@
 {
   "id": "org.otzaria.eruvin-notebook",
   "name": "מחברת עירובין",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "ציור, ארגון וייצוא של תרשימי עירובין.",
   "entrypoint": "index.html",
   "icon": "icon/icon.png",
   "minAppVersion": "0.9.89",
-  "permissions": []
+  "permissions": ["events.subscribe:theme.changed"]
 }

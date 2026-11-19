@@ -20,6 +20,7 @@ import { chooseLocalDataFolder, getLocalDataFolder, readSharedFolderBackup, writ
 import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 import { DiagramExportActions } from "./DiagramExportActions";
+import { FeedbackButton } from "./FeedbackButton";
 import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 import { SubdivisionDialog } from "./SubdivisionDialog";
 import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
@@ -1158,6 +1159,7 @@ export function App() {
       {textDialog && <CanvasTextDialog value={textDialog.annotation} isNew={textDialog.isNew} onSave={saveCanvasText} onDelete={deleteCanvasText} onCancel={() => setTextDialog(undefined)} />}
       {showRecentDrafts && <RecentDraftsDialog drafts={recentDrafts} onClose={() => setShowRecentDrafts(false)} onOpen={(draft) => void openSavedDraft(draft)} onDelete={(draft) => void removeSavedDraft(draft)} />}
       {previousDraftSaved && <div className="saved-draft-toast" role="status"><span>הציור הקודם נשמר.</span><button type="button" className="text-button" onClick={() => void showDraftHistory()}>פתח ציורים קודמים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setPreviousDraftSaved(false)}>×</button></div>}
+      <FeedbackButton variant="floating" label="הערה למפתח" context={{ location: "לוח הציור", targetId: draftContext.explanationId ?? draftContext.baseGeometryId, targetLabel: draftContext.title?.trim() || "ציור ללא שם", details: `לשונית: ${ribbonTab}; כלי פעיל: ${tool}` }} />
       <ToolbarIconButton icon="new" label="הוסף ציור חדש" className="floating-new-button" onClick={startNewDrawing} />
       {cellContextMenu && <>
         <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />

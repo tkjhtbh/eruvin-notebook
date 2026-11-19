@@ -1,0 +1,43 @@
+import type { FeedbackContext, FeedbackNote } from "../domain/model";
+import { openNotebookDatabase } from "./draftStorage";
+
+const STORE_NAME = "feedbackNotes";
+
+function waitForTransaction(transaction: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error ?? new Error("שמירת המשוב נכשלה."));
+    transaction.onabort = () => reject(transaction.error ?? new Error("שמירת המשוב בוטלה."));
+  });
+}
+
+export async function listFeedbackNotes(): Promise<FeedbackNote[]> {
+  const database = await openNotebookDatabase();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = database.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).getAll();
+      request.onsuccess = () => resolve((request.result as FeedbackNote[]).sort((left, right) => right.createdAt.localeCompare(left.createdAt)));
+      request.onerror = () => reject(request.error ?? new Error("טעינת הערות המשוב נכשלה."));
+    });
+  } finally { database.close(); }
+}
+
+export async function saveFeedbackNote(context: FeedbackContext, content: string): Promise<FeedbackNote> {
+  const note: FeedbackNote = { id: `feedback-${crypto.randomUUID()}`, context: { ...context }, content: content.trim(), createdAt: new Date().toISOString() };
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    transaction.objectStore(STORE_NAME).add(note);
+    await waitForTransaction(transaction);
+    return note;
+  } finally { database.close(); }
+}
+
+export async function deleteFeedbackNote(id: string): Promise<void> {
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    transaction.objectStore(STORE_NAME).delete(id);
+    await waitForTransaction(transaction);
+  } finally { database.close(); }
+}

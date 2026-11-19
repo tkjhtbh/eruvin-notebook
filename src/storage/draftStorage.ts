@@ -3,8 +3,9 @@ import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { markNotebookChanged } from "./backupReminder";
 
 const DATABASE_NAME = "eruvin-notebook";
-export const DATABASE_VERSION = 5;
+export const DATABASE_VERSION = 6;
 const DRAFTS_STORE = "drafts";
+const FEEDBACK_STORE = "feedbackNotes";
 const ACTIVE_DRAFT_ID = "active-board";
 const LIBRARY_STORES = ["geometries", "explanations", "personalNotes", "collections", "customTags", "links"] as const;
 
@@ -46,6 +47,7 @@ export function openNotebookDatabase(): Promise<IDBDatabase> {
       for (const store of LIBRARY_STORES) {
         if (!database.objectStoreNames.contains(store)) database.createObjectStore(store, { keyPath: "id" });
       }
+      if (!database.objectStoreNames.contains(FEEDBACK_STORE)) database.createObjectStore(FEEDBACK_STORE, { keyPath: "id" });
       if ((event as IDBVersionChangeEvent).oldVersion < 4) {
         const explanationsStore = request.transaction!.objectStore("explanations");
         const customTagsStore = request.transaction!.objectStore("customTags");

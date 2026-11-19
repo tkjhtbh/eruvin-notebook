@@ -96,6 +96,21 @@ export interface DiagramLink {
   createdAt: string;
 }
 
+/** Developer feedback kept locally and exported only after an explicit user action. */
+export interface FeedbackContext {
+  location: string;
+  targetId?: string;
+  targetLabel?: string;
+  details?: string;
+}
+
+export interface FeedbackNote {
+  id: string;
+  context: FeedbackContext;
+  content: string;
+  createdAt: string;
+}
+
 export interface DiagramDraft {
   id: string;
   explanationId?: string;

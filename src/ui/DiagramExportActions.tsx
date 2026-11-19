@@ -5,6 +5,7 @@ import { makeSvgFilename, renderVectorSceneToSvg, type DiagramMode, type SvgStyl
 import { buildPdfPrintHtml } from "../domain/pdfExport";
 import type { CanvasText, CellRecord, OverlayCell } from "../domain/model";
 import { ToolbarIconButton } from "./ToolbarIconButton";
+import { FeedbackButton } from "./FeedbackButton";
 
 interface Props {
   cells: CellRecord[];
@@ -165,7 +166,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
     </fieldset>
     <p className="diagram-export-note">PNG מוכן באיכות 300 DPI לפי 150 מ״מ לאורך הצלע הארוכה. להפקת PDF לחצו „ייצוא PDF”, ובחלון ההדפסה בחרו „שמירה כ-PDF”. העתקה ל-Word תמיד משתמשת ברקע לבן.</p>
     {status && <p className="diagram-export-status" role="status" aria-live="polite">{status}</p>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="primary-button" onClick={savePdf} disabled={busy}>ייצוא PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="secondary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
+    <div className="dialog-actions"><FeedbackButton label="הערה על חלון הייצוא" context={{ location: "חלון ייצוא של ציור", targetId: geometryId, targetLabel: title || "ציור מהלוח", details: `סגנון: ${style === "monochrome" ? "שחור־לבן" : "צבעוני"}; תצוגה: ${diagramMode === "cells" ? "משבצות" : "קווים"}; מספרים: ${showDimensions ? "מוצגים" : "מוסתרים"}; כותרת ומקור: ${includeCaption ? "כלולים" : "לא כלולים"}` }} /><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="primary-button" onClick={savePdf} disabled={busy}>ייצוא PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="secondary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
   </section></div>;
 }
 
