@@ -1,4 +1,4 @@
-import type { CellRecord } from "./model";
+import type { CanvasText, CellRecord, OverlayCell } from "./model";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
 
 export type SvgStyle = "monochrome" | "color";
@@ -14,6 +14,8 @@ export interface SvgExportOptions {
   geometryVersion?: number;
   caption?: { title?: string; source?: string };
   cells: CellRecord[];
+  overlayCells?: OverlayCell[];
+  annotations?: CanvasText[];
 }
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -54,6 +56,13 @@ function labelMarkup(item: VectorLabelPrimitive): string {
   return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl"><rect x="${formatNumber(x - width / 2)}" y="${formatNumber(y - 0.25)}" width="${formatNumber(width)}" height="0.5" rx="0.1" fill="#ffffff" stroke="#35434e" stroke-width="0.022"/><text x="${formatNumber(x)}" y="${formatNumber(y + 0.005)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.34" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
 }
 
+function textMarkup(item: Extract<VectorScene["primitives"][number], { kind: "text" }>): string {
+  const size = item.fontSize / 32;
+  const x = world(item.position.x); const y = world(item.position.y);
+  const lines = item.text.split("\n").map((line, index) => `<tspan x="${formatNumber(x)}" dy="${index === 0 ? "0" : formatNumber(size * 1.25)}">${escapeXml(line)}</tspan>`).join("");
+  return `<text id="annotation-${escapeXml(item.id)}" x="${formatNumber(x)}" y="${formatNumber(y)}" font-family="Arial, sans-serif" font-size="${formatNumber(size)}" font-weight="${item.bold ? "700" : "400"}" font-style="${item.italic ? "italic" : "normal"}" text-decoration="${item.underline ? "underline" : "none"}" fill="${escapeXml(item.color)}" direction="rtl" unicode-bidi="plaintext">${lines}</text>`;
+}
+
 function styleDefs(style: SvgStyle): string {
   if (style === "monochrome") {
     return `<pattern id="open-hatch" width="0.14" height="0.14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="0.14" height="0.14" fill="#ffffff"/><path d="M 0 0 V 0.14" stroke="#333333" stroke-width="0.025"/></pattern>`;
@@ -69,6 +78,8 @@ function metadata(scene: VectorScene, options: SvgExportOptions): string {
     geometryVersion: options.geometryVersion,
     caption: options.caption,
     cells: options.cells,
+    overlayCells: options.overlayCells ?? [],
+    annotations: options.annotations ?? [],
   });
 }
 
@@ -108,6 +119,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
   const lines = scene.primitives.filter((item): item is VectorLinePrimitive => item.kind === "line");
   const labels = sceneLabels;
+  const annotations = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "text" }> => item.kind === "text");
   const captionMarkup = captions.map((line, index) => {
     const y = maxY + 0.32 + index * 0.38;
     return `<text x="${formatNumber(viewMinX + viewWidth - 0.08)}" y="${formatNumber(y)}" text-anchor="end" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.22" fill="#222222" direction="rtl" unicode-bidi="isolate">${escapeXml(line)}</text>`;
@@ -120,7 +132,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${diagramMode === "cells" ? polygons.map((item) => polygonMarkup(item, style)).join("") : ""}${lines.map(lineMarkup).join("")}${labels.map(labelMarkup).join("")}</g>${captionMarkup}`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${diagramMode === "cells" ? polygons.map((item) => polygonMarkup(item, style)).join("") : ""}${lines.map(lineMarkup).join("")}${labels.map(labelMarkup).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }

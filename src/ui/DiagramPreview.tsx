@@ -5,7 +5,7 @@ import type { DiagramGeometry } from "../domain/model";
 const fraction = (value: { n: number; d: number }) => value.n / value.d;
 
 export function DiagramPreview({ geometry, className = "", showNumbers = false }: { geometry: DiagramGeometry; className?: string; showNumbers?: boolean }) {
-  if (geometry.cells.length === 0) return <div className={`diagram-preview empty-preview ${className}`}>ציור ריק</div>;
+  if (geometry.cells.length === 0 && !geometry.overlayCells?.length && !geometry.annotations?.length) return <div className={`diagram-preview empty-preview ${className}`}>ציור ריק</div>;
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
   let maxX = Number.NEGATIVE_INFINITY;
@@ -16,6 +16,8 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
     maxX = Math.max(maxX, cell.x + 1);
     maxY = Math.max(maxY, cell.y + 1);
   }
+  for (const item of geometry.overlayCells ?? []) { minX = Math.min(minX, item.x - 0.71); minY = Math.min(minY, item.y - 0.71); maxX = Math.max(maxX, item.x + 0.71); maxY = Math.max(maxY, item.y + 0.71); }
+  for (const item of geometry.annotations ?? []) { minX = Math.min(minX, item.x); minY = Math.min(minY, item.y - item.fontSize / 32); maxX = Math.max(maxX, item.x + item.text.length * item.fontSize / 32 * 0.28); maxY = Math.max(maxY, item.y + item.fontSize / 32 * 1.25); }
   const width = maxX - minX;
   const height = maxY - minY;
   const patternId = `dots-${geometry.id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -46,6 +48,11 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
           {isFullRegion(region) && <title>{region.typeId === "open" ? "פרוץ" : "בנוי"}</title>}
         </g>;
       }))}
+      {(geometry.overlayCells ?? []).map((item) => {
+        const color = CELL_TYPES.find((type) => type.id === item.typeId)?.color ?? "#536579";
+        return <g key={item.id} transform={`rotate(${item.angle * 180 / Math.PI} ${item.x} ${item.y})`}><rect x={item.x - 0.5} y={item.y - 0.5} width="1" height="1" fill={color} stroke="#344858" strokeWidth={Math.min(width, height) * 0.012} />{item.typeId === "open" && <rect x={item.x - 0.5} y={item.y - 0.5} width="1" height="1" fill={`url(#${patternId})`} />}</g>;
+      })}
+      {(geometry.annotations ?? []).map((item) => <text key={item.id} x={item.x} y={item.y} fill={item.color} fontSize={item.fontSize / 32} fontWeight={item.bold ? 700 : 400} fontStyle={item.italic ? "italic" : "normal"} textDecoration={item.underline ? "underline" : "none"}>{item.text}</text>)}
       {runLabels.map((label, index) => {
         const labelWidth = Math.max(0.34, label.text.length * 0.22 + 0.12);
         return <g key={`run-label-${index}`} aria-hidden="true">

@@ -1,5 +1,5 @@
 import { canonicalizeGeometry, fingerprintGeometry } from "../domain/geometry";
-import type { CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramTag, PersonalNote } from "../domain/model";
+import type { CanvasText, CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramTag, OverlayCell, PersonalNote } from "../domain/model";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { openNotebookDatabase } from "./draftStorage";
 import { markNotebookChanged } from "./backupReminder";
@@ -45,6 +45,35 @@ function transactionResult(transaction: IDBTransaction): Promise<void> {
     transaction.onerror = () => reject(transaction.error ?? new Error("שמירת הספרייה נכשלה"));
     transaction.onabort = () => reject(transaction.error ?? new Error("עדכון הספרייה בוטל"));
   });
+}
+
+function normalizeDiagramData(cells: CellRecord[], extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[] }) {
+  const coordinates = [
+    ...cells.flatMap((cell) => [{ x: cell.x, y: cell.y }, { x: cell.x + 1, y: cell.y + 1 }]),
+    ...(extras.overlayCells ?? []).map(({ x, y }) => ({ x, y })),
+    ...(extras.annotations ?? []).map(({ x, y }) => ({ x, y })),
+  ];
+  if (!coordinates.length) return undefined;
+  const minX = Math.min(...coordinates.map((point) => point.x));
+  const minY = Math.min(...coordinates.map((point) => point.y));
+  const canonicalCells = canonicalizeGeometry(cells, 2).cells;
+  const minCellX = cells.length ? Math.min(...cells.map((cell) => cell.x)) : minX;
+  const minCellY = cells.length ? Math.min(...cells.map((cell) => cell.y)) : minY;
+  const normalizedCells = canonicalCells.map((cell) => ({ ...cell, x: cell.x + minCellX - minX, y: cell.y + minCellY - minY }));
+  const normalizedOverlays = (extras.overlayCells ?? []).map((item) => ({ ...item, x: Number((item.x - minX).toFixed(6)), y: Number((item.y - minY).toFixed(6)) }));
+  const normalizedAnnotations = (extras.annotations ?? []).map((item) => ({ ...item, x: Number((item.x - minX).toFixed(6)), y: Number((item.y - minY).toFixed(6)) }));
+  return { cells: normalizedCells, overlayCells: normalizedOverlays, annotations: normalizedAnnotations };
+}
+
+async function fingerprintDiagram(cells: CellRecord[], version: number, extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[] }): Promise<string | undefined> {
+  if (version === 1) return fingerprintGeometry(cells, version);
+  const normalized = normalizeDiagramData(cells, extras);
+  if (!normalized) return undefined;
+  const normalizedOverlays = normalized.overlayCells.map(({ id: _id, x, y, angle, typeId }) => ({ x, y, angle: Number(angle.toFixed(6)), typeId })).sort((a, b) => a.y - b.y || a.x - b.x || a.angle - b.angle || a.typeId.localeCompare(b.typeId));
+  const normalizedAnnotations = normalized.annotations.map(({ id: _id, x, y, text, fontSize, bold, italic, underline, color }) => ({ x, y, text, fontSize, bold, italic, underline, color })).sort((a, b) => a.y - b.y || a.x - b.x || a.text.localeCompare(b.text));
+  const serialized = JSON.stringify({ v: version, cells: normalized.cells, overlayCells: normalizedOverlays, annotations: normalizedAnnotations });
+  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export async function loadLibrary(): Promise<LibraryData> {
@@ -210,11 +239,14 @@ export async function moveExplanationInCollection(explanationId: string, directi
 export async function saveExplanation(
   cells: CellRecord[], input: ExplanationInput, currentExplanationId?: string, baseGeometryId?: string,
   duplicateAction?: "attach",
+  extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[] } = {},
 ): Promise<SaveExplanationResult> {
-  const geometryVersion = 1;
-  const fingerprint = await fingerprintGeometry(cells, geometryVersion);
-  if (!fingerprint) throw new Error("צריך לצייר לפחות משבצת אחת לפני שמירה לספרייה.");
-  const canonical = canonicalizeGeometry(cells, geometryVersion).cells;
+  const hasExtras = Boolean(extras.overlayCells?.length || extras.annotations?.length);
+  const geometryVersion = hasExtras ? 2 : 1;
+  const fingerprint = await fingerprintDiagram(cells, geometryVersion, extras);
+  if (!fingerprint) throw new Error("צריך לצייר לפחות משבצת אחת, משבצת אלכסונית או כתיבה לפני שמירה לספרייה.");
+  const normalized = hasExtras ? normalizeDiagramData(cells, extras) : undefined;
+  const canonical = normalized?.cells ?? canonicalizeGeometry(cells, geometryVersion).cells;
   const database = await openNotebookDatabase();
   try {
     const check = database.transaction(GEOMETRIES, "readonly");
@@ -233,7 +265,10 @@ export async function saveExplanation(
 
     if (!targetGeometry) {
       targetGeometry = {
-        id: crypto.randomUUID(), geometryVersion, fingerprint, cells: canonical, createdAt: new Date().toISOString(),
+        id: crypto.randomUUID(), geometryVersion, fingerprint, cells: canonical,
+        ...(extras.overlayCells?.length ? { overlayCells: (normalized?.overlayCells ?? extras.overlayCells).map((item) => ({ ...item, id: crypto.randomUUID() })) } : {}),
+        ...(extras.annotations?.length ? { annotations: normalized?.annotations ?? extras.annotations } : {}),
+        createdAt: new Date().toISOString(),
       };
       geometryStore.put(targetGeometry);
     }

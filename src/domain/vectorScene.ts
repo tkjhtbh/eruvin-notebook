@@ -1,6 +1,6 @@
 import type { CellTypeId } from "./cellTypes";
 import { compareFractions, computeRuns, normalizeFraction } from "./geometry";
-import type { CellRecord, DiagramGeometry, Fraction } from "./model";
+import type { CanvasText, CellRecord, DiagramGeometry, Fraction, OverlayCell } from "./model";
 
 export interface VectorPoint { x: Fraction; y: Fraction; }
 export interface VectorPolygonPrimitive {
@@ -27,12 +27,13 @@ export interface VectorLabelPrimitive {
   direction?: "horizontal" | "vertical";
   side?: "top" | "bottom" | "left" | "right";
 }
+export interface VectorTextPrimitive { kind: "text"; id: string; position: VectorPoint; text: string; fontSize: number; bold: boolean; italic: boolean; underline: boolean; color: string }
 export interface VectorScene {
   sceneVersion: number;
   bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
-  primitives: Array<VectorPolygonPrimitive | VectorLinePrimitive | VectorLabelPrimitive>;
+  primitives: Array<VectorPolygonPrimitive | VectorLinePrimitive | VectorLabelPrimitive | VectorTextPrimitive>;
 }
-export interface VectorSceneOptions {}
+export interface VectorSceneOptions { overlayCells?: OverlayCell[]; annotations?: CanvasText[] }
 
 type Edge = { axis: "h" | "v"; fixed: Fraction; start: Fraction; end: Fraction; typeId: string };
 type EdgeGroup = { axis: "h" | "v"; fixed: Fraction; edges: Edge[]; points: Fraction[] };
@@ -62,7 +63,7 @@ function fractionFromNumber(value: number): Fraction {
 }
 
 /** Builds a deterministic, semantic vector scene from stored geometry. */
-export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { cells: CellRecord[] }, _options: VectorSceneOptions = {}): VectorScene {
+export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { cells: CellRecord[] }, options: VectorSceneOptions = {}): VectorScene {
   const polygons: VectorPolygonPrimitive[] = [];
   const edges = new Map<string, EdgeGroup>();
   let minX = Number.POSITIVE_INFINITY;
@@ -99,7 +100,25 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     }
   }
 
-  if (polygons.length === 0) return { sceneVersion: 1, bounds: null, primitives: [] };
+  const overlayLines: VectorLinePrimitive[] = [];
+  for (const overlay of options.overlayCells ?? []) {
+    const cosine = Math.cos(overlay.angle); const sine = Math.sin(overlay.angle);
+    const corners = [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([dx, dy]) => ({
+      x: fractionFromNumber(overlay.x + dx! * cosine - dy! * sine),
+      y: fractionFromNumber(overlay.y + dx! * sine + dy! * cosine),
+    }));
+    polygons.push({ kind: "polygon", id: `overlay-${overlay.id}`, cellX: Math.floor(overlay.x), cellY: Math.floor(overlay.y), typeId: overlay.typeId, points: corners });
+    corners.forEach((point) => { minX = Math.min(minX, numeric(point.x)); minY = Math.min(minY, numeric(point.y)); maxX = Math.max(maxX, numeric(point.x)); maxY = Math.max(maxY, numeric(point.y)); });
+    for (let index = 0; index < corners.length; index++) overlayLines.push({ kind: "line", id: `overlay-${overlay.id}-edge-${index}`, from: corners[index]!, to: corners[(index + 1) % corners.length]!, role: "boundary" });
+  }
+
+  const texts: VectorTextPrimitive[] = (options.annotations ?? []).map((item) => {
+    minX = Math.min(minX, item.x); minY = Math.min(minY, item.y - item.fontSize / 32);
+    maxX = Math.max(maxX, item.x + Math.max(0.4, item.text.length * item.fontSize / 32 * 0.28));
+    maxY = Math.max(maxY, item.y + item.text.split("\n").length * item.fontSize / 32 * 1.25);
+    return { kind: "text", id: item.id, position: { x: fractionFromNumber(item.x), y: fractionFromNumber(item.y) }, text: item.text, fontSize: item.fontSize, bold: item.bold, italic: item.italic, underline: item.underline, color: item.color };
+  });
+  if (polygons.length === 0 && texts.length === 0) return { sceneVersion: 1, bounds: null, primitives: [] };
 
   const lines: VectorLinePrimitive[] = [];
   const groups = [...edges.entries()].sort(([a], [b]) => a.localeCompare(b));
@@ -147,6 +166,6 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   return {
     sceneVersion: 1,
     bounds: { minX, minY, maxX, maxY },
-    primitives: [...polygons, ...lines, ...labels],
+    primitives: [...polygons, ...lines, ...overlayLines, ...labels, ...texts],
   };
 }

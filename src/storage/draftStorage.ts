@@ -1,4 +1,4 @@
-import type { CellRecord } from "../domain/model";
+import type { CanvasText, CellRecord, OverlayCell } from "../domain/model";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { markNotebookChanged } from "./backupReminder";
 
@@ -12,6 +12,8 @@ export interface StoredDraft {
   id: string;
   schemaVersion: number;
   cells: CellRecord[];
+  overlayCells?: OverlayCell[];
+  annotations?: CanvasText[];
   updatedAt: string;
   explanationId?: string;
   baseGeometryId?: string;
@@ -19,7 +21,7 @@ export interface StoredDraft {
   explanation?: string;
 }
 
-export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string }
+export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[] }
 
 function legacySource(value: unknown): string {
   if (typeof value === "string") return value;

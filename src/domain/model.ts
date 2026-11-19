@@ -19,11 +19,34 @@ export interface CellRecord {
   regions: SubCellRegion[];
 }
 
+/** A rotated unit cell stored in the separate diagonal overlay layer. */
+export interface OverlayCell {
+  id: string;
+  x: number;
+  y: number;
+  angle: number;
+  typeId: CellTypeId;
+}
+
+export interface CanvasText {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  color: string;
+}
+
 export interface DiagramGeometry {
   id: string;
   geometryVersion: number;
   fingerprint: string;
   cells: CellRecord[];
+  overlayCells?: OverlayCell[];
+  annotations?: CanvasText[];
   createdAt: string;
 }
 
@@ -80,6 +103,8 @@ export interface DiagramDraft {
   title?: string;
   explanation?: string;
   cells: CellRecord[];
+  overlayCells?: OverlayCell[];
+  annotations?: CanvasText[];
   updatedAt: string;
 }
 

@@ -3,7 +3,7 @@ import { buildVectorScene } from "../domain/vectorScene";
 import { paintPngBackground, pngDimensionsForViewBox, setPng300DpiMetadata, type PngBackground } from "../domain/pngExport";
 import { makeSvgFilename, renderVectorSceneToSvg, type DiagramMode, type SvgStyle } from "../domain/vectorSvg";
 import { buildPdfPrintHtml } from "../domain/pdfExport";
-import type { CellRecord } from "../domain/model";
+import type { CanvasText, CellRecord, OverlayCell } from "../domain/model";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 
 interface Props {
@@ -12,6 +12,8 @@ interface Props {
   source?: string;
   geometryId?: string;
   geometryVersion?: number;
+  overlayCells?: OverlayCell[];
+  annotations?: CanvasText[];
 }
 
 function viewBoxSize(svg: string): { width: number; height: number } {
@@ -64,7 +66,7 @@ function downloadPng(blob: Blob, title?: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClose }: Props & { onClose: () => void }) {
+function ExportDialog({ cells, title, source, geometryId, geometryVersion, overlayCells = [], annotations = [], onClose }: Props & { onClose: () => void }) {
   const [style, setStyle] = useState<SvgStyle>("monochrome");
   const [diagramMode, setDiagramMode] = useState<DiagramMode>("cells");
   const [showDimensions, setShowDimensions] = useState(true);
@@ -72,11 +74,11 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
   const [pngBackground, setPngBackground] = useState<PngBackground>("white");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const scene = useMemo(() => buildVectorScene({ cells }), [cells]);
+  const scene = useMemo(() => buildVectorScene({ cells }, { overlayCells, annotations }), [cells, overlayCells, annotations]);
   const svg = useMemo(() => renderVectorSceneToSvg(scene, {
-    cells, style, diagramMode, showDimensions, geometryId, geometryVersion,
+    cells, overlayCells, annotations, style, diagramMode, showDimensions, geometryId, geometryVersion,
     ...(includeCaption ? { caption: { title, source } } : {}),
-  }), [scene, cells, style, diagramMode, showDimensions, geometryId, geometryVersion, includeCaption, title, source]);
+  }), [scene, cells, overlayCells, annotations, style, diagramMode, showDimensions, geometryId, geometryVersion, includeCaption, title, source]);
   const [previewUrl, setPreviewUrl] = useState("");
 
   useEffect(() => {
@@ -169,8 +171,9 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, onClo
 
 export function DiagramExportActions(props: Props) {
   const [open, setOpen] = useState(false);
+  const hasDiagram = props.cells.length > 0 || Boolean(props.overlayCells?.length || props.annotations?.length);
   return <>
-    <ToolbarIconButton icon="export" label="ייצוא ציור" onClick={() => setOpen(true)} disabled={props.cells.length === 0} />
+    <ToolbarIconButton icon="export" label="ייצוא ציור" onClick={() => setOpen(true)} disabled={!hasDiagram} />
     {open && <ExportDialog {...props} onClose={() => setOpen(false)} />}
   </>;
 }

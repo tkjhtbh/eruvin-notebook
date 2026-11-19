@@ -50,4 +50,15 @@ describe("buildVectorScene", () => {
     const cells = [fullCell(1, 0, "open"), fullCell(0, 0, "built")];
     expect(buildVectorScene({ cells })).toEqual(buildVectorScene({ cells: [...cells].reverse() }));
   });
+
+  it("renders rotated overlay cells and text without changing the straight grid geometry", () => {
+    const scene = buildVectorScene({ cells: [fullCell(0, 0, "built")] }, {
+      overlayCells: [{ id: "diagonal-1", x: 1.5, y: 0.5, angle: Math.PI / 4, typeId: "open" }],
+      annotations: [{ id: "note-1", x: 2, y: 1, text: "מבוי", fontSize: 18, bold: true, italic: false, underline: true, color: "#123456" }],
+    });
+    expect(scene.primitives.filter((item) => item.kind === "polygon")).toHaveLength(2);
+    expect(scene.primitives.filter((item) => item.kind === "line" && item.id.startsWith("overlay-"))).toHaveLength(4);
+    expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "text", text: "מבוי", bold: true, underline: true }));
+    expect(scene.bounds?.minY).toBeLessThan(0);
+  });
 });

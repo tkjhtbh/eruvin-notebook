@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, typ
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
 import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
-import { fullCell, type CellRecord } from "../domain/model";
+import { fullCell, type CanvasText, type CellRecord, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
 import type { ExplanationDefaults } from "./ExplanationDialog";
 import { ExplanationDialog } from "./ExplanationDialog";
 import { LibraryScreen } from "./LibraryScreen";
-import { EMPTY_HISTORY, recordAction, redo, undo, type CellChange, type HistoryState } from "../domain/history";
+import { EMPTY_HISTORY, recordAction, redo, undo, type CanvasLayerState, type CellChange, type HistoryState } from "../domain/history";
 import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftSnapshots, requestPersistentStorage, saveActiveDraft, saveDraftSnapshot, type DraftContext, type StoredDraft } from "../storage/draftStorage";
 import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
@@ -25,11 +25,14 @@ import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 import { RecentDraftsDialog } from "./RecentDraftsDialog";
 import { FolderSettingsDialog } from "./FolderSettingsDialog";
+import { CanvasTextDialog } from "./CanvasTextDialog";
 
-type Tool = "quick" | "erase" | "courtyard";
+type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text";
 type Drag =
   | { kind: "paint"; target: CellValue; lastCell: Point; startCell: Point; startPoint: Point; direction?: DragDirection; changes: Map<string, CellChange> }
   | { kind: "courtyard"; startCell: Point; currentCell: Point }
+  | { kind: "diagonal"; start: Point; current: Point; typeId: string }
+  | { kind: "textMove"; annotation: CanvasText; currentAnnotation: CanvasText; startWorld: Point; startPoint: Point; moved: boolean; layersBefore: CanvasLayerState }
   | { kind: "pan"; start: Point; offset: Point };
 
 const DEFAULT_CELL_SIZE = 32;
@@ -48,6 +51,22 @@ function fractionValue(value: { n: number; d: number }): number {
 
 function formatRunLength(value: number): string {
   return String(Number(value.toFixed(2)));
+}
+
+function overlayCellsForDrag(start: Point, end: Point, typeId: string): OverlayCell[] {
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const distance = Math.hypot(dx, dy);
+  const count = Math.max(1, Math.round(distance));
+  const angle = Math.atan2(dy, dx);
+  const firstCenter = (distance - (count - 1)) / 2;
+  return Array.from({ length: count }, (_, index) => ({
+    id: crypto.randomUUID(),
+    x: start.x + Math.cos(angle) * (firstCenter + index),
+    y: start.y + Math.sin(angle) * (firstCenter + index),
+    angle,
+    typeId,
+  }));
 }
 
 function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: number, centerY: number): void {
@@ -85,6 +104,8 @@ export function App() {
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
   const [selectedArea, setSelectedArea] = useState<CellRecord[] | undefined>();
   const [courtyardBounds, setCourtyardBounds] = useState<{ startCell: Point; currentCell: Point }>();
+  const [diagonalPreview, setDiagonalPreview] = useState<OverlayCell[]>([]);
+  const [textDialog, setTextDialog] = useState<{ annotation: CanvasText; isNew: boolean }>();
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -132,22 +153,23 @@ export function App() {
     setCells(next);
   }, []);
 
-  const commitAction = useCallback((label: string, changes: CellChange[]) => {
-    const next = recordAction(historyRef.current, { label, changes });
+  const commitAction = useCallback((label: string, changes: CellChange[], layerChange?: { before: CanvasLayerState; after: CanvasLayerState }) => {
+    const next = recordAction(historyRef.current, { label, changes, ...(layerChange ? { layersBefore: layerChange.before, layersAfter: layerChange.after } : {}) });
     historyRef.current = next;
     setHistory(next);
   }, []);
 
   const applyHistory = useCallback((direction: "undo" | "redo") => {
     const result = direction === "undo"
-      ? undo(historyRef.current, cellsRef.current)
-      : redo(historyRef.current, cellsRef.current);
+      ? undo(historyRef.current, cellsRef.current, { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] })
+      : redo(historyRef.current, cellsRef.current, { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] });
     historyRef.current = result.history;
     setHistory(result.history);
     updateCells(result.cells);
+    if (result.layers) setDraftContext((current) => ({ ...current, ...result.layers }));
     setSelectedArea(undefined);
     setStatus(direction === "undo" ? "הפעולה בוטלה" : "הפעולה שוחזרה");
-  }, [updateCells]);
+  }, [draftContext.annotations, draftContext.overlayCells, updateCells]);
 
   const deleteSelectedArea = useCallback(() => {
     if (!selectedArea) return;
@@ -185,7 +207,7 @@ export function App() {
           draft = await loadActiveDraft();
           setFolderSyncStatus("הנתונים נטענו מתיקיית המחברת.");
         } else {
-          const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation });
+          const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations });
           const saved = await writeSharedFolderBackup(backup, shared.revision);
           folderRevisionRef.current = saved.revision;
           setFolderSyncStatus("הנתונים נשמרו בתיקיית המחברת.");
@@ -199,7 +221,7 @@ export function App() {
       if (!active) return;
       const restored = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(restored);
-      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "" });
+      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [] });
       if (draft?.explanationId) void loadLibrary().then((library) => {
         const saved = library.explanations.find((item) => item.id === draft.explanationId);
         if (saved) setDraftContext((current) => ({ ...current, title: current.title || saved.title, explanation: current.explanation || saved.content }));
@@ -371,6 +393,45 @@ export function App() {
       }
     }
 
+    for (const overlay of [...(draftContext.overlayCells ?? []), ...diagonalPreview]) {
+      const centerX = overlay.x * cellSize + offset.x;
+      const centerY = overlay.y * cellSize + offset.y;
+      if (centerX < -cellSize * 2 || centerX > canvasSize.width + cellSize * 2 || centerY < -cellSize * 2 || centerY > canvasSize.height + cellSize * 2) continue;
+      const type = CELL_TYPES.find((entry) => entry.id === overlay.typeId);
+      if (!type) continue;
+      context.save();
+      context.translate(centerX, centerY);
+      context.rotate(overlay.angle);
+      context.fillStyle = type.color;
+      context.fillRect(-cellSize / 2, -cellSize / 2, cellSize, cellSize);
+      if (type.pattern === "dots") {
+        context.fillStyle = "rgba(139, 39, 39, .52)";
+        const dotStep = Math.max(5, cellSize * 0.32);
+        for (let y = -cellSize / 2 + dotStep / 2; y < cellSize / 2; y += dotStep) for (let x = -cellSize / 2 + dotStep / 2; x < cellSize / 2; x += dotStep) {
+          context.beginPath(); context.arc(x, y, Math.max(0.7, cellSize * 0.035), 0, Math.PI * 2); context.fill();
+        }
+      }
+      context.strokeStyle = "#344858"; context.lineWidth = Math.max(1, cellSize * 0.035);
+      context.strokeRect(-cellSize / 2, -cellSize / 2, cellSize, cellSize);
+      context.restore();
+    }
+
+    for (const annotation of draftContext.annotations ?? []) {
+      const x = annotation.x * cellSize + offset.x;
+      const y = annotation.y * cellSize + offset.y;
+      context.save();
+      context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px Arial, sans-serif`;
+      context.fillStyle = annotation.color; context.textAlign = "left"; context.textBaseline = "top";
+      const lines = annotation.text.split("\n");
+      const lineHeight = annotation.fontSize * cellSize / DEFAULT_CELL_SIZE * 1.25;
+      lines.forEach((line, index) => {
+        const lineY = y + index * lineHeight;
+        context.fillText(line, x, lineY);
+        if (annotation.underline) { const width = context.measureText(line).width; context.beginPath(); context.moveTo(x, lineY + lineHeight * .92); context.lineTo(x + width, lineY + lineHeight * .92); context.lineWidth = Math.max(1, cellSize / 32); context.strokeStyle = annotation.color; context.stroke(); }
+      });
+      context.restore();
+    }
+
     for (const selectedCell of selectedArea ?? []) {
       const left = selectedCell.x * cellSize + offset.x;
       const top = selectedCell.y * cellSize + offset.y;
@@ -406,7 +467,7 @@ export function App() {
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
     }
-  }, [canvasSize, cellSize, cells, courtyardBounds, offset, runLabels, selectedArea, showRunNumbers]);
+  }, [canvasSize, cellSize, cells, courtyardBounds, diagonalPreview, draftContext.annotations, draftContext.overlayCells, offset, runLabels, selectedArea, showRunNumbers]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -449,7 +510,7 @@ export function App() {
   };
 
   const importBackup = async (file: File) => {
-    if (cellsRef.current.size > 0 && !window.confirm("ייבוא הגיבוי יחליף את הטיוטה הפעילה. הציורים שכבר שמורים בספרייה לא יימחקו. להמשיך?")) {
+    if ((cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length) && !window.confirm("ייבוא הגיבוי יחליף את הטיוטה הפעילה. הציורים שכבר שמורים בספרייה לא יימחקו. להמשיך?")) {
       throw new Error("הייבוא בוטל.");
     }
     const backup = importNotebookBackup(JSON.parse(await file.text()) as unknown);
@@ -461,7 +522,7 @@ export function App() {
     updateCells(next);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
-    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "" });
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [] });
     setStatus("הגיבוי נטען לדפדפן הזה");
   };
 
@@ -472,7 +533,7 @@ export function App() {
     folderRevisionRef.current = revision;
     const draft = await loadActiveDraft();
     updateCells(new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell])));
-    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "" });
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [] });
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setSelectedArea(undefined);
@@ -596,6 +657,44 @@ export function App() {
       return;
     }
     if (event.button !== 0) return;
+    const worldPoint = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
+    if (tool === "diagonal") {
+      const lastType = draftContext.overlayCells?.at(-1)?.typeId ?? null;
+      dragRef.current = { kind: "diagonal", start: worldPoint, current: worldPoint, typeId: nextQuickType(lastType) };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      setDiagonalPreview(overlayCellsForDrag(worldPoint, worldPoint, nextQuickType(lastType)));
+      setStatus("גררו ליצירת שורת משבצות אלכסוניות כשכבה מעל הרשת הישרה");
+      event.preventDefault();
+      return;
+    }
+    if (tool === "text") {
+      const existing = [...(draftContext.annotations ?? [])].reverse().find((item) => Math.hypot(item.x - worldPoint.x, item.y - worldPoint.y) < 0.55);
+      if (existing) {
+        dragRef.current = { kind: "textMove", annotation: existing, currentAnnotation: existing, startWorld: worldPoint, startPoint: point, moved: false, layersBefore: { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] } };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } else {
+        const annotation: CanvasText = { id: crypto.randomUUID(), x: worldPoint.x, y: worldPoint.y, text: "", fontSize: 16, bold: false, italic: false, underline: false, color: "#263544" };
+        setTextDialog({ annotation, isNew: true });
+      }
+      event.preventDefault();
+      return;
+    }
+    if (tool === "erase") {
+      const overlay = [...(draftContext.overlayCells ?? [])].reverse().find((item) => {
+        const dx = worldPoint.x - item.x; const dy = worldPoint.y - item.y;
+        const cosine = Math.cos(item.angle); const sine = Math.sin(item.angle);
+        return Math.abs(dx * cosine + dy * sine) <= 0.5 && Math.abs(-dx * sine + dy * cosine) <= 0.5;
+      });
+      if (overlay) {
+        const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+        const after = { ...before, overlayCells: before.overlayCells.filter((item) => item.id !== overlay.id) };
+        setDraftContext((current) => ({ ...current, ...after }));
+        commitAction("מחיקת משבצת אלכסונית", [], { before, after });
+        setStatus("המשבצת האלכסונית נמחקה");
+        event.preventDefault();
+        return;
+      }
+    }
     const cell = screenToWorld(point, camera);
     if (tool === "courtyard") {
       dragRef.current = { kind: "courtyard", startCell: cell, currentCell: cell };
@@ -643,6 +742,21 @@ export function App() {
       setCourtyardBounds({ startCell: drag.startCell, currentCell: cell });
       return;
     }
+    if (drag.kind === "diagonal") {
+      drag.current = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
+      setDiagonalPreview(overlayCellsForDrag(drag.start, drag.current, drag.typeId));
+      return;
+    }
+    if (drag.kind === "textMove") {
+      const dx = (point.x - drag.startPoint.x) / cellSize;
+      const dy = (point.y - drag.startPoint.y) / cellSize;
+      if (Math.hypot(point.x - drag.startPoint.x, point.y - drag.startPoint.y) > 4) drag.moved = true;
+      if (drag.moved) {
+        drag.currentAnnotation = { ...drag.annotation, x: drag.annotation.x + dx, y: drag.annotation.y + dy };
+        setDraftContext((current) => ({ ...current, annotations: (current.annotations ?? []).map((item) => item.id === drag.annotation.id ? drag.currentAnnotation : item) }));
+      }
+      return;
+    }
     const pointerCell = screenToWorld(point, camera);
     drag.direction = chooseDragDirection(drag.startPoint, point, cellSize);
     const cell = drag.direction
@@ -679,6 +793,24 @@ export function App() {
       }
       setCourtyardBounds(undefined);
     }
+    else if (drag?.kind === "diagonal") {
+      const cellsToAdd = overlayCellsForDrag(drag.start, drag.current, drag.typeId);
+      const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+      const after = { ...before, overlayCells: [...before.overlayCells, ...cellsToAdd] };
+      setDraftContext((current) => ({ ...current, ...after }));
+      commitAction("ציור משבצות אלכסוניות", [], { before, after });
+      setDiagonalPreview([]);
+      setTool("quick");
+      setStatus(`נוספו ${cellsToAdd.length} משבצות אלכסוניות כשכבת-על`);
+    }
+    else if (drag?.kind === "textMove") {
+      if (!drag.moved) setTextDialog({ annotation: drag.annotation, isNew: false });
+      else {
+        const after = { ...drag.layersBefore, annotations: drag.layersBefore.annotations.map((item) => item.id === drag.annotation.id ? drag.currentAnnotation : item) };
+        commitAction("הזזת כיתוב", [], { before: drag.layersBefore, after });
+        setStatus("הכיתוב הוזז");
+      }
+    }
     else if (drag?.kind === "paint") {
       const changes = [...drag.changes.values()].filter((change) => JSON.stringify(change.before) !== JSON.stringify(change.after));
       commitAction("ציור", changes);
@@ -688,14 +820,16 @@ export function App() {
   };
 
   const clearBoard = () => {
-    if (cellsRef.current.size === 0) return;
+    if (cellsRef.current.size === 0 && !draftContext.overlayCells?.length && !draftContext.annotations?.length) return;
     if (!window.confirm("לנקות את כל הציור הנוכחי? אפשר יהיה לבטל את הפעולה.")) return;
     const changes = [...cellsRef.current.entries()].map(([key, cell]) => ({ key, before: cell }));
+    const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    const layersAfter = { overlayCells: [], annotations: [] };
     const empty = new Map<string, CellRecord>();
     updateCells(empty);
     setSelectedArea(undefined);
     setDraftContext({});
-    commitAction("ניקוי לוח", changes);
+    commitAction("ניקוי לוח", changes, { before: layersBefore, after: layersAfter });
     setStatus("הלוח נוקה");
   };
 
@@ -754,8 +888,27 @@ export function App() {
     return tag.title;
   };
 
+  const saveCanvasText = (annotation: CanvasText) => {
+    const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    const after = { ...before, annotations: [...before.annotations.filter((item) => item.id !== annotation.id), annotation] };
+    setDraftContext((current) => ({ ...current, ...after }));
+    commitAction(textDialog?.isNew ? "הוספת כיתוב" : "עריכת כיתוב", [], { before, after });
+    setTextDialog(undefined);
+    setStatus("הכיתוב נשמר על הלוח");
+  };
+
+  const deleteCanvasText = () => {
+    if (!textDialog) return;
+    const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    const after = { ...before, annotations: before.annotations.filter((item) => item.id !== textDialog.annotation.id) };
+    setDraftContext((current) => ({ ...current, ...after }));
+    commitAction("מחיקת כיתוב", [], { before, after });
+    setTextDialog(undefined);
+    setStatus("הכיתוב הוסר מהלוח");
+  };
+
   const saveToLibrary = async (input: ExplanationInput, duplicateAction?: "attach") => {
-    const result = await saveExplanation([...cellsRef.current.values()], input, draftContext.explanationId, draftContext.baseGeometryId, duplicateAction);
+    const result = await saveExplanation([...cellsRef.current.values()], input, draftContext.explanationId, draftContext.baseGeometryId, duplicateAction, { overlayCells: draftContext.overlayCells, annotations: draftContext.annotations });
     if (result.kind === "duplicate") {
       setDuplicateGeometry(result.geometry);
       return;
@@ -767,14 +920,14 @@ export function App() {
   };
 
   const openGeometry = (geometry: DiagramGeometry, explanation?: DiagramExplanation): boolean => {
-    const currentHasUnsavedDrawing = cellsRef.current.size > 0 && geometry.id !== draftContext.baseGeometryId;
+    const currentHasUnsavedDrawing = (cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length) && geometry.id !== draftContext.baseGeometryId;
     if (currentHasUnsavedDrawing && !window.confirm("להחליף את הטיוטה הפעילה? ציורים שכבר נשמרו בספרייה יישארו שם.")) return false;
     const next = new Map(geometry.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
     updateCells(next);
     setSelectedArea(undefined);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
-    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id, title: explanation.title, explanation: explanation.content } : {});
+    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id, title: explanation.title, explanation: explanation.content, overlayCells: geometry.overlayCells ?? [], annotations: geometry.annotations ?? [] } : { overlayCells: geometry.overlayCells ?? [], annotations: geometry.annotations ?? [] });
     setShowCanvasExplanation(false);
     setShowLibrary(false);
     setShowExplanationDialog(false);
@@ -785,7 +938,7 @@ export function App() {
   };
 
   const startNewDrawing = async () => {
-    const hadPrevious = cellsRef.current.size > 0 || Boolean(draftContext.title?.trim() || draftContext.explanation?.trim());
+    const hadPrevious = cellsRef.current.size > 0 || Boolean(draftContext.title?.trim() || draftContext.explanation?.trim() || draftContext.overlayCells?.length || draftContext.annotations?.length);
     if (hadPrevious) {
       try {
         await saveDraftSnapshot([...cellsRef.current.values()], draftContext);
@@ -814,13 +967,13 @@ export function App() {
 
   const openSavedDraft = async (draft: StoredDraft) => {
     try {
-      if (cellsRef.current.size > 0 || draftContext.title?.trim() || draftContext.explanation?.trim()) {
+      if (cellsRef.current.size > 0 || draftContext.title?.trim() || draftContext.explanation?.trim() || draftContext.overlayCells?.length || draftContext.annotations?.length) {
         await saveDraftSnapshot([...cellsRef.current.values()], draftContext);
       }
       const restored = await activateDraftSnapshot(draft.id);
       const next = new Map(restored.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(next);
-      setDraftContext({ explanationId: restored.explanationId, baseGeometryId: restored.baseGeometryId, title: restored.title ?? "", explanation: restored.explanation ?? "" });
+      setDraftContext({ explanationId: restored.explanationId, baseGeometryId: restored.baseGeometryId, title: restored.title ?? "", explanation: restored.explanation ?? "", overlayCells: restored.overlayCells ?? [], annotations: restored.annotations ?? [] });
       historyRef.current = EMPTY_HISTORY;
       setHistory(EMPTY_HISTORY);
       setSelectedArea(undefined);
@@ -868,6 +1021,8 @@ export function App() {
                 <ToolbarIconButton icon="quick" label="החלפה מהירה" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="courtyard" label="הוספת חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
+                <ToolbarIconButton icon="diagonal" label="משבצות אלכסוניות" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
+                <ToolbarIconButton icon="text" label="הוסף כתיבה ללוח" aria-pressed={tool === "text"} className={tool === "text" ? "selected" : ""} onClick={() => setTool("text")} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
@@ -886,7 +1041,7 @@ export function App() {
               <div className="ribbon-group"><div className="ribbon-group-actions"><div className="legend" aria-label="מקרא סוגי משבצות">{CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}<span><i className="legend-swatch empty" />ריק</span></div></div><span className="ribbon-group-title">מקרא</span></div>
             </>}
             {ribbonTab === "file" && <>
-              <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions cells={cellList} geometryVersion={1} /></div><span className="ribbon-group-title">ייצוא ציורים</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא ציורים</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} /></div><span className="ribbon-group-title">גיבוי</span></div>
             </>}
           </div>
@@ -929,6 +1084,7 @@ export function App() {
 
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
       {showFolderSettings && <FolderSettingsDialog path={dataFolder?.dataDirectory ?? ""} fileName={dataFolder?.fileName ?? "eruvin-notebook-data.json"} syncStatus={folderSyncStatus} error={folderSyncError} onChoose={() => void chooseDataFolder()} onReload={() => void reloadDataFolder()} onClose={() => setShowFolderSettings(false)} />}
+      {textDialog && <CanvasTextDialog value={textDialog.annotation} isNew={textDialog.isNew} onSave={saveCanvasText} onDelete={deleteCanvasText} onCancel={() => setTextDialog(undefined)} />}
       {showRecentDrafts && <RecentDraftsDialog drafts={recentDrafts} onClose={() => setShowRecentDrafts(false)} onOpen={(draft) => void openSavedDraft(draft)} onDelete={(draft) => void removeSavedDraft(draft)} />}
       {previousDraftSaved && <div className="saved-draft-toast" role="status"><span>הציור הקודם נשמר.</span><button type="button" className="text-button" onClick={() => void showDraftHistory()}>פתח ציורים קודמים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setPreviousDraftSaved(false)}>×</button></div>}
       <ToolbarIconButton icon="new" label="הוסף ציור חדש" className="floating-new-button" onClick={startNewDrawing} />

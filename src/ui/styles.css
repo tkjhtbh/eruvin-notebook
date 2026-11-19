@@ -122,6 +122,11 @@
 .workbench > .toolbar > .ribbon-tabs { display: flex !important; width: 100% !important; height: 42px !important; visibility: visible !important; opacity: 1 !important; }
 .workbench > .toolbar > .ribbon-actions { display: flex !important; min-height: 92px !important; visibility: visible !important; opacity: 1 !important; }
 .workbench > .toolbar .ribbon-group, .workbench > .toolbar .ribbon-group-actions, .workbench > .toolbar .toolbar-icon-button { visibility: visible !important; opacity: 1 !important; }
+.canvas-text-dialog textarea { min-height: 88px; resize: vertical; }
+.canvas-text-format { align-items: end; }
+.canvas-text-format input[type="color"] { width: 100%; height: 38px; padding: 3px; }
+.canvas-text-style-controls { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; }
+.canvas-text-style-controls label { display: inline-flex; align-items: center; gap: 6px; }
 @media (max-width: 700px) {
   .workbench > .toolbar { min-height: 121px !important; }
   .workbench > .toolbar > .ribbon-tabs { height: 39px !important; }

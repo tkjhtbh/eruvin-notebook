@@ -1,5 +1,5 @@
 import { CELL_TYPES } from "../domain/cellTypes";
-import type { CellRecord, DiagramDraft, DiagramGeometry, DiagramExplanation, DiagramCollection, DiagramLink, DiagramTag, LibraryBackup, PersonalNote } from "../domain/model";
+import type { CanvasText, CellRecord, DiagramDraft, DiagramGeometry, DiagramExplanation, DiagramCollection, DiagramLink, DiagramTag, LibraryBackup, OverlayCell, PersonalNote } from "../domain/model";
 import { openNotebookDatabase } from "./draftStorage";
 import type { StoredDraft } from "./draftStorage";
 import { markNotebookChanged } from "./backupReminder";
@@ -23,7 +23,7 @@ function transactionResult(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-export async function createNotebookBackup(cells: CellRecord[], context: { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string }): Promise<LibraryBackup> {
+export async function createNotebookBackup(cells: CellRecord[], context: { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[] }): Promise<LibraryBackup> {
   const database = await openNotebookDatabase();
   try {
     const transaction = database.transaction(STORE_NAMES, "readonly");
@@ -49,6 +49,14 @@ export async function createNotebookBackup(cells: CellRecord[], context: { expla
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isString = (value: unknown): value is string => typeof value === "string";
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(isString);
+
+function validExtras(row: Record<string, unknown>, typeIds: Set<string>): boolean {
+  const overlays = row.overlayCells;
+  const annotations = row.annotations;
+  const validOverlays = overlays === undefined || Array.isArray(overlays) && overlays.every((item) => isObject(item) && isString(item.id) && Number.isFinite(item.x) && Number.isFinite(item.y) && Number.isFinite(item.angle) && isString(item.typeId) && typeIds.has(item.typeId));
+  const validAnnotations = annotations === undefined || Array.isArray(annotations) && annotations.every((item) => isObject(item) && isString(item.id) && Number.isFinite(item.x) && Number.isFinite(item.y) && isString(item.text) && item.text.length <= 5000 && Number.isFinite(item.fontSize) && (item.fontSize as number) >= 6 && (item.fontSize as number) <= 96 && typeof item.bold === "boolean" && typeof item.italic === "boolean" && typeof item.underline === "boolean" && isString(item.color) && /^#[0-9a-fA-F]{6}$/.test(item.color));
+  return validOverlays && validAnnotations;
+}
 
 function validCell(value: unknown, typeIds: Set<string>): value is CellRecord {
   if (!isObject(value) || !Number.isInteger(value.x) || !Number.isInteger(value.y) || !Array.isArray(value.regions)) return false;
@@ -76,13 +84,13 @@ export function validateNotebookBackup(value: unknown): LibraryBackup {
   }
   const cellTypes = requireRows(value.cellTypes, "סוגי משבצות", (row): row is LibraryBackup["cellTypes"][number] => isObject(row) && isString(row.id) && isString(row.label) && isString(row.color) && Number.isInteger(row.order) && (row.pattern === "solid" || row.pattern === "dots"));
   const typeIds = new Set(cellTypes.map((type) => type.id));
-  const geometries = requireRows(value.geometries, "ציורים", (row): row is DiagramGeometry => isObject(row) && isString(row.id) && Number.isInteger(row.geometryVersion) && isString(row.fingerprint) && isString(row.createdAt) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)));
+  const geometries = requireRows(value.geometries, "ציורים", (row): row is DiagramGeometry => isObject(row) && isString(row.id) && Number.isInteger(row.geometryVersion) && isString(row.fingerprint) && isString(row.createdAt) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && validExtras(row, typeIds));
   const explanations = requireRows(value.explanations, "הסברים", (row): row is DiagramExplanation => isObject(row) && isString(row.id) && isString(row.geometryId) && isString(row.title) && isString(row.source) && isStringArray(row.tags) && isString(row.content) && (row.visibility === "private" || row.visibility === "shared") && isString(row.createdAt) && isString(row.updatedAt) && (row.collectionId === undefined || isString(row.collectionId)) && (row.collectionOrder === undefined || Number.isInteger(row.collectionOrder)));
   const collections = requireRows(value.collections, "אוספים", (row): row is DiagramCollection => isObject(row) && isString(row.id) && isString(row.title) && (row.source === undefined || isString(row.source)) && (row.description === undefined || isString(row.description)) && isString(row.createdAt) && isString(row.updatedAt));
   const customTags = requireRows(value.customTags, "תגיות אישיות", (row): row is DiagramTag => isObject(row) && isString(row.id) && isString(row.title) && isString(row.createdAt));
   const personalNotes = requireRows(value.personalNotes, "הערות אישיות", (row): row is PersonalNote => isObject(row) && isString(row.id) && isString(row.explanationId) && isString(row.content) && isString(row.createdAt) && isString(row.updatedAt));
   const links = requireRows(value.links, "קישורים", (row): row is DiagramLink => isObject(row) && isString(row.id) && isString(row.fromExplanationId) && isString(row.toExplanationId) && isString(row.condition) && isString(row.createdAt));
-  const drafts = requireRows(value.drafts ?? [], "טיוטות", (row): row is DiagramDraft => isObject(row) && isString(row.id) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && isString(row.updatedAt) && (row.explanationId === undefined || isString(row.explanationId)) && (row.baseGeometryId === undefined || isString(row.baseGeometryId)) && (row.title === undefined || isString(row.title)) && (row.explanation === undefined || isString(row.explanation)));
+  const drafts = requireRows(value.drafts ?? [], "טיוטות", (row): row is DiagramDraft => isObject(row) && isString(row.id) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && isString(row.updatedAt) && (row.explanationId === undefined || isString(row.explanationId)) && (row.baseGeometryId === undefined || isString(row.baseGeometryId)) && (row.title === undefined || isString(row.title)) && (row.explanation === undefined || isString(row.explanation)) && validExtras(row, typeIds));
   const unique = <T extends { id: string }>(rows: T[], label: string) => {
     if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error(`קובץ הגיבוי פגום: מזהים כפולים ב${label}.`);
   };
@@ -120,7 +128,7 @@ export async function importNotebookBackup(input: unknown): Promise<LibraryBacku
     for (const row of backup.customTags) transaction.objectStore("customTags").put(row);
     for (const row of backup.personalNotes) transaction.objectStore("personalNotes").put(row);
     for (const row of backup.links) transaction.objectStore("links").put(row);
-    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation } satisfies StoredDraft);
+    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations } satisfies StoredDraft);
     await transactionResult(transaction);
     return backup;
   } finally { database.close(); }
@@ -139,7 +147,7 @@ export async function replaceNotebookWithBackup(input: unknown): Promise<Library
     for (const row of backup.customTags) transaction.objectStore("customTags").put(row);
     for (const row of backup.personalNotes) transaction.objectStore("personalNotes").put(row);
     for (const row of backup.links) transaction.objectStore("links").put(row);
-    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation } satisfies StoredDraft);
+    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations } satisfies StoredDraft);
     await transactionResult(transaction);
     markNotebookChanged();
     return backup;

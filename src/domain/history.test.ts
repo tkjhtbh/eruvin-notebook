@@ -24,4 +24,17 @@ describe("drawing history", () => {
     const branched = recordAction(afterUndo.history, { label: "ציור חדש", changes: [{ key: "2,0", after: fullCell(2, 0, "open") }] });
     expect(branched.future).toEqual([]);
   });
+
+  it("undoes and redoes edits in the independent diagonal and text layers", () => {
+    const before = { overlayCells: [], annotations: [] };
+    const after = {
+      overlayCells: [{ id: "overlay-1", x: 1, y: 2, angle: 0.7, typeId: "built" }],
+      annotations: [{ id: "text-1", x: 3, y: 4, text: "מבוי", fontSize: 16, bold: true, italic: false, underline: false, color: "#123456" }],
+    };
+    const action = { label: "שכבת-על", changes: [], layersBefore: before, layersAfter: after };
+    const first = undo(recordAction(EMPTY_HISTORY, action), new Map(), after);
+    expect(first.layers).toEqual(before);
+    const second = redo(first.history, first.cells, first.layers);
+    expect(second.layers).toEqual(after);
+  });
 });

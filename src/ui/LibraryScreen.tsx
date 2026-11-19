@@ -91,14 +91,18 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
         title: explanation.title,
         source: explanation.source,
         explanation: explanation.content,
-        svg: renderVectorSceneToSvg(buildVectorScene({ cells }), {
+        svg: renderVectorSceneToSvg(buildVectorScene({ cells }, { overlayCells: geometry.overlayCells, annotations: geometry.annotations }), {
           cells,
+          overlayCells: geometry.overlayCells,
+          annotations: geometry.annotations,
           title: explanation.title,
           geometryId: geometry.id,
           geometryVersion: geometry.geometryVersion,
         }),
-          outlineSvg: renderVectorSceneToSvg(buildVectorScene({ cells }), {
+          outlineSvg: renderVectorSceneToSvg(buildVectorScene({ cells }, { overlayCells: geometry.overlayCells, annotations: geometry.annotations }), {
             cells,
+            overlayCells: geometry.overlayCells,
+            annotations: geometry.annotations,
             title: explanation.title,
             geometryId: geometry.id,
             geometryVersion: geometry.geometryVersion,
@@ -186,7 +190,7 @@ export function LibraryScreen({ onBack, onNew, onOpen, onBackup, mode = "page" }
         <div className="library-list">
           {entries.map(({ geometry, explanations, allExplanations }) => (
             <article className="library-card" key={geometry.id}>
-              <div className="library-card-heading"><div><DiagramPreview geometry={geometry} /><p>{geometry.cells.length} משבצות · {allExplanations.length} {allExplanations.length === 1 ? "הסבר" : "הסברים"}</p></div></div>
+              <div className="library-card-heading"><div><DiagramPreview geometry={geometry} /><p>{geometry.cells.length} משבצות{geometry.overlayCells?.length ? ` + ${geometry.overlayCells.length} אלכסוניות` : ""}{geometry.annotations?.length ? ` · ${geometry.annotations.length} תוויות` : ""} · {allExplanations.length} {allExplanations.length === 1 ? "הסבר" : "הסברים"}</p></div></div>
               <div className="explanation-list">
                 {explanations.map((explanation) => (
                   <div className="explanation-row" key={explanation.id}>
@@ -259,7 +263,7 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
       <div className="diagram-comparison-heading"><h3>השוואת ציורים</h3><button type="button" className="text-button" onClick={() => setComparisonExplanationId(undefined)}>סגירה</button></div>
       <div className="diagram-comparison-grid"><figure><figcaption>{explanation.title}</figcaption><DiagramPreview geometry={geometry} showNumbers /></figure><figure><figcaption>{comparisonExplanation.title}</figcaption><DiagramPreview geometry={comparisonGeometry} showNumbers /></figure></div>
     </section>}
-    <p className="diagram-view-count">{geometry.cells.length} משבצות</p>
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>סגור</button><DiagramExportActions cells={geometry.cells} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><button type="button" className="primary-button" onClick={onEdit}>פתח בלוח לעריכה</button></div>
+    <p className="diagram-view-count">{geometry.cells.length} משבצות{geometry.overlayCells?.length ? ` · ${geometry.overlayCells.length} אלכסוניות` : ""}{geometry.annotations?.length ? ` · ${geometry.annotations.length} תוויות` : ""}</p>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>סגור</button><DiagramExportActions cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><button type="button" className="primary-button" onClick={onEdit}>פתח בלוח לעריכה</button></div>
   </section></div>;
 }

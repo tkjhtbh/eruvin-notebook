@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { CELL_TYPES } from "../domain/cellTypes";
-import { fullCell } from "../domain/model";
+import { fullCell, type LibraryBackup } from "../domain/model";
 import { validateNotebookBackup } from "./backupStorage";
 
-function validBackup() {
+function validBackup(): LibraryBackup {
   const geometry = {
     id: "geometry-1", geometryVersion: 1, fingerprint: "hash", createdAt: "2026-01-01T00:00:00.000Z",
     cells: [fullCell(-1, 2, "built")],
   };
   return {
     format: "eruvin-notebook-backup", schemaVersion: 1, exportedAt: "2026-01-01T00:00:00.000Z",
-    cellTypes: CELL_TYPES, geometries: [geometry],
+    cellTypes: [...CELL_TYPES], geometries: [geometry],
     explanations: [
       { id: "explanation-1", geometryId: geometry.id, title: "מבוי", source: "עירובין דף ה", tags: ["מבוי"], content: "הסבר", visibility: "private", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z", collectionId: "collection-1", collectionOrder: 0 },
       { id: "explanation-2", geometryId: geometry.id, title: "חצר", source: "עירובין דף ו", tags: ["חצר"], content: "הסבר נוסף", visibility: "private", createdAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:00:00.000Z" },
@@ -32,6 +32,19 @@ describe("notebook backup validation", () => {
     expect(parsed.drafts?.[0].title).toBe("ציור חדש");
     expect(parsed.drafts?.[0].explanation).toBe("הסבר על הלוח");
     expect(parsed.links[0].condition).toContain("אם המבוי");
+  });
+
+  it("preserves diagonal overlay cells and formatted canvas text", () => {
+    const backup = validBackup();
+    const overlayCells = [{ id: "diagonal-1", x: 1.25, y: -0.5, angle: 0.7, typeId: "built" }];
+    const annotations = [{ id: "note-1", x: 2, y: 1, text: "מבוי", fontSize: 18, bold: true, italic: false, underline: true, color: "#123456" }];
+    backup.geometries[0].overlayCells = overlayCells;
+    backup.geometries[0].annotations = annotations;
+    backup.drafts![0]!.overlayCells = overlayCells;
+    backup.drafts![0]!.annotations = annotations;
+    const parsed = validateNotebookBackup(backup);
+    expect(parsed.geometries[0].overlayCells).toEqual(overlayCells);
+    expect(parsed.drafts?.[0].annotations).toEqual(annotations);
   });
 
   it("rejects a backup with broken references", () => {

@@ -62,6 +62,24 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).not.toContain("dimension-label");
   });
 
+  it("exports the diagonal overlay and formatted canvas text in both diagram modes", () => {
+    const cells = [fullCell(0, 0, "built")];
+    const overlayCells = [{ id: "diagonal-1", x: 1.5, y: 0.5, angle: Math.PI / 4, typeId: "open" }];
+    const annotations = [{ id: "note-1", x: 2, y: 1, text: "מבוי", fontSize: 18, bold: true, italic: true, underline: true, color: "#123456" }];
+    const scene = buildVectorScene({ cells }, { overlayCells, annotations });
+    const svg = renderVectorSceneToSvg(scene, { cells, overlayCells, annotations });
+    expect(svg).toContain('id="region-overlay-diagonal-1"');
+    expect(svg).toContain('id="annotation-note-1"');
+    expect(svg).toContain('font-weight="700"');
+    const metadata = JSON.parse(new DOMParser().parseFromString(svg, "image/svg+xml").querySelector("metadata")!.textContent!) as { overlayCells: typeof overlayCells; annotations: typeof annotations };
+    expect(metadata.overlayCells).toHaveLength(1);
+    expect(metadata.annotations[0]!.text).toBe("מבוי");
+    const lineOnly = renderVectorSceneToSvg(scene, { cells, overlayCells, annotations, diagramMode: "lines" });
+    expect(lineOnly).not.toContain('id="region-overlay-diagonal-1"');
+    expect(lineOnly).toContain('id="overlay-diagonal-1-edge-0"');
+    expect(lineOnly).toContain('id="annotation-note-1"');
+  });
+
   it("adds title and source only when a caption is explicitly requested", () => {
     const cells = [fullCell(0, 0, "built")];
     const withoutCaption = svgFor(cells);
