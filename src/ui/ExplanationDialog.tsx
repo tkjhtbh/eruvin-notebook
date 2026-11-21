@@ -1,6 +1,7 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import type { ExplanationInput } from "../storage/libraryStorage";
+import { isOtzariaHost, resolveOtzariaReference, type OtzariaReferenceSuggestion } from "../otzaria/api";
 
 export interface ExplanationDefaults {
   explanation?: DiagramExplanation;
@@ -25,6 +26,9 @@ export function ExplanationDialog({ defaults, tags, duplicate, onCancel, onSave,
   const existing = defaults?.explanation;
   const [title, setTitle] = useState(existing?.title ?? defaults?.title ?? "");
   const [source, setSource] = useState(existing?.source ?? "");
+  const [sourceReference, setSourceReference] = useState(existing?.sourceReference);
+  const [sourceSuggestions, setSourceSuggestions] = useState<OtzariaReferenceSuggestion[]>([]);
+  const [sourceSearchStatus, setSourceSearchStatus] = useState("");
   const [availableTags, setAvailableTags] = useState(() => [...new Set([...tags, ...(existing?.tags ?? [])])]);
   const [selectedTags, setSelectedTags] = useState<string[]>(existing?.tags ?? []);
   const [newTag, setNewTag] = useState("");
@@ -33,11 +37,34 @@ export function ExplanationDialog({ defaults, tags, duplicate, onCancel, onSave,
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    if (!isOtzariaHost() || sourceReference || source.trim().length < 3) {
+      setSourceSuggestions([]);
+      setSourceSearchStatus("");
+      return;
+    }
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setSourceSearchStatus("מחפש מראה מקום בספריית אוצריא…");
+      void resolveOtzariaReference(source).then((results) => {
+        if (!active) return;
+        setSourceSuggestions(results);
+        setSourceSearchStatus(results.length ? "בחר את הספר והמקום המתאימים:" : "לא נמצאה התאמה. אפשר לשמור את המקור כטקסט.");
+      }).catch(() => {
+        if (!active) return;
+        setSourceSuggestions([]);
+        setSourceSearchStatus("איתור המקורות אינו זמין כרגע; אפשר להמשיך עם מקור טקסטואלי.");
+      });
+    }, 300);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [source, sourceReference]);
+
   const readInput = (): ExplanationInput | undefined => {
     if (!title.trim()) { setError("צריך לתת שם להסבר."); return undefined; }
     return {
       title,
       source,
+      ...(sourceReference ? { sourceReference } : {}),
       tags: selectedTags, content, personalNote,
     };
   };
@@ -66,7 +93,12 @@ export function ExplanationDialog({ defaults, tags, duplicate, onCancel, onSave,
         <div className="dialog-heading"><div><p className="eyebrow">שמירה בספרייה</p><h2>{existing ? "עריכת הסבר" : "הסבר חדש"}</h2></div><button type="button" className="icon-button" onClick={onCancel} aria-label="סגירה">×</button></div>
         <label>שם ההסבר<input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="למשל: מבוי שנפרץ לרחבה" /></label>
         <div className="form-grid">
-          <label className="form-wide">מקור<input value={source} onChange={(event) => setSource(event.target.value)} placeholder="למשל: עירובין, דף ה ע״א — מבוי שנפרץ" /></label>
+          <div className="form-wide source-reference-field"><label htmlFor="explanation-source">מקור</label><input id="explanation-source" autoComplete="off" value={source} onChange={(event) => { setSource(event.target.value); setSourceReference(undefined); }} placeholder="למשל: עירובין נג. — ההצעות יגיעו מאוצריא" />
+            {sourceSearchStatus && <p className="source-reference-status" role="status">{sourceSearchStatus}</p>}
+            {sourceSuggestions.length > 0 && <div className="source-reference-suggestions" role="listbox" aria-label="מקורות שנמצאו באוצריא">{sourceSuggestions.map((suggestion) => <button type="button" role="option" aria-selected="false" key={`${suggestion.bookUid ?? suggestion.bookId}-${suggestion.reference}-${suggestion.index ?? ""}`} onClick={() => { const display = `${suggestion.reference} — ${suggestion.title}`; setSource(display); setSourceReference(suggestion); setSourceSuggestions([]); setSourceSearchStatus(`המקור יקושר אל ${suggestion.bookPath ? `${suggestion.bookPath} · ` : ""}${suggestion.title}.`); }}><strong>{suggestion.reference}</strong><span>{suggestion.title}{suggestion.bookPath ? ` · ${suggestion.bookPath}` : ""}</span></button>)}</div>}
+            {sourceReference && <div className="source-reference-selected"><span>המקור מקושר: {sourceReference.title}{sourceReference.bookPath ? ` · ${sourceReference.bookPath}` : ""}</span><button type="button" className="text-button" onClick={() => { setSourceReference(undefined); setSourceSearchStatus("הקישור הוסר; הטקסט נשאר כמקור חופשי."); }}>הסר קישור</button></div>}
+            {!isOtzariaHost() && <p className="source-reference-status">הצעות אוצריא זמינות כשהמחברת פועלת כתוסף בתוך אוצריא.</p>}
+          </div>
           <fieldset className="form-wide tag-picker"><legend>תגיות</legend><div className="tag-options">{availableTags.map((tag) => <label className="tag-option" key={tag}><input type="checkbox" checked={selectedTags.includes(tag)} onChange={(event) => setSelectedTags((current) => event.target.checked ? [...current, tag] : current.filter((item) => item !== tag))} />{tag}</label>)}</div><div className="new-tag-row"><input value={newTag} onChange={(event) => setNewTag(event.target.value)} placeholder="תגית חדשה" /><button type="button" className="secondary-button" onClick={() => void createTag()} disabled={!newTag.trim()}>הוסף תגית</button></div></fieldset>
           <label className="form-wide">הסבר<textarea rows={5} value={content} onChange={(event) => setContent(event.target.value)} placeholder="כתוב כאן את מהלך הסוגיה והפירוש לתרשים" /></label>
           <label className="form-wide private-note-field">הערה אישית — נשארת פרטית<textarea rows={3} value={personalNote} onChange={(event) => setPersonalNote(event.target.value)} /></label>

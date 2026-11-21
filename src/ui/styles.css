@@ -512,4 +512,16 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .feedback-launcher:hover { color: var(--color-primary, #315b78); box-shadow: 0 5px 16px #16364c40; }
 .feedback-inline-button { white-space: nowrap; }
 html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surface, #263544); background: var(--surface-card, #fff); border-color: var(--color-outline-variant, #e2e7eb); }
+ .source-reference-field { position: relative; display: grid; gap: 6px; }
+.source-reference-status { margin: 0; color: var(--muted); font-size: .75rem; }
+.source-reference-suggestions { position: relative; z-index: 5; display: grid; max-height: 240px; overflow-y: auto; border: 1px solid var(--color-outline-variant, #dce3e8); border-radius: var(--radius); background: var(--surface-card, #fff); box-shadow: 0 8px 24px #26354424; }
+.source-reference-suggestions button { display: grid; gap: 3px; padding: 9px 11px; border: 0; border-bottom: 1px solid var(--line); background: transparent; color: var(--ink); text-align: right; cursor: pointer; }
+.source-reference-suggestions button:last-child { border-bottom: 0; }
+.source-reference-suggestions button:hover, .source-reference-suggestions button:focus-visible { background: var(--color-primary-subtle, #edf3f7); }
+.source-reference-suggestions span, .source-reference-selected { color: var(--muted); font-size: .75rem; }
+.source-reference-selected { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.source-citation-link { padding: 0; border: 0; background: transparent; color: var(--color-primary, #315b78); font: inherit; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; cursor: pointer; }
+.source-citation-link:hover, .source-citation-link:focus-visible { text-decoration-style: solid; }
+.source-citation-link:disabled { opacity: .65; cursor: wait; }
+.source-citation-error { display: block; color: var(--color-error, #a23b3b); font-size: .75rem; }
 @media (max-width: 640px) { .feedback-launcher { left: 14px; bottom: 18px; min-height: 44px; } .feedback-dialog { padding: 16px; } .feedback-dialog .dialog-actions { flex-wrap: wrap; } }

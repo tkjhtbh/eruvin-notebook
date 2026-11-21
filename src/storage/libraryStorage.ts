@@ -1,5 +1,5 @@
 import { canonicalizeGeometry, fingerprintGeometry } from "../domain/geometry";
-import type { CanvasText, CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramTag, OverlayCell, PersonalNote } from "../domain/model";
+import type { CanvasText, CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramSourceReference, DiagramTag, OverlayCell, PersonalNote } from "../domain/model";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { openNotebookDatabase } from "./draftStorage";
 import { markNotebookChanged } from "./backupReminder";
@@ -23,6 +23,7 @@ export interface LibraryData {
 export interface ExplanationInput {
   title: string;
   source: string;
+  sourceReference?: DiagramSourceReference;
   tags: string[];
   content: string;
   personalNote: string;
@@ -278,6 +279,7 @@ export async function saveExplanation(
       geometryId: targetGeometry.id,
       title: input.title.trim(),
       source: input.source.trim(),
+      ...(input.sourceReference ? { sourceReference: input.sourceReference } : {}),
       tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],
       content: input.content.trim(),
       visibility: "private",

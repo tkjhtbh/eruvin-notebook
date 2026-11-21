@@ -49,6 +49,14 @@ export async function createNotebookBackup(cells: CellRecord[], context: { expla
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isString = (value: unknown): value is string => typeof value === "string";
 const isStringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(isString);
+const isSourceReference = (value: unknown): boolean => isObject(value)
+  && isString(value.bookId) && isString(value.title) && isString(value.reference)
+  && (value.bookUid === undefined || isString(value.bookUid))
+  && (value.type === undefined || isString(value.type))
+  && (value.source === undefined || isString(value.source))
+  && (value.index === undefined || Number.isInteger(value.index))
+  && (value.isPdf === undefined || typeof value.isPdf === "boolean")
+  && (value.bookPath === undefined || isString(value.bookPath));
 
 function validExtras(row: Record<string, unknown>, typeIds: Set<string>): boolean {
   const overlays = row.overlayCells;
@@ -85,7 +93,7 @@ export function validateNotebookBackup(value: unknown): LibraryBackup {
   const cellTypes = requireRows(value.cellTypes, "סוגי משבצות", (row): row is LibraryBackup["cellTypes"][number] => isObject(row) && isString(row.id) && isString(row.label) && isString(row.color) && Number.isInteger(row.order) && (row.pattern === "solid" || row.pattern === "dots"));
   const typeIds = new Set(cellTypes.map((type) => type.id));
   const geometries = requireRows(value.geometries, "ציורים", (row): row is DiagramGeometry => isObject(row) && isString(row.id) && Number.isInteger(row.geometryVersion) && isString(row.fingerprint) && isString(row.createdAt) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && validExtras(row, typeIds));
-  const explanations = requireRows(value.explanations, "הסברים", (row): row is DiagramExplanation => isObject(row) && isString(row.id) && isString(row.geometryId) && isString(row.title) && isString(row.source) && isStringArray(row.tags) && isString(row.content) && (row.visibility === "private" || row.visibility === "shared") && isString(row.createdAt) && isString(row.updatedAt) && (row.collectionId === undefined || isString(row.collectionId)) && (row.collectionOrder === undefined || Number.isInteger(row.collectionOrder)));
+  const explanations = requireRows(value.explanations, "הסברים", (row): row is DiagramExplanation => isObject(row) && isString(row.id) && isString(row.geometryId) && isString(row.title) && isString(row.source) && (row.sourceReference === undefined || isSourceReference(row.sourceReference)) && isStringArray(row.tags) && isString(row.content) && (row.visibility === "private" || row.visibility === "shared") && isString(row.createdAt) && isString(row.updatedAt) && (row.collectionId === undefined || isString(row.collectionId)) && (row.collectionOrder === undefined || Number.isInteger(row.collectionOrder)));
   const collections = requireRows(value.collections, "אוספים", (row): row is DiagramCollection => isObject(row) && isString(row.id) && isString(row.title) && (row.source === undefined || isString(row.source)) && (row.description === undefined || isString(row.description)) && isString(row.createdAt) && isString(row.updatedAt));
   const customTags = requireRows(value.customTags, "תגיות אישיות", (row): row is DiagramTag => isObject(row) && isString(row.id) && isString(row.title) && isString(row.createdAt));
   const personalNotes = requireRows(value.personalNotes, "הערות אישיות", (row): row is PersonalNote => isObject(row) && isString(row.id) && isString(row.explanationId) && isString(row.content) && isString(row.createdAt) && isString(row.updatedAt));

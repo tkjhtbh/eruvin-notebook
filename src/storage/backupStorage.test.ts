@@ -34,6 +34,14 @@ describe("notebook backup validation", () => {
     expect(parsed.links[0].condition).toContain("אם המבוי");
   });
 
+  it("retains linked Otzaria source metadata and still accepts older free-text sources", () => {
+    const backup = validBackup();
+    backup.explanations[0].sourceReference = { bookUid: "id:42", bookId: "עירובין", type: "text", title: "רש\"י עירובין", reference: "עירובין דף כג", index: 123, isPdf: false, bookPath: "ש\"ס, בבלי" };
+    const parsed = validateNotebookBackup(backup);
+    expect(parsed.explanations[0].sourceReference?.bookUid).toBe("id:42");
+    expect(parsed.explanations[1].sourceReference).toBeUndefined();
+  });
+
   it("preserves diagonal overlay cells and formatted canvas text", () => {
     const backup = validBackup();
     const overlayCells = [{ id: "diagonal-1", x: 1.25, y: -0.5, angle: 0.7, typeId: "built" }];

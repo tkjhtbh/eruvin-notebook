@@ -55,6 +55,7 @@ export interface DiagramExplanation {
   geometryId: string;
   title: string;
   source: string;
+  sourceReference?: DiagramSourceReference;
   tags: string[];
   content: string;
   visibility: "private" | "shared";
@@ -63,6 +64,19 @@ export interface DiagramExplanation {
   authorId?: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A source resolved by Otzaria's library reference resolver. */
+export interface DiagramSourceReference {
+  bookUid?: string;
+  bookId: string;
+  type?: string;
+  source?: string;
+  title: string;
+  reference: string;
+  index?: number;
+  isPdf?: boolean;
+  bookPath?: string;
 }
 
 export interface PersonalNote {

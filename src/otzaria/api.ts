@@ -1,4 +1,4 @@
-import type { LibraryBackup } from "../domain/model";
+import type { DiagramSourceReference, LibraryBackup } from "../domain/model";
 import { validateNotebookBackup } from "../storage/backupStorage";
 
 interface OtzariaResponse<T = unknown> {
@@ -10,6 +10,12 @@ interface OtzariaResponse<T = unknown> {
 export interface OtzariaApi {
   call(method: string, params?: Record<string, unknown>): Promise<OtzariaResponse>;
   on(eventName: string, listener: (payload: unknown) => void): void;
+}
+
+export interface OtzariaReferenceSuggestion extends DiagramSourceReference {
+  id?: number | null;
+  isSourceLine?: boolean;
+  isUserBook?: boolean;
 }
 
 declare global {
@@ -38,6 +44,30 @@ export async function loadOtzariaBackup(): Promise<LibraryBackup | null> {
 
 export async function saveOtzariaBackup(backup: LibraryBackup): Promise<void> {
   await callOtzaria("storage.set", { key: NOTEBOOK_STORAGE_KEY, value: backup as unknown as Record<string, unknown> });
+}
+
+export async function resolveOtzariaReference(query: string): Promise<OtzariaReferenceSuggestion[]> {
+  if (!isOtzariaHost()) return [];
+  const response = await callOtzaria("library.resolveRef", { ref: query.trim(), limit: 8 });
+  if (!Array.isArray(response.data)) return [];
+  return response.data.filter((value): value is OtzariaReferenceSuggestion => {
+    if (typeof value !== "object" || value === null) return false;
+    const item = value as Record<string, unknown>;
+    return typeof item.bookId === "string" && typeof item.title === "string" && typeof item.reference === "string";
+  });
+}
+
+export async function openOtzariaReference(reference: DiagramSourceReference): Promise<void> {
+  const identity = reference.bookUid
+    ? { bookUid: reference.bookUid }
+    : { bookId: reference.bookId, ...(reference.type ? { type: reference.type } : {}), ...(reference.source ? { source: reference.source } : {}) };
+  const response = await callOtzaria("reader.openBookAtRef", {
+    ...identity,
+    ref: reference.reference,
+    ...(reference.index !== undefined ? { index: reference.index } : {}),
+    highlight: true,
+  });
+  if (response.data === false) throw new Error("אוצריא לא הצליחה לפתוח את מראה המקום שנבחר.");
 }
 
 interface OtzariaTheme {

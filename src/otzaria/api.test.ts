@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { connectOtzariaTheme, isOtzariaHost, saveOtzariaBackup, type OtzariaApi } from "./api";
+import { connectOtzariaTheme, isOtzariaHost, openOtzariaReference, resolveOtzariaReference, saveOtzariaBackup, type OtzariaApi } from "./api";
 
 const originalApi = window.Otzaria;
 
@@ -46,5 +46,19 @@ describe("Otzaria host bridge", () => {
     expect(document.documentElement.style.getPropertyValue("--surface-panel")).toBe("#f1f2f3");
     expect(document.documentElement.style.getPropertyValue("--top-bar-height")).toBe("56px");
     expect(document.documentElement.dataset.otzariaPlugin).toBe("true");
+  });
+
+  it("resolves a source through Otzaria and opens the selected book reference", async () => {
+    const suggestion = { bookUid: "id:42", bookId: "עירובין", type: "text", title: "רש\"י עירובין", reference: "עירובין דף כג", index: 123, isPdf: false, bookPath: "ש\"ס, בבלי" };
+    const call = vi.fn(async (method: string) => method === "library.resolveRef"
+      ? { success: true, data: [suggestion] }
+      : { success: true, data: true });
+    window.Otzaria = { call, on: vi.fn() } satisfies OtzariaApi;
+
+    await expect(resolveOtzariaReference("עירובין כג.")).resolves.toEqual([suggestion]);
+    await openOtzariaReference(suggestion);
+
+    expect(call).toHaveBeenNthCalledWith(1, "library.resolveRef", { ref: "עירובין כג.", limit: 8 });
+    expect(call).toHaveBeenNthCalledWith(2, "reader.openBookAtRef", { bookUid: "id:42", ref: "עירובין דף כג", index: 123, highlight: true });
   });
 });

@@ -76,7 +76,8 @@ export interface DiagramExplanation {
   id: string;
   geometryId: string;
   title: string;
-  source: string;              // טקסט מקור חופשי יחיד (D-026)
+  source: string;              // תצוגת טקסט מקור (תואם D-026)
+  sourceReference?: { bookUid?: string; bookId: string; type?: string; source?: string; title: string; reference: string; index?: number; isPdf?: boolean; bookPath?: string }; // קישור אופציונלי של Otzaria (D-067)
   tags: string[];
   content: string;           // טקסט ההסבר (ניתן לשיתוף)
   visibility: "private" | "shared";   // בגרסה מקומית תמיד "private"
@@ -337,3 +338,6 @@ export interface VectorScene {
 - Canvas 2D או ספרייה אחרת; Dexie או IndexedDB ישיר.
 - אם SVG ייבנה מצביעת משבצות, מגבולות אזורים או מתצוגת קווים ייעודית (שלב 8).
 - האם בעתיד יהיו שכבות, קבוצות ציורים או תיקיות.
+
+
+- לפי D-067, `DiagramExplanation.source` נשאר מחרוזת תצוגה לאחור-תואמת, ולצדה `sourceReference` אופציונלי עם זהות ספר (`bookUid` מועדף) והפניה. תוצאת `library.resolveRef` נשמרת כמטא-דאטה בלבד; תוכן ספרים אינו מועתק. בפתיחה קוראים ל-`reader.openBookAtRef`; רשומות ישנות ללא האובייקט ממשיכות להציג מקור כטקסט. גיבוי/ייבוא מקבלים את השדה האופציונלי תוך תיקוף פנימי.
