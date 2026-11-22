@@ -4,8 +4,6 @@ import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWor
 import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CanvasText, type CellRecord, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
-import { buildSequenceCells } from "../domain/sequenceGeometry";
-import type { DescribedRun } from "../domain/sequenceDescription";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
 import type { ExplanationDefaults } from "./ExplanationDialog";
 import { ExplanationDialog } from "./ExplanationDialog";
@@ -25,7 +23,7 @@ import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
 import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 import { SubdivisionDialog } from "./SubdivisionDialog";
-import { SequenceDrawingDialog } from "./SequenceDrawingDialog";
+import { SequenceComposer } from "./SequenceComposer";
 import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ToolbarIconButton } from "./ToolbarIconButton";
@@ -132,6 +130,8 @@ export function App() {
   const spaceRef = useRef(false);
   const cellsRef = useRef(new Map<string, CellRecord>());
   const historyRef = useRef<HistoryState>(EMPTY_HISTORY);
+  const sequenceSessionRef = useRef<{ before: Map<string, CellRecord>; base: Map<string, CellRecord>; origin: Point } | null>(null);
+  const sequenceGroupRef = useRef<{ keys: Set<string>; origin: Point } | null>(null);
   const folderRevisionRef = useRef<string | null>(null);
   const replacingFolderDataRef = useRef(false);
   const folderReadyRef = useRef(false);
@@ -158,7 +158,6 @@ export function App() {
   const [folderSyncError, setFolderSyncError] = useState("");
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
-  const [showSequenceDialog, setShowSequenceDialog] = useState(false);
   const [resizeDimensions, setResizeDimensions] = useState<{ width: number; height: number }>();
   const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; left: number; top: number }>();
   const [subdivisionCell, setSubdivisionCell] = useState<Point>();
@@ -964,45 +963,50 @@ export function App() {
     setResizeDimensions({ width: maxX - minX + 1, height: maxY - minY + 1 });
   };
 
-  const applySequenceDrawing = (runs: DescribedRun[], axis: "horizontal" | "vertical") => {
-    const existingCells = [...cellsRef.current.values()];
-    const overlays = draftContext.overlayCells ?? [];
-    const annotations = draftContext.annotations ?? [];
-    const points = [
-      ...existingCells.map((cell) => ({ x: cell.x, y: cell.y })),
-      ...overlays.map((cell) => ({ x: Math.floor(cell.x), y: Math.floor(cell.y) })),
-      ...annotations.map((item) => ({ x: Math.floor(item.x), y: Math.floor(item.y) })),
-    ];
-    const hasContent = points.length > 0;
-    const minX = hasContent ? Math.min(...points.map((point) => point.x)) : 0;
-    const maxX = hasContent ? Math.max(...points.map((point) => point.x)) : 0;
-    const minY = hasContent ? Math.min(...points.map((point) => point.y)) : 0;
-    const maxY = hasContent ? Math.max(...points.map((point) => point.y)) : 0;
-    const origin = axis === "horizontal"
-      ? { x: hasContent ? minX : 0, y: hasContent ? maxY + 2 : 0 }
-      : { x: hasContent ? maxX + 2 : 0, y: hasContent ? minY : 0 };
-    const generated = buildSequenceCells(runs, axis, origin);
-    const next = new Map(cellsRef.current);
-    const changes: CellChange[] = [];
+  const updateSequenceDrawing = (generated: CellRecord[]) => {
+    if (!sequenceSessionRef.current) {
+      const before = new Map(cellsRef.current);
+      const base = new Map(before);
+      for (const key of sequenceGroupRef.current?.keys ?? []) base.delete(key);
+      const points = [...base.values()].map(({ x, y }) => ({ x, y }));
+      const origin = sequenceGroupRef.current?.origin ?? (points.length
+        ? { x: Math.max(...points.map((point) => point.x)) + 2, y: Math.max(...points.map((point) => point.y)) + 2 }
+        : { x: 0, y: 0 });
+      sequenceSessionRef.current = { before, base, origin };
+    }
+    const session = sequenceSessionRef.current;
+    const next = new Map(session.base);
+    const keys = new Set<string>();
     for (const cell of generated) {
-      const key = cellKey({ x: cell.x, y: cell.y });
-      const before = next.get(key);
-      next.set(key, cell);
-      changes.push({ key, ...(before ? { before } : {}), after: cell });
+      const placed = { ...cell, x: cell.x + session.origin.x, y: cell.y + session.origin.y };
+      const key = cellKey({ x: placed.x, y: placed.y });
+      next.set(key, placed); keys.add(key);
     }
     updateCells(next);
-    commitAction("יצירת ציור מתוך רצף", changes);
-    const generatedMinX = Math.min(...generated.map((cell) => cell.x));
-    const generatedMaxX = Math.max(...generated.map((cell) => cell.x));
-    const generatedMinY = Math.min(...generated.map((cell) => cell.y));
-    const generatedMaxY = Math.max(...generated.map((cell) => cell.y));
-    setOffset({
-      x: canvasSize.width / 2 - ((generatedMinX + generatedMaxX + 1) / 2) * cellSize,
-      y: canvasSize.height / 2 - ((generatedMinY + generatedMaxY + 1) / 2) * cellSize,
-    });
-    setShowSequenceDialog(false);
+    sequenceGroupRef.current = { keys, origin: session.origin };
     setSelectedArea(undefined);
-    setStatus("הרצף נוסף ללוח. אפשר לבטל אותו בפעולת ביטול אחת.");
+    if (generated.length) {
+      const xs = generated.map((cell) => cell.x + session.origin.x);
+      const ys = generated.map((cell) => cell.y + session.origin.y);
+      setOffset({ x: canvasSize.width / 2 - ((Math.min(...xs) + Math.max(...xs) + 1) / 2) * cellSize,
+        y: canvasSize.height / 2 - ((Math.min(...ys) + Math.max(...ys) + 1) / 2) * cellSize });
+    }
+    setStatus(generated.length ? "הציור מהתיאור עודכן על הלוח" : "תיאור הרצף נוקה מהלוח");
+  };
+
+  const finishSequenceDrawing = () => {
+    const session = sequenceSessionRef.current;
+    if (!session) return;
+    const after = cellsRef.current;
+    const keys = new Set([...session.before.keys(), ...after.keys()]);
+    const changes: CellChange[] = [];
+    for (const key of keys) {
+      const before = session.before.get(key); const next = after.get(key);
+      if (JSON.stringify(before) !== JSON.stringify(next)) changes.push({ key, ...(before ? { before } : {}), ...(next ? { after: next } : {}) });
+    }
+    commitAction("ציור לפי תיאור", changes);
+    sequenceSessionRef.current = null;
+    sequenceGroupRef.current = { keys: new Set([...after.keys()].filter((key) => !session.base.has(key))), origin: session.origin };
   };
 
   const resizeDrawing = (width: number, height: number) => {
@@ -1235,7 +1239,6 @@ export function App() {
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="courtyard" label="הוספת חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
                 <ToolbarIconButton icon="diagonal" label="משבצות אלכסוניות" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
-                <ToolbarIconButton icon="sequence" label="צייר לפי תיאור רצפים" onClick={() => setShowSequenceDialog(true)} />
                 <ToolbarIconButton icon="text" label="הוסף כתיבה ללוח" aria-pressed={tool === "text"} className={tool === "text" ? "selected" : ""} onClick={() => setTool("text")} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
@@ -1259,6 +1262,7 @@ export function App() {
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} /></div><span className="ribbon-group-title">גיבוי</span></div>
             </>
           </div>
+          <SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} />
         </div>
 
         <div className="canvas-viewport" ref={viewportRef} onWheel={onCanvasWheel} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
@@ -1281,7 +1285,6 @@ export function App() {
         <p className="visually-hidden" role="status" aria-live="polite">{status}</p>
       </section>
 
-      {showSequenceDialog && <SequenceDrawingDialog onClose={() => setShowSequenceDialog(false)} onApply={applySequenceDrawing} />}
       {showExplanationDialog && <ExplanationDialog
         key={explanationDefaults?.explanation?.id ?? "new-explanation"}
         defaults={explanationDefaults}
