@@ -28,11 +28,11 @@ export function BatchExportDialog({ rows, onClose }: { rows: DiagramTableRow[]; 
     } finally { setBusy(false); }
   };
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog batch-export-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="batch-export-title">
-    <div className="dialog-heading"><div><p className="eyebrow">ייצוא הספרייה</p><h2 id="batch-export-title">ייצוא {rows.length} ציורים</h2></div><button type="button" className="icon-button" aria-label="סגירת חלון ייצוא" onClick={onClose}>×</button></div>
+    <div className="dialog-heading"><div><p className="eyebrow">ייצוא הספריה</p><h2 id="batch-export-title">ייצוא {rows.length} ציורים</h2></div><button type="button" className="icon-button" aria-label="סגירת חלון ייצוא" onClick={onClose}>×</button></div>
     <label className="export-caption-option"><input type="checkbox" checked={includeDetails} onChange={(event) => setIncludeDetails(event.target.checked)} /> לכלול כותרת, מקור והסבר בטבלה</label>
     <fieldset className="export-style-options"><legend>אופן הצגת הציורים</legend><label><input type="radio" name="batch-diagram-mode" checked={diagramMode === "cells"} onChange={() => setDiagramMode("cells")} /> משבצות מלאות</label><label><input type="radio" name="batch-diagram-mode" checked={diagramMode === "lines"} onChange={() => setDiagramMode("lines")} /> קווים בלבד ומספרי אורך</label></fieldset>
     <p>ייווצר מסמך Word אמיתי עם עמודות נפרדות לציור, למקור ולהסבר. הערות אישיות אינן נכללות.</p>
     {error && <p className="form-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><FeedbackButton label="הערה על ייצוא נבחרים" context={{ location: "חלון ייצוא הספרייה", targetLabel: `${rows.length} ציורים נבחרו`, details: `פרטים בטבלה: ${includeDetails ? "כלולים" : "לא כלולים"}; תצוגה: ${diagramMode === "cells" ? "משבצות" : "קווים בלבד"}` }} /><button type="button" className="secondary-button" onClick={onClose}>ביטול</button><button type="button" className="primary-button" disabled={busy} onClick={() => void exportFile()}>{busy ? "מכין מסמך…" : "הורדת מסמך Word"}</button></div>
+    <div className="dialog-actions"><FeedbackButton label="הערה על ייצוא נבחרים" context={{ location: "חלון ייצוא הספריה", targetLabel: `${rows.length} ציורים נבחרו`, details: `פרטים בטבלה: ${includeDetails ? "כלולים" : "לא כלולים"}; תצוגה: ${diagramMode === "cells" ? "משבצות" : "קווים בלבד"}` }} /><button type="button" className="secondary-button" onClick={onClose}>ביטול</button><button type="button" className="primary-button" disabled={busy} onClick={() => void exportFile()}>{busy ? "מכין מסמך…" : "הורדת מסמך Word"}</button></div>
   </section></div>;
 }

@@ -8,13 +8,13 @@ describe("application smoke test", () => {
     const page = renderToStaticMarkup(createElement(App));
     expect(page).toContain("מחברת עירובין");
     expect(page).toContain("לוח");
-    expect(page).toContain("ספרייה");
+    expect(page).toContain("ספריה");
     expect(page).toContain("החלפה מהירה");
     expect(page).toContain("הוספת חצר");
     expect(page).toContain("aria-label=\"הוסף ציור חדש\"");
     expect(page).toContain("aria-label=\"שם הציור\"");
     expect(page).toContain("הסבר לציור");
-    expect(page).toContain("aria-label=\"שמור בספרייה\"");
+    expect(page).toContain("aria-label=\"שמור בספריה\"");
     expect(page).not.toContain("שמור SVG");
     expect(page).toContain("canvas");
     expect(page).not.toContain("ראשית הצירים");

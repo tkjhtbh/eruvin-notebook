@@ -22,6 +22,8 @@ export interface CellRecord {
 /** A rotated unit cell stored in the separate diagonal overlay layer. */
 export interface OverlayCell {
   id: string;
+  /** Shared by the cells created in one diagonal stroke; optional for older saved drawings. */
+  strokeId?: string;
   x: number;
   y: number;
   angle: number;

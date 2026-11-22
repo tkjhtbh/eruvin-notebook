@@ -525,3 +525,17 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 .source-citation-link:disabled { opacity: .65; cursor: wait; }
 .source-citation-error { display: block; color: var(--color-error, #a23b3b); font-size: .75rem; }
 @media (max-width: 640px) { .feedback-launcher { left: 14px; bottom: 18px; min-height: 44px; } .feedback-dialog { padding: 16px; } .feedback-dialog .dialog-actions { flex-wrap: wrap; } }
+
+/* Compact command area for the Otzaria reader. */
+.workbench > .toolbar { min-height: 0 !important; height: auto !important; overflow: hidden !important; }
+.workbench > .toolbar > .ribbon-tabs { display: none !important; height: 0 !important; padding: 0 !important; border: 0 !important; }
+.workbench > .toolbar > .ribbon-actions { min-height: 58px !important; height: 58px; padding: 2px 8px !important; align-items: stretch; overflow-x: auto; overflow-y: hidden; }
+.ribbon-group { min-width: unset; padding: 0 6px 2px; }
+.ribbon-group-actions { gap: 2px; }
+.ribbon-group-title { font-size: .5625rem; }
+.ribbon-actions .legend { margin: 0; gap: 6px; font-size: .625rem; }
+.ribbon-group.legend-group { margin-inline-start: auto; }
+.workspace-tabs { gap: 2px; margin-inline-start: 8px; }
+.workspace-tab { min-width: unset; height: 30px; padding: 0 9px; border-radius: 6px; font-size: .8125rem; }
+.draft-badge { min-width: 9px; width: 9px; height: 9px; padding: 0; margin-inline-start: auto; background: transparent; }
+.draft-badge span { width: 8px; height: 8px; margin: 0; }

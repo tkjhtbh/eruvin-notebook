@@ -30,7 +30,7 @@ export function BackupDialog({ onClose, onExport, onImport, backupStatus }: Prop
 
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog backup-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="backup-dialog-title">
     <div className="dialog-heading"><div><p className="eyebrow">גיבוי והעברה בין דפדפנים</p><h2 id="backup-dialog-title">הנתונים נשמרים מקומית</h2></div><button type="button" className="icon-button" aria-label="סגירה" onClick={onClose}>×</button></div>
-    <p>כדי להעביר ציורים לדפדפן אחר, ייצא קובץ כאן וייבא אותו בדפדפן היעד. הקובץ כולל את הספרייה, האוספים, התגיות, ההערות האישיות והטיוטה הפעילה.</p>
+    <p>כדי להעביר ציורים לדפדפן אחר, ייצא קובץ כאן וייבא אותו בדפדפן היעד. הקובץ כולל את הספריה, האוספים, התגיות, ההערות האישיות והטיוטה הפעילה.</p>
     <p className="backup-private-note">הערות אישיות כלולות בקובץ. שמור אותו במקום פרטי.</p>
     <p className="backup-last-date">גיבוי אחרון: <strong>{formatBackupDate(backupStatus.lastBackupAt)}</strong></p>
     {backupStatus.shouldBackup && <p className="backup-reminder" role="status">{backupStatus.reason === "time" ? "מומלץ ליצור גיבוי — עברו 30 יום מאז הגיבוי האחרון." : `מומלץ ליצור גיבוי — נשמרו ${backupStatus.changesSinceBackup} שינויים מאז הגיבוי.`}</p>}

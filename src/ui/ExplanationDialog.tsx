@@ -90,7 +90,7 @@ export function ExplanationDialog({ defaults, tags, duplicate, onCancel, onSave,
   return (
     <div className="modal-overlay" role="presentation">
       <form className="explanation-dialog" dir="rtl" onSubmit={submit}>
-        <div className="dialog-heading"><div><p className="eyebrow">שמירה בספרייה</p><h2>{existing ? "עריכת הסבר" : "הסבר חדש"}</h2></div><button type="button" className="icon-button" onClick={onCancel} aria-label="סגירה">×</button></div>
+        <div className="dialog-heading"><div><p className="eyebrow">שמירה בספריה</p><h2>{existing ? "עריכת הסבר" : "הסבר חדש"}</h2></div><button type="button" className="icon-button" onClick={onCancel} aria-label="סגירה">×</button></div>
         <label>שם ההסבר<input autoFocus value={title} onChange={(event) => setTitle(event.target.value)} placeholder="למשל: מבוי שנפרץ לרחבה" /></label>
         <div className="form-grid">
           <div className="form-wide source-reference-field"><label htmlFor="explanation-source">מקור</label><input id="explanation-source" autoComplete="off" value={source} onChange={(event) => { setSource(event.target.value); setSourceReference(undefined); }} placeholder="למשל: עירובין נג. — ההצעות יגיעו מאוצריא" />
@@ -104,8 +104,8 @@ export function ExplanationDialog({ defaults, tags, duplicate, onCancel, onSave,
           <label className="form-wide private-note-field">הערה אישית — נשארת פרטית<textarea rows={3} value={personalNote} onChange={(event) => setPersonalNote(event.target.value)} /></label>
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
-        {duplicate && <div className="duplicate-notice" role="alert"><strong>הציור הזה כבר קיים בספרייה.</strong><span>אפשר לצרף אליו את ההסבר החדש, לפתוח אותו, או לחזור לעריכה.</span><div><button type="button" className="primary-button" disabled={saving} onClick={async () => { const input = readInput(); if (!input) return; setSaving(true); try { await onAttachDuplicate(input); } catch (reason) { setError(reason instanceof Error ? reason.message : "הצירוף נכשל."); } finally { setSaving(false); } }}>צירוף ההסבר לקיים</button><button type="button" className="secondary-button" onClick={onOpenDuplicate}>פתח את הציור הקיים</button><button type="button" className="secondary-button" onClick={onBackToEditing}>חזרה לעריכה</button></div></div>}
-        {!duplicate && <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onCancel}>ביטול</button><button type="submit" className="primary-button" disabled={saving}>{saving ? "שומר…" : "שמור בספרייה"}</button></div>}
+        {duplicate && <div className="duplicate-notice" role="alert"><strong>הציור הזה כבר קיים בספריה.</strong><span>אפשר לצרף אליו את ההסבר החדש, לפתוח אותו, או לחזור לעריכה.</span><div><button type="button" className="primary-button" disabled={saving} onClick={async () => { const input = readInput(); if (!input) return; setSaving(true); try { await onAttachDuplicate(input); } catch (reason) { setError(reason instanceof Error ? reason.message : "הצירוף נכשל."); } finally { setSaving(false); } }}>צירוף ההסבר לקיים</button><button type="button" className="secondary-button" onClick={onOpenDuplicate}>פתח את הציור הקיים</button><button type="button" className="secondary-button" onClick={onBackToEditing}>חזרה לעריכה</button></div></div>}
+        {!duplicate && <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onCancel}>ביטול</button><button type="submit" className="primary-button" disabled={saving}>{saving ? "שומר…" : "שמור בספריה"}</button></div>}
       </form>
     </div>
   );
