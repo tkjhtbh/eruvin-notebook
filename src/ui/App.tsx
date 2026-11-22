@@ -4,6 +4,8 @@ import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWor
 import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CanvasText, type CellRecord, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
+import { buildSequenceCells } from "../domain/sequenceGeometry";
+import type { DescribedRun } from "../domain/sequenceDescription";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
 import type { ExplanationDefaults } from "./ExplanationDialog";
 import { ExplanationDialog } from "./ExplanationDialog";
@@ -23,6 +25,7 @@ import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
 import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 import { SubdivisionDialog } from "./SubdivisionDialog";
+import { SequenceDrawingDialog } from "./SequenceDrawingDialog";
 import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
 import { WorkspaceTabs } from "./WorkspaceTabs";
 import { ToolbarIconButton } from "./ToolbarIconButton";
@@ -155,6 +158,7 @@ export function App() {
   const [folderSyncError, setFolderSyncError] = useState("");
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
+  const [showSequenceDialog, setShowSequenceDialog] = useState(false);
   const [resizeDimensions, setResizeDimensions] = useState<{ width: number; height: number }>();
   const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; left: number; top: number }>();
   const [subdivisionCell, setSubdivisionCell] = useState<Point>();
@@ -960,6 +964,47 @@ export function App() {
     setResizeDimensions({ width: maxX - minX + 1, height: maxY - minY + 1 });
   };
 
+  const applySequenceDrawing = (runs: DescribedRun[], axis: "horizontal" | "vertical") => {
+    const existingCells = [...cellsRef.current.values()];
+    const overlays = draftContext.overlayCells ?? [];
+    const annotations = draftContext.annotations ?? [];
+    const points = [
+      ...existingCells.map((cell) => ({ x: cell.x, y: cell.y })),
+      ...overlays.map((cell) => ({ x: Math.floor(cell.x), y: Math.floor(cell.y) })),
+      ...annotations.map((item) => ({ x: Math.floor(item.x), y: Math.floor(item.y) })),
+    ];
+    const hasContent = points.length > 0;
+    const minX = hasContent ? Math.min(...points.map((point) => point.x)) : 0;
+    const maxX = hasContent ? Math.max(...points.map((point) => point.x)) : 0;
+    const minY = hasContent ? Math.min(...points.map((point) => point.y)) : 0;
+    const maxY = hasContent ? Math.max(...points.map((point) => point.y)) : 0;
+    const origin = axis === "horizontal"
+      ? { x: hasContent ? minX : 0, y: hasContent ? maxY + 2 : 0 }
+      : { x: hasContent ? maxX + 2 : 0, y: hasContent ? minY : 0 };
+    const generated = buildSequenceCells(runs, axis, origin);
+    const next = new Map(cellsRef.current);
+    const changes: CellChange[] = [];
+    for (const cell of generated) {
+      const key = cellKey({ x: cell.x, y: cell.y });
+      const before = next.get(key);
+      next.set(key, cell);
+      changes.push({ key, ...(before ? { before } : {}), after: cell });
+    }
+    updateCells(next);
+    commitAction("יצירת ציור מתוך רצף", changes);
+    const generatedMinX = Math.min(...generated.map((cell) => cell.x));
+    const generatedMaxX = Math.max(...generated.map((cell) => cell.x));
+    const generatedMinY = Math.min(...generated.map((cell) => cell.y));
+    const generatedMaxY = Math.max(...generated.map((cell) => cell.y));
+    setOffset({
+      x: canvasSize.width / 2 - ((generatedMinX + generatedMaxX + 1) / 2) * cellSize,
+      y: canvasSize.height / 2 - ((generatedMinY + generatedMaxY + 1) / 2) * cellSize,
+    });
+    setShowSequenceDialog(false);
+    setSelectedArea(undefined);
+    setStatus("הרצף נוסף ללוח. אפשר לבטל אותו בפעולת ביטול אחת.");
+  };
+
   const resizeDrawing = (width: number, height: number) => {
     const current = cellsRef.current;
     const resized = resizeCellDrawing(current.values(), width, height);
@@ -1190,6 +1235,7 @@ export function App() {
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="courtyard" label="הוספת חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
                 <ToolbarIconButton icon="diagonal" label="משבצות אלכסוניות" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
+                <ToolbarIconButton icon="sequence" label="צייר לפי תיאור רצפים" onClick={() => setShowSequenceDialog(true)} />
                 <ToolbarIconButton icon="text" label="הוסף כתיבה ללוח" aria-pressed={tool === "text"} className={tool === "text" ? "selected" : ""} onClick={() => setTool("text")} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
@@ -1235,6 +1281,7 @@ export function App() {
         <p className="visually-hidden" role="status" aria-live="polite">{status}</p>
       </section>
 
+      {showSequenceDialog && <SequenceDrawingDialog onClose={() => setShowSequenceDialog(false)} onApply={applySequenceDrawing} />}
       {showExplanationDialog && <ExplanationDialog
         key={explanationDefaults?.explanation?.id ?? "new-explanation"}
         defaults={explanationDefaults}

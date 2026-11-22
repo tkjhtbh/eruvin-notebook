@@ -539,3 +539,18 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 .workspace-tab { min-width: unset; height: 30px; padding: 0 9px; border-radius: 6px; font-size: .8125rem; }
 .draft-badge { min-width: 9px; width: 9px; height: 9px; padding: 0; margin-inline-start: auto; background: transparent; }
 .draft-badge span { width: 8px; height: 8px; margin: 0; }
+
+.sequence-drawing-dialog { width: min(720px, 100%); }
+.sequence-help, .sequence-placement-note { color: var(--muted); line-height: 1.55; }
+.sequence-description-label, .sequence-axis-label { display: grid; gap: 6px; margin-top: 12px; font-weight: 600; }
+.sequence-description-label textarea, .sequence-axis-label select { box-sizing: border-box; width: 100%; padding: 10px 12px; border: 1px solid var(--color-outline-variant, #dce3e8); border-radius: var(--radius); background: var(--surface-card, #fff); color: var(--ink); font: inherit; }
+.sequence-description-label textarea { min-height: 76px; resize: vertical; }
+.sequence-preview { margin-top: 16px; padding: 12px; border: 1px solid var(--color-outline-variant, #e2e7eb); border-radius: var(--radius); background: var(--surface-panel, #f3f5f7); }
+.sequence-preview-track { display: flex; min-height: 72px; overflow: hidden; border: 1px solid #83909d; border-radius: 6px; background: #fff; }
+.sequence-preview-track-vertical { flex-direction: column; width: min(180px, 100%); margin-inline: auto; }
+.sequence-preview-segment { display: flex; min-width: 46px; flex-basis: 0; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border-inline-start: 1px solid #ffffff99; color: #263544; text-align: center; font-size: .75rem; }
+.sequence-preview-built { color: white; background: #536579; }
+.sequence-preview-open { background-color: #f2cccc; background-image: radial-gradient(#a34e4e 1px, transparent 1px); background-size: 8px 8px; }
+.sequence-preview p { margin: 9px 0 0; text-align: center; font-size: .8rem; }
+.sequence-parse-error { padding: 10px 12px; border-radius: var(--radius); background: #fff2f1; }
+.sequence-placement-note { margin: 12px 0 0; font-size: .8rem; }
