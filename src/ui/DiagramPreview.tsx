@@ -35,7 +35,7 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
   ] : [];
   return (
     <svg className={`diagram-preview ${className}`} viewBox={`${minX - 0.18} ${minY - 0.18} ${width + 0.36} ${height + 0.36}`} role="img" aria-label={`תצוגה מקדימה של תרשים בן ${geometry.cells.length} משבצות`} preserveAspectRatio="xMidYMid meet">
-      <defs><pattern id={patternId} width="0.22" height="0.22" patternUnits="userSpaceOnUse"><circle cx="0.11" cy="0.11" r="0.035" fill="#a34e4e" /></pattern></defs>
+      <defs><pattern id={patternId} width="0.22" height="0.22" patternUnits="userSpaceOnUse"><circle cx="0.11" cy="0.11" r="0.035" fill="#667176" /></pattern></defs>
       {geometry.cells.flatMap((cell) => cell.regions.map((region, index) => {
         const x = cell.x + fraction(region.xStart);
         const y = cell.y + fraction(region.yStart);

@@ -12,6 +12,7 @@ import { EMPTY_HISTORY, recordAction, redo, undo, type CanvasLayerState, type Ce
 import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftSnapshots, requestPersistentStorage, saveActiveDraft, saveDraftSnapshot, type DraftContext, type StoredDraft } from "../storage/draftStorage";
 import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
+import { findRectangleOutlines } from "../domain/rectangleOutlines";
 import { layoutOverlayRunLabels } from "./overlayRunLabels";
 import { canvasTextHitTest } from "./canvasTextHitTest";
 import { BackupDialog } from "./BackupDialog";
@@ -106,6 +107,22 @@ function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: 
   context.restore();
 }
 
+function drawDimensionLine(context: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y2: number, text: string, labelX: number, labelY: number): void {
+  const horizontal = Math.abs(x2 - x1) >= Math.abs(y2 - y1);
+  context.save();
+  context.strokeStyle = "rgba(65, 82, 95, .78)"; context.fillStyle = context.strokeStyle; context.lineWidth = 1.2;
+  context.beginPath(); context.moveTo(x1, y1); context.lineTo(x2, y2); context.stroke();
+  const arrow = 4;
+  for (const [x, y, direction] of [[x1, y1, 1], [x2, y2, -1]] as const) {
+    context.beginPath();
+    if (horizontal) { context.moveTo(x, y); context.lineTo(x + arrow * direction, y - arrow * .65); context.lineTo(x + arrow * direction, y + arrow * .65); }
+    else { context.moveTo(x, y); context.lineTo(x - arrow * .65, y + arrow * direction); context.lineTo(x + arrow * .65, y + arrow * direction); }
+    context.closePath(); context.fill();
+  }
+  context.restore();
+  drawRunLabel(context, text, labelX, labelY);
+}
+
 function findCanvasTextAtPoint(
   context: CanvasRenderingContext2D,
   annotations: CanvasText[],
@@ -128,6 +145,8 @@ export function App() {
   const viewportRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<Drag | null>(null);
   const spaceRef = useRef(false);
+  const activeTouchPointsRef = useRef(new Map<number, Point>());
+  const pinchRef = useRef<{ distance: number; size: number; worldAnchor: Point } | null>(null);
   const cellsRef = useRef(new Map<string, CellRecord>());
   const historyRef = useRef<HistoryState>(EMPTY_HISTORY);
   const sequenceSessionRef = useRef<{ before: Map<string, CellRecord>; base: Map<string, CellRecord>; origin: Point } | null>(null);
@@ -187,6 +206,24 @@ export function App() {
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
   const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns), [horizontalRuns, verticalRuns]);
   const diagonalRunLabels = useMemo(() => layoutOverlayRunLabels(draftContext.overlayCells ?? [], cellList), [draftContext.overlayCells, cellList]);
+  const rectangleOutlines = useMemo(() => findRectangleOutlines(cellList), [cellList]);
+  const canvasScrollRange = useMemo(() => {
+    const points = [
+      ...cellList.map(({ x, y }) => ({ x, y })),
+      ...(draftContext.overlayCells ?? []).map(({ x, y }) => ({ x: Math.floor(x), y: Math.floor(y) })),
+      ...(draftContext.annotations ?? []).map(({ x, y }) => ({ x: Math.floor(x), y: Math.floor(y) })),
+    ];
+    const viewWidth = canvasSize.width / cellSize; const viewHeight = canvasSize.height / cellSize;
+    if (!points.length) return { minX: -20, maxX: 20, minY: -20, maxY: 20,
+      x: Math.max(-20, Math.min(20, -offset.x / cellSize)), y: Math.max(-20, Math.min(20, -offset.y / cellSize)) };
+    const minCellX = Math.min(...points.map((point) => point.x)); const maxCellX = Math.max(...points.map((point) => point.x));
+    const minCellY = Math.min(...points.map((point) => point.y)); const maxCellY = Math.max(...points.map((point) => point.y));
+    const edgeX1 = minCellX - 2; const edgeX2 = maxCellX + 1 - viewWidth + 2;
+    const edgeY1 = minCellY - 2; const edgeY2 = maxCellY + 1 - viewHeight + 2;
+    const minX = Math.min(edgeX1, edgeX2); const maxX = Math.max(edgeX1, edgeX2);
+    const minY = Math.min(edgeY1, edgeY2); const maxY = Math.max(edgeY1, edgeY2);
+    return { minX, maxX, minY, maxY, x: Math.max(minX, Math.min(maxX, -offset.x / cellSize)), y: Math.max(minY, Math.min(maxY, -offset.y / cellSize)) };
+  }, [canvasSize.height, canvasSize.width, cellList, cellSize, draftContext.annotations, draftContext.overlayCells, offset.x, offset.y]);
 
   const updateCells = useCallback((next: Map<string, CellRecord>) => {
     cellsRef.current = next;
@@ -460,7 +497,7 @@ export function App() {
           context.fillStyle = type.color;
           context.fillRect(regionLeft, regionTop, regionWidth, regionHeight);
           if (type.pattern === "dots") {
-            context.fillStyle = "rgba(139, 39, 39, .42)";
+            context.fillStyle = "rgba(85, 95, 100, .58)";
               const dotStep = Math.max(5, cellSize * 0.32);
               const dotRadius = Math.max(0.7, cellSize * 0.035);
               for (let dotY = dotStep / 2; dotY < regionHeight; dotY += dotStep) {
@@ -487,7 +524,7 @@ export function App() {
       context.fillStyle = type.color;
       context.fillRect(-cellSize / 2, -cellSize / 2, cellSize, cellSize);
       if (type.pattern === "dots") {
-        context.fillStyle = "rgba(139, 39, 39, .52)";
+        context.fillStyle = "rgba(85, 95, 100, .62)";
         const dotStep = Math.max(5, cellSize * 0.32);
         for (let y = -cellSize / 2 + dotStep / 2; y < cellSize / 2; y += dotStep) for (let x = -cellSize / 2 + dotStep / 2; x < cellSize / 2; x += dotStep) {
           context.beginPath(); context.arc(x, y, Math.max(0.7, cellSize * 0.035), 0, Math.PI * 2); context.fill();
@@ -555,7 +592,14 @@ export function App() {
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
     }
-  }, [canvasSize, cellSize, cells, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, offset, runLabels, selectedArea, showRunNumbers]);
+    for (const outline of rectangleOutlines) {
+      const left = outline.minX * cellSize + offset.x; const right = (outline.maxX + 1) * cellSize + offset.x;
+      const top = outline.minY * cellSize + offset.y; const bottom = (outline.maxY + 1) * cellSize + offset.y;
+      const edge = Math.max(12, cellSize * .42);
+      drawDimensionLine(context, left, top - edge, right, top - edge, `רוחב ${outline.width}`, (left + right) / 2, top - edge);
+      drawDimensionLine(context, left - edge, top, left - edge, bottom, `אורך ${outline.height}`, left - edge, (top + bottom) / 2);
+    }
+  }, [canvasSize, cellSize, cells, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, offset, rectangleOutlines, runLabels, selectedArea, showRunNumbers]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -576,12 +620,20 @@ export function App() {
     zoomToAt({ x: centerX, y: centerY }, DEFAULT_CELL_SIZE);
   };
 
-  const onCanvasWheel = (event: WheelEvent<HTMLDivElement>) => {
-    if (!event.ctrlKey) return;
-    event.preventDefault();
+  const onCanvasWheel = (event: WheelEvent<HTMLCanvasElement>) => {
+    if (event.cancelable) event.preventDefault();
     const bounds = event.currentTarget.getBoundingClientRect();
-    const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize * Math.exp(-event.deltaY * 0.002)));
-    zoomToAt({ x: event.clientX - bounds.left, y: event.clientY - bounds.top }, nextSize);
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? bounds.height : 1;
+    const dx = event.deltaX * unit;
+    const dy = event.deltaY * unit;
+    if (event.ctrlKey || event.metaKey) {
+      const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize * Math.exp(-dy * 0.002)));
+      zoomToAt({ x: event.clientX - bounds.left, y: event.clientY - bounds.top }, nextSize);
+      return;
+    }
+    setOffset((current) => event.shiftKey
+      ? { x: current.x - (dy || dx), y: current.y }
+      : { x: current.x - dx, y: current.y - dy });
   };
 
   const exportBackup = async () => {
@@ -737,6 +789,20 @@ export function App() {
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!loaded) return;
     const point = localPoint(event);
+    if (event.pointerType === "touch") {
+      event.currentTarget.setPointerCapture(event.pointerId);
+      activeTouchPointsRef.current.set(event.pointerId, point);
+      if (activeTouchPointsRef.current.size === 1) {
+        dragRef.current = { kind: "pan", start: point, offset };
+      } else {
+        const points = [...activeTouchPointsRef.current.values()];
+        const middle = { x: (points[0]!.x + points[1]!.x) / 2, y: (points[0]!.y + points[1]!.y) / 2 };
+        pinchRef.current = { distance: Math.max(1, Math.hypot(points[0]!.x - points[1]!.x, points[0]!.y - points[1]!.y)), size: cellSize, worldAnchor: { x: (middle.x - offset.x) / cellSize, y: (middle.y - offset.y) / cellSize } };
+        dragRef.current = null;
+      }
+      event.preventDefault();
+      return;
+    }
     if (event.button === 1 || spaceRef.current) {
       dragRef.current = { kind: "pan", start: point, offset };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -824,6 +890,26 @@ export function App() {
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
+    if (event.pointerType === "touch" && activeTouchPointsRef.current.has(event.pointerId)) {
+      const point = localPoint(event);
+      activeTouchPointsRef.current.set(event.pointerId, point);
+      const points = [...activeTouchPointsRef.current.values()];
+      if (points.length >= 2) {
+        const [first, second] = points;
+        const distance = Math.max(1, Math.hypot(first!.x - second!.x, first!.y - second!.y));
+        const middle = { x: (first!.x + second!.x) / 2, y: (first!.y + second!.y) / 2 };
+        const pinch = pinchRef.current;
+        if (pinch) {
+          const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, pinch.size * distance / pinch.distance));
+          setCellSize(nextSize);
+          setOffset({ x: middle.x - pinch.worldAnchor.x * nextSize, y: middle.y - pinch.worldAnchor.y * nextSize });
+        }
+      } else if (points.length === 1 && drag?.kind === "pan") {
+        setOffset({ x: drag.offset.x + point.x - drag.start.x, y: drag.offset.y + point.y - drag.start.y });
+      }
+      event.preventDefault();
+      return;
+    }
     if (!drag) return;
     const point = localPoint(event);
     if (drag.kind === "pan") {
@@ -878,7 +964,21 @@ export function App() {
     drag.lastPoint = point;
   };
 
-  const endPointer = () => {
+  const endPointer = (event?: PointerEvent<HTMLCanvasElement>) => {
+    if (event?.pointerType === "touch") {
+      activeTouchPointsRef.current.delete(event.pointerId);
+      pinchRef.current = null;
+      const remaining = [...activeTouchPointsRef.current.values()];
+      if (remaining.length === 1) dragRef.current = { kind: "pan", start: remaining[0]!, offset };
+      else if (!remaining.length) dragRef.current = null;
+      else {
+        const [first, second] = remaining;
+        const middle = { x: (first!.x + second!.x) / 2, y: (first!.y + second!.y) / 2 };
+        pinchRef.current = { distance: Math.max(1, Math.hypot(first!.x - second!.x, first!.y - second!.y)), size: cellSize, worldAnchor: { x: (middle.x - offset.x) / cellSize, y: (middle.y - offset.y) / cellSize } };
+        dragRef.current = null;
+      }
+      return;
+    }
     const drag = dragRef.current;
     if (drag?.kind === "pan") setStatus("הלוח הוזז");
     else if (drag?.kind === "courtyard") {
@@ -1265,20 +1365,23 @@ export function App() {
           <SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} />
         </div>
 
-        <div className="canvas-viewport" ref={viewportRef} onWheel={onCanvasWheel} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
+        <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
           <div className="canvas-note-anchor">
             <button type="button" className={`canvas-note-toggle ${showCanvasExplanation ? "active" : ""}`} aria-label="הסבר לציור" aria-expanded={showCanvasExplanation} onClick={() => setShowCanvasExplanation((open) => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-6a7.5 7.5 0 1 1 17-3.5Z" /><path d="M7 10h8M7 14h5" /></svg><span>הסבר</span></button>
             {showCanvasExplanation && <section className="canvas-note-popover" aria-label="הסבר לציור"><div className="canvas-note-heading"><strong>הסבר לציור</strong><button type="button" className="icon-button" aria-label="סגור הסבר" onClick={() => setShowCanvasExplanation(false)}>×</button></div><textarea autoFocus value={draftContext.explanation ?? ""} onChange={(event) => setDraftContext((current) => ({ ...current, explanation: event.target.value }))} placeholder="כתוב כאן את ההסבר. הוא יישמר יחד עם הטיוטה." rows={6} /><button type="button" className="text-button canvas-note-library" onClick={() => void openExplanationDialog()}>פרטי מקור ותגיות בספריה…</button></section>}
           </div>
           <canvas
             ref={canvasRef}
+            onWheel={onCanvasWheel}
             aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. החזקת רווח וגרירה מזיזה את הלוח."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={(event) => { onPointerMove(event); endPointer(); }}
+            onPointerUp={(event) => { onPointerMove(event); endPointer(event); }}
             onPointerCancel={endPointer}
             onContextMenu={onCanvasContextMenu}
           />
+          <input className="canvas-scrollbar canvas-scrollbar-horizontal" type="range" min={canvasScrollRange.minX} max={canvasScrollRange.maxX} step="0.25" value={canvasScrollRange.x} aria-label="גלילה אופקית בלוח" title="גררו כדי לגלול לצדדים" onChange={(event) => setOffset((current) => ({ ...current, x: -Number(event.target.value) * cellSize }))} />
+          <input className="canvas-scrollbar canvas-scrollbar-vertical" type="range" min={canvasScrollRange.minY} max={canvasScrollRange.maxY} step="0.25" value={canvasScrollRange.y} aria-label="גלילה אנכית בלוח" title="גררו כדי לגלול למעלה ולמטה" onChange={(event) => setOffset((current) => ({ ...current, y: -Number(event.target.value) * cellSize }))} />
           {cells.size === 0 && <div className="canvas-hint" aria-hidden="true"><span>＋</span><br />הלוח שלך מתחיל כאן</div>}
         </div>
 

@@ -67,7 +67,7 @@ function styleDefs(style: SvgStyle): string {
   if (style === "monochrome") {
     return `<pattern id="open-hatch" width="0.14" height="0.14" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="0.14" height="0.14" fill="#ffffff"/><path d="M 0 0 V 0.14" stroke="#333333" stroke-width="0.025"/></pattern>`;
   }
-  return `<pattern id="open-dots" width="0.18" height="0.18" patternUnits="userSpaceOnUse"><rect width="0.18" height="0.18" fill="#f2cccc"/><circle cx="0.09" cy="0.09" r="0.025" fill="#a34e4e"/></pattern>`;
+  return `<pattern id="open-dots" width="0.18" height="0.18" patternUnits="userSpaceOnUse"><rect width="0.18" height="0.18" fill="#e5e7e7"/><circle cx="0.09" cy="0.09" r="0.025" fill="#667176"/></pattern>`;
 }
 
 function metadata(scene: VectorScene, options: SvgExportOptions): string {

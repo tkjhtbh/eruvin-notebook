@@ -10,7 +10,7 @@ export interface CellTypeDefinition {
 
 export const CELL_TYPES: readonly CellTypeDefinition[] = [
   { id: "built", label: "עומד", color: "#536579", order: 1, pattern: "solid" },
-  { id: "open", label: "פרוץ", color: "#f2cccc", order: 2, pattern: "dots" },
+  { id: "open", label: "פרוץ", color: "#e5e7e7", order: 2, pattern: "dots" },
 ];
 
 export const EMPTY: null = null;
