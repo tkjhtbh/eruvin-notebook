@@ -49,7 +49,31 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain("<title id=\"title\">ציור &amp; מבחן</title>");
   });
 
-  it("can render boundaries and length labels without filled cell polygons", () => {
+  it("renders built runs solid and open runs dashed without drawing the cell grid", () => {
+    const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "open"), fullCell(2, 0, "built")];
+    const svg = svgFor(cells, { diagramMode: "lines", showDimensions: false });
+    const document = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const lines = [...document.querySelectorAll("#diagram line")];
+    expect(document.querySelector("polygon")).toBeNull();
+    expect(lines).toHaveLength(3);
+    expect(lines.map((line) => line.getAttribute("stroke-dasharray"))).toEqual([null, "0.18 0.12", null]);
+    expect(lines.every((line) => line.id.startsWith("centerline-h-"))).toBe(true);
+  });
+
+  it("reduces a one-cell-thick courtyard outline to three centerlines", () => {
+    const cells = [
+      ...Array.from({ length: 5 }, (_, x) => fullCell(x, 0, "built")),
+      fullCell(0, 1, "built"), fullCell(4, 1, "built"),
+      fullCell(0, 2, "built"), fullCell(4, 2, "built"),
+    ];
+    const svg = svgFor(cells, { diagramMode: "lines", showDimensions: false });
+    const document = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const lines = [...document.querySelectorAll("#diagram line")];
+    expect(lines).toHaveLength(3);
+    expect(lines.map((line) => line.id).sort()).toEqual(["centerline-h-0", "centerline-v-0", "centerline-v-1"]);
+  });
+
+  it("can render centerlines and length labels without filled cell polygons", () => {
     const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built")];
     const svg = svgFor(cells, { diagramMode: "lines" });
     expect(svg).not.toContain("<polygon");
@@ -57,6 +81,7 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain("dimension-label");
     expect(svg).toContain('stroke-width="0.026"');
     expect(svg).toContain('stroke-linecap="round"');
+    expect(svg).toContain('id="centerline-h-0"');
   });
 
   it("exports an inline figure with a compact natural size", () => {

@@ -1,4 +1,5 @@
 import type { CanvasText, CellRecord, OverlayCell } from "./model";
+import { computeRuns, type CellRun } from "./geometry";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
 
 export type SvgStyle = "monochrome" | "color";
@@ -51,7 +52,45 @@ function polygonMarkup(item: VectorPolygonPrimitive, style: SvgStyle): string {
 }
 
 function lineMarkup(item: VectorLinePrimitive): string {
-  return `<line id="${escapeXml(item.id)}" x1="${formatNumber(world(item.from.x))}" y1="${formatNumber(world(item.from.y))}" x2="${formatNumber(world(item.to.x))}" y2="${formatNumber(world(item.to.y))}" stroke="#222222" stroke-width="0.026" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return typedLineMarkup(item.id, world(item.from.x), world(item.from.y), world(item.to.x), world(item.to.y));
+}
+
+function typedLineMarkup(id: string, x1: number, y1: number, x2: number, y2: number, typeId = "built"): string {
+  const dash = typeId === "open" ? ' stroke-dasharray="0.18 0.12"' : "";
+  return `<line id="${escapeXml(id)}" x1="${formatNumber(x1)}" y1="${formatNumber(y1)}" x2="${formatNumber(x2)}" y2="${formatNumber(y2)}" stroke="#222222" stroke-width="0.026" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
+}
+
+function coveredByPerpendicular(run: CellRun, perpendicularRuns: CellRun[], requireLong: boolean): boolean {
+  const center = run.start + 0.5;
+  const cross = run.line + 0.5;
+  return perpendicularRuns.some((candidate) => {
+    if (candidate.typeId !== run.typeId || (requireLong && candidate.length <= 1)) return false;
+    const candidateCross = candidate.line + 0.5;
+    return Math.abs(center - candidateCross) < 1e-8 && cross >= candidate.start - 1e-8 && cross <= candidate.start + candidate.length + 1e-8;
+  });
+}
+
+function centerlineMarkup(cells: CellRecord[]): string {
+  if (cells.length === 0) return "";
+  const horizontal = computeRuns(cells, "horizontal");
+  const vertical = computeRuns(cells, "vertical");
+  const minX = Math.min(...cells.map((cell) => cell.x));
+  const maxX = Math.max(...cells.map((cell) => cell.x + 1));
+  const minY = Math.min(...cells.map((cell) => cell.y));
+  const maxY = Math.max(...cells.map((cell) => cell.y + 1));
+  const primaryDirection = maxX - minX >= maxY - minY ? "horizontal" : "vertical";
+  const shouldKeep = (run: CellRun, direction: "horizontal" | "vertical", perpendicular: CellRun[]) => {
+    if (run.length !== 1) return true;
+    if (coveredByPerpendicular(run, perpendicular, true)) return false;
+    return direction === primaryDirection || !coveredByPerpendicular(run, perpendicular, false);
+  };
+  const horizontalLines = horizontal
+    .filter((run) => shouldKeep(run, "horizontal", vertical))
+    .map((run, index) => typedLineMarkup(`centerline-h-${index}`, run.start, run.line + 0.5, run.start + run.length, run.line + 0.5, run.typeId));
+  const verticalLines = vertical
+    .filter((run) => shouldKeep(run, "vertical", horizontal))
+    .map((run, index) => typedLineMarkup(`centerline-v-${index}`, run.line + 0.5, run.start, run.line + 0.5, run.start + run.length, run.typeId));
+  return [...horizontalLines, ...verticalLines].join("");
 }
 
 function labelMarkup(item: VectorLabelPrimitive): string {
@@ -123,6 +162,11 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const heightMm = viewHeight * millimetersPerUnit;
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
   const lines = scene.primitives.filter((item): item is VectorLinePrimitive => item.kind === "line");
+  const overlayTypes = new Map((options.overlayCells ?? []).map((overlay) => [overlay.id, overlay.typeId]));
+  const overlayLineMarkup = lines.filter((item) => item.id.startsWith("overlay-")).map((item) => {
+    const overlayId = item.id.slice("overlay-".length, item.id.lastIndexOf("-edge-"));
+    return typedLineMarkup(item.id, world(item.from.x), world(item.from.y), world(item.to.x), world(item.to.y), overlayTypes.get(overlayId));
+  }).join("");
   const labels = sceneLabels;
   const annotations = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "text" }> => item.kind === "text");
   const captionMarkup = captions.map((line, index) => {
@@ -130,6 +174,9 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     return `<text x="${formatNumber(viewMinX + viewWidth - 0.08)}" y="${formatNumber(y)}" text-anchor="end" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.22" fill="#222222" direction="rtl" unicode-bidi="isolate">${escapeXml(line)}</text>`;
   }).join("");
   const metadataText = escapeXml(metadata(scene, options));
+  const drawingMarkup = diagramMode === "cells"
+    ? `${polygons.map((item) => polygonMarkup(item, style)).join("")}${lines.map(lineMarkup).join("")}`
+    : `${centerlineMarkup(options.cells)}${overlayLineMarkup}`;
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="${SVG_NS}" lang="he" xml:lang="he" dir="rtl" role="img" aria-labelledby="title desc" width="${formatNumber(widthMm)}mm" height="${formatNumber(heightMm)}mm" viewBox="${formatNumber(viewMinX)} ${formatNumber(viewMinY)} ${formatNumber(viewWidth)} ${formatNumber(viewHeight)}">`,
@@ -137,7 +184,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${diagramMode === "cells" ? polygons.map((item) => polygonMarkup(item, style)).join("") : ""}${lines.map(lineMarkup).join("")}${labels.map(labelMarkup).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map(labelMarkup).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }
