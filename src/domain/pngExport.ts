@@ -75,10 +75,11 @@ export function paintPngBackground(context: PngCanvasBackground, width: number, 
   context.fillRect(0, 0, width, height);
 }
 
-export function pngDimensionsForViewBox(width: number, height: number): { width: number; height: number } {
-  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+export function pngDimensionsForViewBox(width: number, height: number, physicalLongEdgeMm = 150): { width: number; height: number } {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 || !Number.isFinite(physicalLongEdgeMm) || physicalLongEdgeMm <= 0) {
     throw new Error("מידות התרשים אינן תקינות ליצירת PNG.");
   }
-  const scale = WORD_PNG_LONG_EDGE / Math.max(width, height);
+  const pixelsAt300Dpi = Math.round(physicalLongEdgeMm / 25.4 * 300);
+  const scale = pixelsAt300Dpi / Math.max(width, height);
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }

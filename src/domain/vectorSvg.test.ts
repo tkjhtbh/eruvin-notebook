@@ -42,7 +42,9 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain("id=\"open-dots\"");
     expect(svg).toContain("&amp;");
     expect(svg).toContain("dimension-label");
-    expect(svg).toContain('font-size="0.34"');
+    expect(svg).toContain('font-size="0.56"');
+    expect(svg).toContain('font-weight="700"');
+    expect(document.querySelector(".dimension-label rect")).toBeNull();
     expect(svg).not.toContain("הערה אישית");
     expect(svg).toContain("<title id=\"title\">ציור &amp; מבחן</title>");
   });
@@ -53,6 +55,15 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).not.toContain("<polygon");
     expect(svg).toContain("<line");
     expect(svg).toContain("dimension-label");
+    expect(svg).toContain('stroke-width="0.026"');
+    expect(svg).toContain('stroke-linecap="round"');
+  });
+
+  it("exports an inline figure with a compact natural size", () => {
+    const cells = Array.from({ length: 100 }, (_, x) => fullCell(x, 0, "built"));
+    const svg = svgFor(cells, { figureSize: "inline", diagramMode: "lines" });
+    expect(svg).toContain('width="48mm"');
+    expect(svg.includes('height="1.062959mm"')).toBe(true);
   });
 
   it("can omit dimensions when labels are not wanted", () => {
@@ -111,7 +122,7 @@ describe("renderVectorSceneToSvg", () => {
     ]);
     const svg = renderVectorSceneToSvg(scene, { cells });
     expect((svg.match(/<polygon\b/g) ?? [])).toHaveLength(10_000);
-    expect(svg).toContain('viewBox="-5000.35 -2.82 10000.7 2.17"');
+    expect(svg.match(/viewBox="([^"]+)"/)?.[1]).toBe("-5000.35 -2.88 10000.7 2.23");
     const printHtml = buildPdfPrintHtml(svg, "תרשים גדול");
     expect(printHtml).toContain("size: A4 portrait");
     expect(printHtml).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");

@@ -22,6 +22,10 @@ describe("Word PNG dimensions", () => {
     expect(pngDimensionsForViewBox(4, 2)).toEqual({ width: 1772, height: 886 });
   });
 
+  it("keeps a compact 48 mm inline PNG at 300 DPI", () => {
+    expect(pngDimensionsForViewBox(4, 2, 48)).toEqual({ width: 567, height: 284 });
+  });
+
   it("rejects empty and invalid view boxes", () => {
     expect(() => pngDimensionsForViewBox(0, 2)).toThrow("מידות התרשים");
     expect(() => pngDimensionsForViewBox(Number.NaN, 2)).toThrow("מידות התרשים");

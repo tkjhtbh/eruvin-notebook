@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { buildVectorScene } from "../domain/vectorScene";
 import { paintPngBackground, pngDimensionsForViewBox, setPng300DpiMetadata, type PngBackground } from "../domain/pngExport";
-import { makeSvgFilename, renderVectorSceneToSvg, type DiagramMode, type SvgStyle } from "../domain/vectorSvg";
+import { makeSvgFilename, renderVectorSceneToSvg, type DiagramMode, type ExportFigureSize, type SvgStyle } from "../domain/vectorSvg";
 import { buildPdfPrintHtml } from "../domain/pdfExport";
 import type { CanvasText, CellRecord, OverlayCell } from "../domain/model";
 import { ToolbarIconButton } from "./ToolbarIconButton";
@@ -25,7 +25,10 @@ function viewBoxSize(svg: string): { width: number; height: number } {
 }
 
 export function svgToPng(svg: string, background: PngBackground = "white"): Promise<Blob> {
-  const dimensions = pngDimensionsForViewBox(viewBoxSize(svg).width, viewBoxSize(svg).height);
+  const { width, height } = viewBoxSize(svg);
+  const physicalMm = [...svg.matchAll(/\b(?:width|height)="([\d.]+)mm"/g)].map((match) => Number(match[1]));
+  const targetLongEdge = physicalMm.length ? Math.max(...physicalMm) : 150;
+  const dimensions = pngDimensionsForViewBox(width, height, targetLongEdge);
   const svgUrl = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
   return new Promise((resolve, reject) => {
     const image = new Image();
@@ -70,6 +73,7 @@ function downloadPng(blob: Blob, title?: string): void {
 function ExportDialog({ cells, title, source, geometryId, geometryVersion, overlayCells = [], annotations = [], onClose }: Props & { onClose: () => void }) {
   const [style, setStyle] = useState<SvgStyle>("monochrome");
   const [diagramMode, setDiagramMode] = useState<DiagramMode>("cells");
+  const [figureSize, setFigureSize] = useState<ExportFigureSize>("inline");
   const [showDimensions, setShowDimensions] = useState(true);
   const [includeCaption, setIncludeCaption] = useState(false);
   const [pngBackground, setPngBackground] = useState<PngBackground>("white");
@@ -77,9 +81,9 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
   const [status, setStatus] = useState("");
   const scene = useMemo(() => buildVectorScene({ cells }, { overlayCells, annotations }), [cells, overlayCells, annotations]);
   const svg = useMemo(() => renderVectorSceneToSvg(scene, {
-    cells, overlayCells, annotations, style, diagramMode, showDimensions, geometryId, geometryVersion,
+    cells, overlayCells, annotations, style, diagramMode, figureSize, showDimensions, geometryId, geometryVersion,
     ...(includeCaption ? { caption: { title, source } } : {}),
-  }), [scene, cells, overlayCells, annotations, style, diagramMode, showDimensions, geometryId, geometryVersion, includeCaption, title, source]);
+  }), [scene, cells, overlayCells, annotations, style, diagramMode, figureSize, showDimensions, geometryId, geometryVersion, includeCaption, title, source]);
   const [previewUrl, setPreviewUrl] = useState("");
 
   useEffect(() => {
@@ -158,13 +162,18 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
       <label><input type="radio" name="diagram-mode" checked={diagramMode === "cells"} onChange={() => setDiagramMode("cells")} /> משבצות מלאות</label>
       <label><input type="radio" name="diagram-mode" checked={diagramMode === "lines"} onChange={() => setDiagramMode("lines")} /> קווים בלבד ומספרי אורך</label>
     </fieldset>
+    <fieldset className="export-style-options"><legend>גודל טבעי לשמירה/הדבקה</legend>
+      <label><input type="radio" name="figure-size" checked={figureSize === "inline"} onChange={() => setFigureSize("inline")} /> בתוך טקסט (עד 48 מ״מ)</label>
+      <label><input type="radio" name="figure-size" checked={figureSize === "column"} onChange={() => setFigureSize("column")} /> רוחב עמודה (עד 90 מ״מ)</label>
+      <label><input type="radio" name="figure-size" checked={figureSize === "page"} onChange={() => setFigureSize("page")} /> גדול (עד 160 מ״מ)</label>
+    </fieldset>
     <label className="export-caption-option"><input type="checkbox" checked={showDimensions} onChange={(event) => setShowDimensions(event.target.checked)} /> להציג מספרי אורך מחוץ לקווים</label>
     <label className="export-caption-option"><input type="checkbox" checked={includeCaption} onChange={(event) => setIncludeCaption(event.target.checked)} /> לכלול שם ומקור מתחת לתרשים</label>
     <fieldset className="export-style-options"><legend>רקע לקובץ PNG</legend>
       <label><input type="radio" name="export-background" checked={pngBackground === "white"} onChange={() => setPngBackground("white")} /> לבן (מומלץ ל-Word ולהדפסה)</label>
       <label><input type="radio" name="export-background" checked={pngBackground === "transparent"} onChange={() => setPngBackground("transparent")} /> שקוף</label>
     </fieldset>
-    <p className="diagram-export-note">PNG מוכן באיכות 300 DPI לפי 150 מ״מ לאורך הצלע הארוכה. להפקת PDF לחצו „ייצוא PDF”, ובחלון ההדפסה בחרו „שמירה כ-PDF”. העתקה ל-Word תמיד משתמשת ברקע לבן.</p>
+    <p className="diagram-export-note">SVG נשאר חד בשינוי גודל. PNG מוכן באיכות 300 DPI לפי הגודל הטבעי שנבחר. להפקת PDF לחצו „ייצוא PDF”, ובחלון ההדפסה בחרו „שמירה כ-PDF”. העתקה ל-Word תמיד משתמשת ברקע לבן.</p>
     {status && <p className="diagram-export-status" role="status" aria-live="polite">{status}</p>}
     <div className="dialog-actions"><FeedbackButton label="הערה על חלון הייצוא" context={{ location: "חלון ייצוא של ציור", targetId: geometryId, targetLabel: title || "ציור מהלוח", details: `סגנון: ${style === "monochrome" ? "שחור־לבן" : "צבעוני"}; תצוגה: ${diagramMode === "cells" ? "משבצות" : "קווים"}; מספרים: ${showDimensions ? "מוצגים" : "מוסתרים"}; כותרת ומקור: ${includeCaption ? "כלולים" : "לא כלולים"}` }} /><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="primary-button" onClick={savePdf} disabled={busy}>ייצוא PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="secondary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
   </section></div>;

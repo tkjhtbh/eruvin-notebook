@@ -3,10 +3,12 @@ import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPoly
 
 export type SvgStyle = "monochrome" | "color";
 export type DiagramMode = "cells" | "lines";
+export type ExportFigureSize = "inline" | "column" | "page";
 
 export interface SvgExportOptions {
   style?: SvgStyle;
   diagramMode?: DiagramMode;
+  figureSize?: ExportFigureSize;
   showDimensions?: boolean;
   title?: string;
   description?: string;
@@ -21,7 +23,11 @@ export interface SvgExportOptions {
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CELL_MM = 6;
 const MAX_SIDE_MM = 160;
+const MAX_SIDE_MM_BY_FIGURE_SIZE: Record<ExportFigureSize, number> = { inline: 48, column: 90, page: MAX_SIDE_MM };
 const PADDING = 0.35;
+const LABEL_OFFSET = 0.72;
+const LABEL_HEIGHT = 0.62;
+const LABEL_FONT_SIZE = 0.56;
 
 function escapeXml(value: string): string {
   return value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[character]!);
@@ -45,15 +51,13 @@ function polygonMarkup(item: VectorPolygonPrimitive, style: SvgStyle): string {
 }
 
 function lineMarkup(item: VectorLinePrimitive): string {
-  const width = item.role === "boundary" ? 0.045 : item.role === "partition" ? 0.038 : 0.025;
-  return `<line id="${escapeXml(item.id)}" x1="${formatNumber(world(item.from.x))}" y1="${formatNumber(world(item.from.y))}" x2="${formatNumber(world(item.to.x))}" y2="${formatNumber(world(item.to.y))}" stroke="#222222" stroke-width="${width}"/>`;
+  return `<line id="${escapeXml(item.id)}" x1="${formatNumber(world(item.from.x))}" y1="${formatNumber(world(item.from.y))}" x2="${formatNumber(world(item.to.x))}" y2="${formatNumber(world(item.to.y))}" stroke="#222222" stroke-width="0.026" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 
 function labelMarkup(item: VectorLabelPrimitive): string {
-  const x = world(item.position.x) + (item.side === "right" ? 0.72 : item.side === "left" ? -0.72 : 0);
-  const y = world(item.position.y) + (item.side === "bottom" ? 0.72 : item.side === "top" ? -0.72 : 0);
-  const width = Math.max(0.5, item.text.length * 0.3 + 0.16);
-  return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl"><rect x="${formatNumber(x - width / 2)}" y="${formatNumber(y - 0.25)}" width="${formatNumber(width)}" height="0.5" rx="0.1" fill="#ffffff" stroke="#35434e" stroke-width="0.022"/><text x="${formatNumber(x)}" y="${formatNumber(y + 0.005)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.34" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
+  const x = world(item.position.x) + (item.side === "right" ? LABEL_OFFSET : item.side === "left" ? -LABEL_OFFSET : 0);
+  const y = world(item.position.y) + (item.side === "bottom" ? LABEL_OFFSET : item.side === "top" ? -LABEL_OFFSET : 0);
+  return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl"><text x="${formatNumber(x)}" y="${formatNumber(y)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="${LABEL_FONT_SIZE}" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
 }
 
 function textMarkup(item: Extract<VectorScene["primitives"][number], { kind: "text" }>): string {
@@ -88,15 +92,16 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   if (!scene.bounds || scene.primitives.length === 0) throw new Error("אין ציור לייצא.");
   const style = options.style ?? "monochrome";
   const diagramMode = options.diagramMode ?? "cells";
+  const figureSize = options.figureSize ?? "page";
   const title = options.title?.trim() || "תרשים עירובין";
   const description = options.description?.trim() || "תרשים שנוצר מנתוני גאומטריה מובנים במחברת עירובין.";
   const { minX, minY, maxX, maxY } = scene.bounds;
   const sceneLabels = options.showDimensions === false ? [] : scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label");
   const labelBounds = sceneLabels.map((item) => {
-    const x = world(item.position.x) + (item.side === "right" ? 0.72 : item.side === "left" ? -0.72 : 0);
-    const y = world(item.position.y) + (item.side === "bottom" ? 0.72 : item.side === "top" ? -0.72 : 0);
-    const width = Math.max(0.5, item.text.length * 0.3 + 0.16);
-    return { minX: x - width / 2, maxX: x + width / 2, minY: y - 0.25, maxY: y + 0.25 };
+    const x = world(item.position.x) + (item.side === "right" ? LABEL_OFFSET : item.side === "left" ? -LABEL_OFFSET : 0);
+    const y = world(item.position.y) + (item.side === "bottom" ? LABEL_OFFSET : item.side === "top" ? -LABEL_OFFSET : 0);
+    const width = Math.max(0.5, item.text.length * LABEL_FONT_SIZE * 0.72);
+    return { minX: x - width / 2, maxX: x + width / 2, minY: y - LABEL_HEIGHT / 2, maxY: y + LABEL_HEIGHT / 2 };
   });
   const contentMinX = Math.min(minX, ...labelBounds.map((bounds) => bounds.minX));
   const contentMaxX = Math.max(maxX, ...labelBounds.map((bounds) => bounds.maxX));
@@ -113,7 +118,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   if (![viewMinX, viewMinY, viewWidth, viewHeight].every(Number.isFinite) || viewWidth <= 0 || viewHeight <= 0) {
     throw new Error("גבולות התרשים אינם מתאימים לייצוא SVG.");
   }
-  const millimetersPerUnit = Math.min(CELL_MM, MAX_SIDE_MM / Math.max(viewWidth, viewHeight));
+  const millimetersPerUnit = Math.min(CELL_MM, MAX_SIDE_MM_BY_FIGURE_SIZE[figureSize] / Math.max(viewWidth, viewHeight));
   const widthMm = viewWidth * millimetersPerUnit;
   const heightMm = viewHeight * millimetersPerUnit;
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
