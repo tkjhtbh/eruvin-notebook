@@ -32,12 +32,17 @@ function cuesFor(words: string[]): Cue[] {
   return cues;
 }
 
-function numbersFor(tokens: ReturnType<typeof tokenize>): ParsedNumber[] {
+function numbersFor(tokens: ReturnType<typeof tokenize>, words: string[], cues: Cue[]): ParsedNumber[] {
   const results: ParsedNumber[] = []; let occupiedUntil = -1;
   for (let index = 0; index < tokens.length; index++) {
     const token = tokens[index]!;
     if (token.start < occupiedUntil) continue;
-    const parsed = parseNumberAt(tokens, index);
+    const normalized = normalizeHebrewWord(token.raw);
+    const nearbyType = cues.some((cue) => Math.abs(cue.index - index) - 1 <= MAX_WORD_GAP);
+    const nearbyLength = words.some((word, wordIndex) => isLengthCue(word) && Math.abs(wordIndex - index) <= 2);
+    const precedingWallLabel = index > 0 && normalizeHebrewWord(words[index - 1]!) === "כותל";
+    const allowUnpunctuatedGematria = normalized.length > 1 && (nearbyType || nearbyLength || precedingWallLabel);
+    const parsed = parseNumberAt(tokens, index, allowUnpunctuatedGematria);
     if (!parsed) continue;
     const after = normalizeHebrewWord(tokens[index + 1]?.raw ?? "");
     if (isNumberCountNoun(after)) continue;
@@ -51,7 +56,7 @@ export function extractExplicitSegments(source: string): ExperimentSegment[] {
   const tokens = tokenize(masked);
   const words = tokens.map((token) => token.word);
   const cues = cuesFor(words);
-  const numbers = numbersFor(tokens);
+  const numbers = numbersFor(tokens, words, cues);
   const total = totalLengthFor(words, numbers);
   const excludedTotals = new Set(total ? [total.number.tokenIndex] : []);
   const segments: ExperimentSegment[] = [];
@@ -101,7 +106,8 @@ export function buildTextCandidates(source: string): TextCandidate[] {
   const tokens = tokenize(masked);
   const words = tokens.map((token) => token.word);
   const segments = extractExplicitSegments(source);
-  const numbers = numbersFor(tokens);
+  const initialCues = cuesFor(words);
+  const numbers = numbersFor(tokens, words, initialCues);
 
   const locations = allMatches(LOCATION_PATTERN, source);
   const directions = allMatches(DIRECTION_PATTERN, source);
@@ -145,8 +151,10 @@ export function buildTextCandidates(source: string): TextCandidate[] {
   const overLimit = segments.reduce((sum, segment) => sum + segment.value.n / segment.value.d, 0) > MAX_DRAW_LENGTH;
   if (overLimit) warnings.push(`הרצף ארוך מ-${MAX_DRAW_LENGTH} יחידות ניסוי; יש להשלים ידנית.`);
   if (directions.length > 1) warnings.push("מופיעים כמה כתלים או כיוונים; יש להפריד ולבדוק כל רצף ידנית.");
-  const needsManual = hasManualMarker || segments.length < MIN_SEGMENTS || mixedUnits || unsupportedLength || overLimit;
-  const manualReason = locations.length ? "תיאור מיקום מורכב – יש להשלים ידנית" : directions.length > 1 ? "כמה כתלים או כיוונים – יש להפריד ידנית" : courtyards.length ? "תיאור חצר דו-ממדי – יש להשלים ידנית" : mixedUnits ? "יחידות המידה אינן אחידות – יש להשלים ידנית" : unsupportedLength ? "השבר אינו נתמך במנוע הציור הקיים – יש להשלים ידנית" : overLimit ? "הרצף ארוך מדי לציור בטוח – יש להשלים ידנית" : segments.length < MIN_SEGMENTS ? "נמצאו פחות משלושה מקטעים מפורשים" : undefined;
+  const nonAlternating = segments.some((segment, index) => index > 0 && segments[index - 1]!.kind === segment.kind);
+  if (nonAlternating) warnings.push("הרצף אינו מתחלף בין עומד לפרוץ; הציור נחסם עד לתיקון הטקסט.");
+  const needsManual = hasManualMarker || segments.length < MIN_SEGMENTS || mixedUnits || unsupportedLength || overLimit || nonAlternating;
+  const manualReason = locations.length ? "תיאור מיקום מורכב – יש להשלים ידנית" : directions.length > 1 ? "כמה כתלים או כיוונים – יש להפריד ידנית" : courtyards.length ? "תיאור חצר דו-ממדי – יש להשלים ידנית" : nonAlternating ? "הרצף חייב להתחלף בין עומד לפרוץ" : mixedUnits ? "יחידות המידה אינן אחידות – יש להשלים ידנית" : unsupportedLength ? "השבר אינו נתמך במנוע הציור הקיים – יש להשלים ידנית" : overLimit ? "הרצף ארוך מדי לציור בטוח – יש להשלים ידנית" : segments.length < MIN_SEGMENTS ? "נמצאו פחות משלושה מקטעים מפורשים" : undefined;
   return [{
     id: `${start}-${end}-${segments.length}`,
     sourceText: source.slice(start, end).trim() || source.trim(), start, end, segments,

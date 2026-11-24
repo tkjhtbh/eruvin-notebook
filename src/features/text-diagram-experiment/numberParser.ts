@@ -16,7 +16,7 @@ const WORD_NUMBERS: Record<string, number> = {
 };
 const GEMATRIA: Record<string, number> = { א: 1, ב: 2, ג: 3, ד: 4, ה: 5, ו: 6, ז: 7, ח: 8, ט: 9, י: 10, כ: 20, ך: 20, ל: 30, מ: 40, ם: 40, נ: 50, ן: 50, ס: 60, ע: 70, פ: 80, ף: 80, צ: 90, ץ: 90, ק: 100, ר: 200, ש: 300, ת: 400 };
 
-function parseAtom(token: TextToken): { value: { n: number; d: number }; unit: MeasureUnit } | undefined {
+function parseAtom(token: TextToken, allowUnpunctuatedGematria: boolean): { value: { n: number; d: number }; unit: MeasureUnit } | undefined {
   const raw = token.raw.normalize("NFKC").replace(/[\u0591-\u05C7]/g, "");
   const compact = raw.replace(/[׳״'"״\s]/g, "");
   if (["דא", "ד׳א"].includes(compact)) return { value: { n: 4, d: 1 }, unit: "amot" };
@@ -41,17 +41,36 @@ function parseAtom(token: TextToken): { value: { n: number; d: number }; unit: M
   const endsWithQuotation = /[׳״'"״]$/.test(raw);
   if (endsWithQuotation && /^[ובכלמש]/.test(word) && word.length > 1) word = word.slice(1);
   if (WORD_NUMBERS[word] !== undefined) return { value: { n: WORD_NUMBERS[word]!, d: 1 }, unit: "unspecified" };
-  if (![...raw].some((character) => "׳״'\"".includes(character)) && word.length > 1) return undefined;
+  const hasPunctuation = [...raw].some((character) => "׳״'\"".includes(character));
+  if (!hasPunctuation && word.length > 1 && !allowUnpunctuatedGematria) return undefined;
   if (word && [...word].every((letter) => GEMATRIA[letter] !== undefined)) {
-    return { value: { n: [...word].reduce((sum, letter) => sum + GEMATRIA[letter]!, 0), d: 1 }, unit: "unspecified" };
+    const value = [...word].reduce((sum, letter) => sum + GEMATRIA[letter]!, 0);
+    if (!hasPunctuation && word.length > 1 && canonicalGematria(value) !== word.replace(/[ךםןףץ]/g, (letter) => ({ ך: "כ", ם: "מ", ן: "נ", ף: "פ", ץ: "צ" })[letter]!)) return undefined;
+    return { value: { n: value, d: 1 }, unit: "unspecified" };
   }
   return undefined;
 }
 
+function canonicalGematria(value: number): string | undefined {
+  if (!Number.isInteger(value) || value < 1 || value > 999) return undefined;
+  let remaining = value; let result = "";
+  while (remaining >= 400) { result += "ת"; remaining -= 400; }
+  for (const [amount, letter] of [[300, "ש"], [200, "ר"], [100, "ק"]] as const) {
+    if (remaining >= amount) { result += letter; remaining -= amount; break; }
+  }
+  if (remaining === 15) return `${result}טו`;
+  if (remaining === 16) return `${result}טז`;
+  for (const [amount, letter] of [[90, "צ"], [80, "פ"], [70, "ע"], [60, "ס"], [50, "נ"], [40, "מ"], [30, "ל"], [20, "כ"], [10, "י"]] as const) {
+    if (remaining >= amount) { result += letter; remaining -= amount; break; }
+  }
+  const units = ["", "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט"];
+  return result + units[remaining];
+}
+
 function reduce(n: number, d: number): { n: number; d: number } { let a = n; let b = d; while (b) [a, b] = [b, a % b]; return { n: n / (a || 1), d: d / (a || 1) }; }
 
-export function parseNumberAt(tokens: TextToken[], index: number): ParsedNumber | undefined {
-  const atom = parseAtom(tokens[index]!);
+export function parseNumberAt(tokens: TextToken[], index: number, allowUnpunctuatedGematria = false): ParsedNumber | undefined {
+  const atom = parseAtom(tokens[index]!, allowUnpunctuatedGematria);
   if (!atom) return undefined;
   let value = atom.value; let unit = atom.unit; let end = tokens[index]!.end;
   let next = index + 1;

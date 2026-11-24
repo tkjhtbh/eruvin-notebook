@@ -35,6 +35,12 @@ describe("text diagram experiment — explicit segment extraction", () => {
     expect(compact("והעמיד שלושה אמות, והרחיק בג׳ אמות, ונשתייר אחד עשר אמות"))
       .toEqual(["B3", "O3", "B11"]);
   });
+  it("parses unpunctuated canonical Hebrew numerals in a measurement context", () => {
+    const candidate = buildTextCandidates("כותל טו, עומד ג׳, פרוץ אמה, עומד ה׳, פרוץ ו׳")[0]!;
+    expect(candidate.totalLength).toEqual({ n: 15, d: 1 });
+    expect(compact("עומד טו, פרוץ ב׳, עומד ג׳, פרוץ ד׳")).toEqual(["B15", "O2", "B3", "O4"]);
+    expect(buildTextCandidates("טוב בין זאת")).toEqual([]);
+  });
 
   it.each([
     "פרוץ מרובה על העומד", "יש כאן ט״ז אמה עומד", "ס״ק מ״ה", "עירובין י׳ ב׳", "מ״ב סי׳ שס״ב",
@@ -57,6 +63,20 @@ describe("text diagram experiment — explicit segment extraction", () => {
 
   it("does not auto-draw fewer than three explicit segments", () => {
     expect(buildTextCandidates("עומד ג׳, פרוץ ה׳")).toEqual([]);
+  });
+  it.each([
+    "עומד ג׳, בנוי ב׳, פרוץ ד׳",
+    "פרוץ ג׳, נפרץ ב׳, עומד ד׳",
+  ])("blocks drawing a sequence with adjacent equal types: %s", (input) => {
+    const candidate = buildTextCandidates(input)[0]!;
+    expect(candidate.needsManual).toBe(true);
+    expect(candidate.manualReason).toContain("חייב להתחלף");
+    expect(candidate.warnings).toContain("הרצף אינו מתחלף בין עומד לפרוץ; הציור נחסם עד לתיקון הטקסט.");
+  });
+  it("allows a sequence to start with either type as long as every segment alternates", () => {
+    for (const input of ["עומד א׳, פרוץ ב׳, עומד ג׳", "פרוץ א׳, עומד ב׳, פרוץ ג׳"]) {
+      expect(buildTextCandidates(input)[0]!.needsManual).toBe(false);
+    }
   });
   it("does not offer an exact drawing when a parsed fraction is unsupported by the existing grid engine", () => {
     const candidates = buildTextCandidates("עומד 3.1, פרוץ 2, עומד 1");
