@@ -1,7 +1,7 @@
 {
   "id": "org.otzaria.eruvin-notebook",
   "name": "מחברת עירובין",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "ציור, ארגון וייצוא של תרשימי עירובין.",
   "entrypoint": "index.html",
   "icon": "icon/icon.png",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
 import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
@@ -13,6 +13,9 @@ import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftS
 import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
 import { layoutRunLabels } from "./runLabels";
 import { findRectangleOutlines } from "../domain/rectangleOutlines";
+import { buildSequenceCells } from "../domain/sequenceGeometry";
+import { ENABLE_TEXT_DIAGRAM_EXPERIMENT } from "../features/text-diagram-experiment/featureFlag";
+import type { ExperimentSegment } from "../features/text-diagram-experiment/types";
 import { layoutOverlayRunLabels } from "./overlayRunLabels";
 import { canvasTextHitTest } from "./canvasTextHitTest";
 import { BackupDialog } from "./BackupDialog";
@@ -32,6 +35,8 @@ import { RecentDraftsDialog } from "./RecentDraftsDialog";
 import { FolderSettingsDialog } from "./FolderSettingsDialog";
 import { CanvasTextDialog } from "./CanvasTextDialog";
 import { isOtzariaHost, loadOtzariaBackup, saveOtzariaBackup } from "../otzaria/api";
+
+const LazyTextDiagramPanel = lazy(() => import("../features/text-diagram-experiment/TextDiagramPanel").then((module) => ({ default: module.TextDiagramPanel })));
 
 type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text";
 type Drag =
@@ -186,6 +191,7 @@ export function App() {
   const [tool, setTool] = useState<Tool>("quick");
   const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
   const [showRunNumbers, setShowRunNumbers] = useState(true);
+  const [showTextDiagramExperiment, setShowTextDiagramExperiment] = useState(false);
   const [showRecentDrafts, setShowRecentDrafts] = useState(false);
   const [recentDrafts, setRecentDrafts] = useState<StoredDraft[]>([]);
   const [previousDraftSaved, setPreviousDraftSaved] = useState(false);
@@ -1109,6 +1115,13 @@ export function App() {
     sequenceGroupRef.current = { keys: new Set([...after.keys()].filter((key) => !session.base.has(key))), origin: session.origin };
   };
 
+  const drawExperimentSegments = (segments: ExperimentSegment[]) => {
+    const generated = buildSequenceCells(segments.map((segment) => ({ typeId: segment.kind, length: segment.value })), "horizontal", { x: 0, y: 0 });
+    updateSequenceDrawing(generated);
+    finishSequenceDrawing();
+    setShowTextDiagramExperiment(false);
+  };
+
   const resizeDrawing = (width: number, height: number) => {
     const current = cellsRef.current;
     const resized = resizeCellDrawing(current.values(), width, height);
@@ -1363,6 +1376,7 @@ export function App() {
             </>
           </div>
           <SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} />
+          {ENABLE_TEXT_DIAGRAM_EXPERIMENT && <button type="button" onClick={() => setShowTextDiagramExperiment(true)} style={{ alignSelf: "flex-start", margin: "6px 14px 10px", padding: "7px 11px", border: "1px solid #d6e0e7", borderRadius: "7px", background: "#f7f9fa", color: "#425565", font: "inherit", fontSize: ".82rem", cursor: "pointer" }}>ניסוי: ציור מתוך טקסט</button>}
         </div>
 
         <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
@@ -1428,6 +1442,7 @@ export function App() {
         onClose={() => setResizeDimensions(undefined)}
         onResize={resizeDrawing}
       />}
+      {ENABLE_TEXT_DIAGRAM_EXPERIMENT && showTextDiagramExperiment && <Suspense fallback={<div role="status" className="text-experiment-loading">טוען את כלי הניסוי…</div>}><LazyTextDiagramPanel onClose={() => setShowTextDiagramExperiment(false)} onDraw={drawExperimentSegments} /></Suspense>}
 
     </main>
   );

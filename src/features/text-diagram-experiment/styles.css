@@ -1,0 +1,25 @@
+.text-experiment-overlay { position: fixed; inset: 0; z-index: 40; display: flex; justify-content: flex-start; background: color-mix(in srgb, var(--ink) 40%, transparent); }
+.text-experiment-panel { box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; width: min(570px, 96vw); height: 100%; overflow: auto; padding: 18px; background: var(--surface-card); color: var(--ink); box-shadow: 8px 0 34px color-mix(in srgb, var(--ink) 22%, transparent); }
+.text-experiment-heading { position: sticky; top: -18px; z-index: 1; display: flex; align-items: center; justify-content: space-between; margin: -18px -18px 0; padding: 16px 18px 12px; border-bottom: 1px solid var(--line); background: var(--surface-card); }
+.text-experiment-heading small, .text-experiment-intro, .text-experiment-footer { color: var(--muted); font-size: .82rem; }
+.text-experiment-heading h2 { margin: 4px 0 0; font-size: 1.1rem; }
+.text-experiment-close { width: 36px; height: 36px; border: 0; border-radius: var(--radius); background: var(--surface-panel); color: var(--muted); font-size: 1.6rem; cursor: pointer; }
+.text-experiment-intro, .text-experiment-footer { margin: 0; line-height: 1.55; }
+.text-experiment-source { display: grid; gap: 6px; color: var(--ink); font-size: .85rem; }
+.text-experiment-source textarea { box-sizing: border-box; width: 100%; resize: vertical; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-card); color: var(--ink); font: inherit; line-height: 1.6; }
+.text-experiment-search, .text-experiment-draw { align-self: start; border: 1px solid var(--accent); border-radius: var(--radius); padding: 8px 14px; background: var(--accent); color: var(--surface-card); font: inherit; cursor: pointer; }
+.text-experiment-candidates { display: grid; gap: 12px; }
+.text-experiment-candidate { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-panel); }
+.text-experiment-source-quote { margin: 0; color: var(--muted); font-size: .83rem; line-height: 1.6; }
+.text-experiment-preview { display: flex; width: 100%; height: 34px; overflow: hidden; border: 1px solid var(--muted); border-radius: var(--radius); direction: rtl; }
+.text-experiment-block { min-width: 3px; border-inline-start: 1px solid var(--surface-card); }
+.text-experiment-block.built { background: var(--accent); }
+.text-experiment-block.open { background-color: var(--surface-panel); background-image: radial-gradient(var(--muted) 1px, transparent 1.3px); background-size: 7px 7px; }
+.text-experiment-segments { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0; padding-inline-start: 20px; color: var(--ink); font-size: .82rem; }
+.text-experiment-segments small { color: var(--muted); }
+.text-experiment-total { margin: 0; color: var(--muted); font-size: .8rem; }
+.text-experiment-warning, .text-experiment-manual { margin: 0; padding: 8px; border-radius: var(--radius); background: var(--color-primary-subtle); color: var(--accent); font-size: .8rem; line-height: 1.5; }
+.text-experiment-manual { background: var(--color-error-container, var(--color-secondary-subtle)); color: var(--color-error, var(--ink)); }
+.text-experiment-draw:disabled { border-color: var(--line); background: var(--line); color: var(--muted); cursor: not-allowed; }
+.text-experiment-empty { margin: 0; color: var(--muted); font-size: .86rem; }
+.text-experiment-footer { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); }

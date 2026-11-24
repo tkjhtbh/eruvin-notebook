@@ -1,6 +1,32 @@
 # מצב הפרויקט (PROGRESS)
 
-עודכן לאחרונה: 2026-11-23 · משוב גלילה, זום, מידות וחלונות (D-071)
+עודכן לאחרונה: 2026-11-24 · ניסוי מבודד לזיהוי רצפים מטקסט (D-072)
+
+## התחלת משימה 24 בנובמבר 2026 — D-072, זיהוי רצפי עומד/פרוץ מטקסט
+
+המשימה המצורפת מבקשת תכונה מקומית, דטרמיניסטית, הפיכה ומנותקת; הבקשה הישירה בשיחה מוסיפה לשמור פרומפט נוח להעברה/ביקורת מודל אחר, ולבנות חבילת Otzaria בסיום. גבולות: אין שינוי parser רצף רגיל, ליבה/Undo/שמירה/schema, אין תלות או שמירת טקסט. כן נדרשת נקודת App יחידה ו-lazy, README/הסרה, בדיקות לכל הדוגמאות, build וחבילת plugin.
+
+### מצב בסיס לפני מימוש
+- `git status` נקי על `master`, HEAD `3b34bcc`; נוצר ענף `experiment/text-diagram-import` בהתאם להוראת המסמך.
+- 83 בדיקות עברו (19 קבצים); TypeScript עבר; `node node_modules/vite/bin/vite.js build --mode otzaria` עבר (75 מודולים). לא אותרו תקלות בסיס.
+- גרסת manifest לפני השינוי `0.1.4`; קיים pack-plugin של אוצריא ב-`C:\אוצריא\otzaria.exe`.
+- לא נמצא corpus מלא של חזון איש בין קובצי הפרויקט; תיבדק רשימת הקבצים לפני דיווח סופי.
+
+### תיעוד לפני קוד
+- D-072 נוסף ליומן, לאפיון, לרשימת רצונות ולמפת הדרכים לפני שינויי הקוד.
+- גישת התאימות: candidate מספק מקטעים plain; רק לחיצה מפורשת ממירה דרך `buildSequenceCells` ואז פועלת `updateSequenceDrawing` ו-`finishSequenceDrawing` הקיימות, לשמירת Undo.
+
+## השלמת מקטע 24 בנובמבר 2026 — D-072
+
+- נבנה מפענח ניסיוני מבודד תחת `src/features/text-diagram-experiment/`, ללא AI/רשת/dependency ושמירת טקסט. נקודת החיבור היחידה היא `src/ui/App.tsx`, עם feature flag וטעינת panel ב-lazy. ציור מתבצע רק בפעולה מפורשת במסלול העדכון וה-Undo הקיימים.
+- נוספו פענוח מספרים עבריים/ספרות/גימטריה, אמות וטפחים, שברים וקירובים; סינון רעש; מועמדים מורכבים שמסומנים לבדיקה ידנית; אזהרת פער בסכום בלי השלמת מקטעים. י״ט בהקשר גובה/טפחים לא מזוהה כ-19 אופקי ומציג אזהרה שמפרשת את ההקשר כ-10 טפחים.
+- קבצי הקוד: `src/ui/App.tsx`; כל `src/features/text-diagram-experiment/`; `public/manifest.json` (0.1.5). מסמכים: `docs/USER_WISHES_HE.md`, `docs/DECISIONS_LOG_HE.md`, `docs/PRODUCT_SPEC_HE.md`, `docs/ROADMAP_HE.md`, `project-docs/TEXT_DIAGRAM_EXPERIMENT_HANDOFF_HE.md`, `project-docs/TEXT_DIAGRAM_EXPERIMENT_AUDIT_PROMPT_HE.md`, `project-docs/NEXT_AI_PROMPT_HE.md`, `project-docs/AI_HANDOFF.md`, `REMOVE_TEXT_DIAGRAM_EXPERIMENT.md`.
+- אימות: 116 בדיקות ב-20 קבצים עברו; TypeScript עבר; `node node_modules/vite/bin/vite.js build --mode otzaria` עבר (82 מודולים); `git diff --check` עבר. חבילת `releases/eruvin-notebook-0.1.5.otzplugin` נוצרה, 245,703 בייט, 8 קבצים במניפסט 0.1.5. לא הותקנה באוצריא.
+- בדפדפן המקומי `http://localhost:5173/` הוזן `כותל ט״ו, עומד ג׳, פרוץ אמה, עומד ה׳, פרוץ ו׳`. „מצא רצפים” הציג B3/O1/B5/O6 ואורך כולל 15 אמות. כפתור „צייר על הלוח” לא נלחץ; נתוני הלוח לא שונו. לא נבדקו בפועל ציור ו-Undo, וגם לא ריצה עם הדגל כבוי. לא נמצא corpus מלא של חזון איש בפרויקט, לכן אין תוצאות corpus.
+- קבצי העברה: `project-docs/TEXT_DIAGRAM_EXPERIMENT_HANDOFF_HE.md` ו-`project-docs/TEXT_DIAGRAM_EXPERIMENT_AUDIT_PROMPT_HE.md`. בקשה עתידית פשוטה: „תן לי את חבילת ההעברה והפרומפט לביקורת של ניסוי ציור מתוך טקסט”.
+
+### הצעד הבא המדויק
+המשתמש יבדוק באוצריא את הפאנל, ציור מפורש ו-Undo; יביא דוגמאות מטקסט תורני אמיתי לשיפור הדיוק. אין להכין חבילת Otzaria נוספת בלי בקשה מפורשת. ענף העבודה `experiment/text-diagram-import`; יש ליצור קומיט לאחר בדיקת `git diff --check`.
 
 ## התחלת מקטע 23 בנובמבר 2026 — D-071, ניווט ומדידות על הלוח
 
