@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
-import { computeRuns, cornerCellKeys, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
+import { computeRuns, cornerCellKeys, findConnectedComponent, findDrawingComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CanvasText, type CellRecord, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -231,12 +231,35 @@ export function App() {
   const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
   const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns), [horizontalRuns, verticalRuns]);
-  const wallSummary = useMemo(() => {
-    const allRuns = [...horizontalRuns, ...verticalRuns];
-    const built = allRuns.filter((run) => run.typeId === "built").reduce((sum, run) => sum + run.length, 0);
-    const open = allRuns.filter((run) => run.typeId === "open").reduce((sum, run) => sum + run.length, 0);
-    return { horizontal: horizontalRuns.reduce((sum, run) => sum + run.length, 0), vertical: verticalRuns.reduce((sum, run) => sum + run.length, 0), built, open, total: built + open };
-  }, [horizontalRuns, verticalRuns]);
+  const drawingSummary = useMemo(() => {
+    if (!selectedArea?.length) return undefined;
+    const connected = findDrawingComponent(selectedArea, selectedArea[0]!.x, selectedArea[0]!.y);
+    if (connected.length !== selectedArea.length) return { disconnected: true as const };
+    const horizontal = computeRuns(connected, "horizontal");
+    const vertical = computeRuns(connected, "vertical");
+    const measure = (runs: typeof horizontal) => ({
+      total: runs.reduce((sum, run) => sum + run.length, 0),
+      built: runs.filter((run) => run.typeId === "built").reduce((sum, run) => sum + run.length, 0),
+      open: runs.filter((run) => run.typeId === "open").reduce((sum, run) => sum + run.length, 0),
+    });
+    const total = measure([...horizontal, ...vertical]);
+    const outline = findRectangleOutlines(connected).find((item) => {
+      const width = item.maxX - item.minX + 1;
+      const height = item.maxY - item.minY + 1;
+      return connected.length === 2 * width + 2 * height - 4 && connected.every((cell) =>
+        cell.x >= item.minX && cell.x <= item.maxX && cell.y >= item.minY && cell.y <= item.maxY &&
+        cell.regions.length === 1 && isFullRegion(cell.regions[0]!),
+      );
+    });
+    if (!outline) return { disconnected: false as const, total };
+    const sides = [
+      ["צפון", horizontal.filter((run) => run.line === outline.minY)],
+      ["מזרח", vertical.filter((run) => run.line === outline.maxX)],
+      ["דרום", horizontal.filter((run) => run.line === outline.maxY)],
+      ["מערב", vertical.filter((run) => run.line === outline.minX)],
+    ] as const;
+    return { disconnected: false as const, total, sides: sides.map(([name, runs]) => ({ name, ...measure(runs) })) };
+  }, [selectedArea]);
   const cornerKeys = useMemo(() => cornerCellKeys(cellList), [cellList]);
   const diagonalRunLabels = useMemo(() => layoutOverlayRunLabels(draftContext.overlayCells ?? [], cellList), [draftContext.overlayCells, cellList]);
   const rectangleOutlines = useMemo(() => findRectangleOutlines(cellList), [cellList]);
@@ -313,16 +336,16 @@ export function App() {
     setStatus(`השטח נמחק (${changes.length} משבצות)`);
   }, [commitAction, draftContext.annotations, draftContext.overlayCells, selectedArea, updateCells]);
 
-  const copySelectedArea = useCallback(() => {
-    if (!selectedArea?.length) return;
+  const copySelectedArea = useCallback((sourceCells = selectedArea) => {
+    if (!sourceCells?.length) return;
     try {
-      const minX = Math.min(...selectedArea.map((item) => item.x)); const maxX = Math.max(...selectedArea.map((item) => item.x + 1));
-      const minY = Math.min(...selectedArea.map((item) => item.y)); const maxY = Math.max(...selectedArea.map((item) => item.y + 1));
+      const minX = Math.min(...sourceCells.map((item) => item.x)); const maxX = Math.max(...sourceCells.map((item) => item.x + 1));
+      const minY = Math.min(...sourceCells.map((item) => item.y)); const maxY = Math.max(...sourceCells.map((item) => item.y + 1));
       const overlays = (draftContext.overlayCells ?? []).filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY);
       const annotations = (draftContext.annotations ?? []).filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY);
-      localStorage.setItem(CANVAS_CLIPBOARD_KEY, JSON.stringify({ cells: selectedArea, overlayCells: overlays, annotations } satisfies CanvasClipboardData));
+      localStorage.setItem(CANVAS_CLIPBOARD_KEY, JSON.stringify({ cells: sourceCells, overlayCells: overlays, annotations } satisfies CanvasClipboardData));
       setHasCanvasClipboard(true);
-      setStatus(`הועתק שטח עם ${selectedArea.length} משבצות, ${overlays.length} אלכסונים ו-${annotations.length} תוויות. אפשר לעבור לציור אחר ולהדביק.`);
+      setStatus(`הועתק ציור עם ${sourceCells.length} משבצות, ${overlays.length} אלכסונים ו-${annotations.length} תוויות. אפשר לעבור לציור אחר ולהדביק.`);
     } catch { setStatus("העתקת הציור נכשלה בדפדפן הזה."); }
   }, [draftContext.annotations, draftContext.overlayCells, selectedArea]);
 
@@ -812,7 +835,7 @@ export function App() {
     event.preventDefault();
     const bounds = event.currentTarget.getBoundingClientRect();
     const cell = screenToWorld({ x: event.clientX - bounds.left, y: event.clientY - bounds.top }, camera);
-    setCellContextMenu({ cell, left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 72) });
+    setCellContextMenu({ cell, left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 104) });
   };
 
   const applySubdivision = (parts: number, builtParts: number, axis: SplitAxis, position: BuiltPosition) => {
@@ -1074,7 +1097,8 @@ export function App() {
     else if (drag?.kind === "selection") {
       const minX = Math.min(drag.startCell.x, drag.currentCell.x); const maxX = Math.max(drag.startCell.x, drag.currentCell.x);
       const minY = Math.min(drag.startCell.y, drag.currentCell.y); const maxY = Math.max(drag.startCell.y, drag.currentCell.y);
-      const selection = [...cellsRef.current.values()].filter((cell) => cell.x >= minX && cell.x <= maxX && cell.y >= minY && cell.y <= maxY);
+      let selection = [...cellsRef.current.values()].filter((cell) => cell.x >= minX && cell.x <= maxX && cell.y >= minY && cell.y <= maxY);
+      if (minX === maxX && minY === maxY && selection.length === 1) selection = findDrawingComponent(cellsRef.current.values(), minX, minY);
       setSelectedArea(selection); setSelectionPreview(undefined); setTool("quick");
       setStatus(selection.length ? `נבחרו ${selection.length} משבצות. אפשר להעתיק או להעביר אותן.` : "לא נמצאו משבצות בתוך אזור הבחירה.");
     }
@@ -1415,6 +1439,11 @@ export function App() {
     catch (error) { setStatus(error instanceof Error ? error.message : "מחיקת הטיוטה נכשלה"); }
   };
 
+  const contextDrawing = cellContextMenu
+    ? selectedArea?.some((cell) => cell.x === cellContextMenu.cell.x && cell.y === cellContextMenu.cell.y)
+      ? selectedArea
+      : findDrawingComponent(cellList, cellContextMenu.cell.x, cellContextMenu.cell.y)
+    : [];
   if (showLibrary) return <LibraryScreen
     onBack={() => setShowLibrary(false)}
     onRecent={() => void openRecentDrawings()}
@@ -1445,7 +1474,8 @@ export function App() {
                 <ToolbarIconButton icon="diagonal" label="משבצות אלכסוניות" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
                 <ToolbarIconButton icon="text" label="הוסף כתיבה ללוח" aria-pressed={tool === "text" && !commentMode} className={tool === "text" && !commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(false); }} />
                 <ToolbarIconButton icon="feedback" label="הוסף פתק צף לציור" aria-pressed={tool === "text" && commentMode} className={tool === "text" && commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(true); }} />
-                <ToolbarIconButton icon="copy" label="סמן אזור לצורך העתקה או העברה" aria-pressed={tool === "select"} className={tool === "select" ? "selected" : ""} onClick={() => { setTool("select"); setStatus("גררו מסגרת סביב הציור שברצונכם לסמן."); }} />
+                <ToolbarIconButton icon="copy" label="בחר ציור להעתקה או העברה" aria-pressed={tool === "select"} className={tool === "select" ? "selected" : ""} onClick={() => { setTool("select"); setStatus("לחצו על ציור כדי לבחור את כולו, או גררו מסגרת לבחירת שטח."); }} />
+                <ToolbarIconButton icon="numbers" label="ציור לפי תיאור" aria-expanded={showSequenceComposer} className={showSequenceComposer ? "selected" : ""} onClick={() => setShowSequenceComposer((visible) => !visible)} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
@@ -1454,7 +1484,7 @@ export function App() {
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="save" label="שמור בספריה" className="emphasized-icon" onClick={() => void openExplanationDialog()} />
                 <ToolbarIconButton icon="clear" label="נקה לוח" onClick={clearBoard} />
-                {selectedArea && <><ToolbarIconButton icon="copy" label={`העתק שטח (${selectedArea.length} משבצות)`} onClick={copySelectedArea} /><ToolbarIconButton icon="cut" label="העבר שטח ללוח להדבקה במקום אחר" onClick={cutSelectedArea} /><ToolbarIconButton icon="clear" label={`מחק שטח (${selectedArea.length} משבצות)`} className="danger-icon" onClick={deleteSelectedArea} /><ToolbarIconButton icon="close" label="בטל בחירת שטח" onClick={() => setSelectedArea(undefined)} /></>}
+                {selectedArea && <><ToolbarIconButton icon="copy" label={`העתק שטח (${selectedArea.length} משבצות)`} onClick={() => copySelectedArea()} /><ToolbarIconButton icon="cut" label="העבר שטח ללוח להדבקה במקום אחר" onClick={cutSelectedArea} /><ToolbarIconButton icon="clear" label={`מחק שטח (${selectedArea.length} משבצות)`} className="danger-icon" onClick={deleteSelectedArea} /><ToolbarIconButton icon="close" label="בטל בחירת שטח" onClick={() => setSelectedArea(undefined)} /></>}
                 <ToolbarIconButton icon="paste" label="הדבק ציור שהועתק — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
               </div><span className="ribbon-group-title">לוח</span></div>
             </>
@@ -1469,18 +1499,18 @@ export function App() {
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} /></div><span className="ribbon-group-title">גיבוי</span></div>
             </>
           </div>
-          <button type="button" className={`sequence-composer-toggle ${showSequenceComposer ? "active" : ""}`} aria-expanded={showSequenceComposer} onClick={() => setShowSequenceComposer((visible) => !visible)}>ציור לפי תיאור {showSequenceComposer ? "▴" : "▾"}</button>
-          <div hidden={!showSequenceComposer}><SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} /></div>
-          {ENABLE_TEXT_DIAGRAM_EXPERIMENT && <button type="button" onClick={() => setShowTextDiagramExperiment(true)} style={{ alignSelf: "flex-start", margin: "6px 14px 10px", padding: "7px 11px", border: "1px solid #d6e0e7", borderRadius: "7px", background: "#f7f9fa", color: "#425565", font: "inherit", fontSize: ".82rem", cursor: "pointer" }}>ניסוי: ציור מתוך טקסט</button>}
+          <div hidden={!showSequenceComposer}><SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} onOpenTextExperiment={ENABLE_TEXT_DIAGRAM_EXPERIMENT ? () => setShowTextDiagramExperiment(true) : undefined} /></div>
         </div>
 
-        <div className="wall-summary" aria-label="סיכום אורכי הרצפים">
-          <span>אורך כל הכתלים (בנוי ופרוץ): <strong>{formatRunLength(wallSummary.total)}</strong></span>
-          <span>בנוי: <strong>{formatRunLength(wallSummary.built)}</strong></span>
-          <span>פרוץ: <strong>{formatRunLength(wallSummary.open)}</strong></span>
-          <span>רוחב (אופקי): <strong>{formatRunLength(wallSummary.horizontal)}</strong></span>
-          <span>גובה (אנכי): <strong>{formatRunLength(wallSummary.vertical)}</strong></span>
-        </div>
+        {drawingSummary && <div className="wall-summary" aria-label="סיכום הציור הנבחר">
+          {drawingSummary.disconnected ? <span>הבחירה כוללת כמה ציורים נפרדים; בחרו ציור אחד כדי לראות את הסיכום שלו.</span> : <>
+            <strong>{drawingSummary.sides ? "סיכום החצר" : "סיכום הציור"}</strong>
+            <span>היקף {formatRunLength(drawingSummary.total.total)}</span>
+            <span className="summary-built">עומד {formatRunLength(drawingSummary.total.built)}</span>
+            <span className="summary-open">פרוץ {formatRunLength(drawingSummary.total.open)}</span>
+            {drawingSummary.sides?.map((side) => <span className="summary-side" key={side.name}>{side.name} {formatRunLength(side.total)} · <i className="summary-built">{formatRunLength(side.built)} עומד</i> · <i className="summary-open">{formatRunLength(side.open)} פרוץ</i></span>)}
+          </>}
+        </div>}
         <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
           <div className="compass-label compass-north" aria-hidden="true">צפון</div><div className="compass-label compass-south" aria-hidden="true">דרום</div><div className="compass-label compass-east" aria-hidden="true">מזרח</div><div className="compass-label compass-west" aria-hidden="true">מערב</div>
           <div className="canvas-note-anchor">
@@ -1531,6 +1561,7 @@ export function App() {
       {cellContextMenu && <>
         <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />
         <div className="cell-context-menu" role="menu" style={{ left: cellContextMenu.left, top: cellContextMenu.top }}>
+          {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { copySelectedArea(contextDrawing); setCellContextMenu(undefined); }}>{selectedArea?.some((cell) => cell.x === cellContextMenu.cell.x && cell.y === cellContextMenu.cell.y) ? "העתק בחירה" : "העתק ציור זה"}</button>}
           <button type="button" role="menuitem" onClick={() => { setSubdivisionCell(cellContextMenu.cell); setCellContextMenu(undefined); }}>חלוקת משבצת…</button>
         </div>
       </>}

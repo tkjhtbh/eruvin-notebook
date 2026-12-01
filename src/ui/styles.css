@@ -83,6 +83,7 @@ html[data-otzaria-plugin="true"] .topbar, html[data-otzaria-plugin="true"] .tool
 .sequence-composer { padding: 9px 12px 10px; border-top: 1px solid var(--line); background: var(--surface-card); color: var(--ink); }
 .sequence-composer-heading, .sequence-mode, .sequence-line-fields, .sequence-dimensions { display: flex; align-items: center; gap: 8px; }
 .sequence-composer-heading { justify-content: space-between; margin-bottom: 7px; font-size: .82rem; }
+.sequence-text-action { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; background: #f7f9fa; color: #425565; font: inherit; font-size: .72rem; cursor: pointer; white-space: nowrap; }
 .sequence-mode button { padding: 4px 11px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
 .sequence-mode button.active { border-color: var(--accent); background: var(--color-primary-subtle); color: var(--accent); }
 .sequence-line-fields label, .sequence-dimensions label, .sequence-side-fields label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: .75rem; white-space: nowrap; }
@@ -564,10 +565,11 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 
 /* D-078 workspace feedback */
 .document-title { width: min(280px, 24vw); min-height: 2.25em; max-height: 2.25em; padding: 2px 1px; overflow: hidden; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.12; }
-.sequence-composer-toggle { display: block; margin: 5px 14px 8px; padding: 6px 11px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-card); color: var(--ink); font: inherit; font-size: .8rem; cursor: pointer; }
-.sequence-composer-toggle:hover, .sequence-composer-toggle.active { border-color: var(--accent); color: var(--accent); background: var(--color-primary-subtle); }
 .wall-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; margin: 2px 12px 0; padding: 6px 10px; border: 1px solid #e0e6ea; border-radius: 7px; background: #f8fafb; color: #586a78; font-size: .74rem; }
 .wall-summary strong { color: #243b4b; font-variant-numeric: tabular-nums; }
+.wall-summary .summary-built { color: #536579; font-style: normal; font-weight: 700; }
+.wall-summary .summary-open { color: #7b858a; font-style: normal; font-weight: 700; }
+.wall-summary .summary-side { padding-inline-start: 9px; border-inline-start: 1px solid #dbe2e7; white-space: nowrap; }
 .compass-label { position: absolute; z-index: 3; padding: 2px 5px; color: #627481; background: #ffffffcc; border-radius: 4px; font-size: .68rem; pointer-events: none; }
 .compass-north { top: 5px; left: 50%; transform: translateX(-50%); }
 .compass-south { bottom: 5px; left: 50%; transform: translateX(-50%); }

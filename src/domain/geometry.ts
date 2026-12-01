@@ -188,7 +188,16 @@ export function isFullRegion(region: SubCellRegion): boolean {
 export type RunDirection = "horizontal" | "vertical";
 export interface CellRun { typeId: string; line: number; start: number; length: number; }
 
-export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
+function isBuiltRegion(cell: CellRecord | undefined, edge?: "left" | "right" | "top" | "bottom"): boolean {
+  if (!cell) return false;
+  return cell.regions.some((region) => region.typeId === "built" && (!edge || (
+    edge === "left" ? compareFractions(region.xStart, ZERO) === 0 :
+    edge === "right" ? compareFractions(region.xEnd, ONE) === 0 :
+    edge === "top" ? compareFractions(region.yStart, ZERO) === 0 : compareFractions(region.yEnd, ONE) === 0
+  )));
+}
+
+function geometricCornerKeys(cells: Iterable<CellRecord>): Set<string> {
   const all = [...cells];
   const occupied = new Set(all.filter((cell) => cell.regions.length > 0).map((cell) => `${cell.x},${cell.y}`));
   return new Set(all.filter((cell) => {
@@ -200,9 +209,38 @@ export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
     .map((cell) => `${cell.x},${cell.y}`));
 }
 
+/** Built/built turns are the only dark, uncounted corners. */
+export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
+  const all = [...cells];
+  const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
+  return new Set([...geometricCornerKeys(all)].filter((key) => {
+    const [x, y] = key.split(",").map(Number);
+    const cell = byPosition.get(key);
+    if (!isBuiltRegion(cell)) return false;
+    const horizontal = isBuiltRegion(byPosition.get(`${x - 1},${y}`), "right") || isBuiltRegion(byPosition.get(`${x + 1},${y}`), "left");
+    const vertical = isBuiltRegion(byPosition.get(`${x},${y - 1}`), "bottom") || isBuiltRegion(byPosition.get(`${x},${y + 1}`), "top");
+    return horizontal && vertical;
+  }));
+}
+
+function excludedCornerKeys(cells: Iterable<CellRecord>, direction: RunDirection): Set<string> {
+  const all = [...cells];
+  const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
+  const dark = cornerCellKeys(all);
+  return new Set([...geometricCornerKeys(all)].filter((key) => {
+    if (dark.has(key)) return true;
+    const [x, y] = key.split(",").map(Number);
+    const horizontalBuilt = isBuiltRegion(byPosition.get(`${x - 1},${y}`), "right") || isBuiltRegion(byPosition.get(`${x + 1},${y}`), "left");
+    const verticalBuilt = isBuiltRegion(byPosition.get(`${x},${y - 1}`), "bottom") || isBuiltRegion(byPosition.get(`${x},${y + 1}`), "top");
+    // A mixed corner belongs to its built continuation only; when neither side is built, count it horizontally once.
+    const countHorizontally = horizontalBuilt || !verticalBuilt;
+    return direction === "horizontal" ? !countHorizontally : countHorizontally;
+  }));
+}
+
 export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection, options: { includeCorners?: boolean } = {}): CellRun[] {
   const all = [...cells];
-  const corners = options.includeCorners ? new Set<string>() : cornerCellKeys(all);
+  const corners = options.includeCorners ? new Set<string>() : excludedCornerKeys(all, direction);
   const segments = all.filter((cell) => !corners.has(`${cell.x},${cell.y}`)).flatMap((cell) => cell.regions.map((region) => {
     const crossStart = direction === "horizontal" ? cell.y + region.yStart.n / region.yStart.d : cell.x + region.xStart.n / region.xStart.d;
     const crossEnd = direction === "horizontal" ? cell.y + region.yEnd.n / region.yEnd.d : cell.x + region.xEnd.n / region.xEnd.d;
@@ -259,6 +297,27 @@ export function findConnectedComponent(cells: Iterable<CellRecord>, startX: numb
     );
   }
   return component.sort((left, right) => left.y - right.y || left.x - right.x);
+}
+
+/** Returns every occupied cell connected orthogonally to the starting cell, regardless of type. */
+export function findDrawingComponent(cells: Iterable<CellRecord>, startX: number, startY: number): CellRecord[] {
+  const byPosition = new Map<string, CellRecord>();
+  for (const cell of cells) if (cell.regions.length > 0) byPosition.set(`${cell.x},${cell.y}`, cell);
+  if (!byPosition.has(`${startX},${startY}`)) return [];
+  const result: CellRecord[] = [];
+  const visited = new Set<string>();
+  const pending = [{ x: startX, y: startY }];
+  while (pending.length) {
+    const point = pending.pop()!;
+    const key = `${point.x},${point.y}`;
+    if (visited.has(key)) continue;
+    visited.add(key);
+    const cell = byPosition.get(key);
+    if (!cell) continue;
+    result.push(cell);
+    pending.push({ x: point.x - 1, y: point.y }, { x: point.x + 1, y: point.y }, { x: point.x, y: point.y - 1 }, { x: point.x, y: point.y + 1 });
+  }
+  return result.sort((left, right) => left.y - right.y || left.x - right.x);
 }
 
 export function spansTwoDimensions(cells: readonly CellRecord[]): boolean {
@@ -353,7 +412,7 @@ export function summarizeLine(cells: Iterable<CellRecord>, bounds: RectangleBoun
   const line = horizontal ? bounds.minY : bounds.minX;
   const map = new Map<number, string>();
   const all = [...cells];
-  const corners = cornerCellKeys(all);
+  const corners = excludedCornerKeys(all, horizontal ? "horizontal" : "vertical");
   for (const cell of all) {
     if ((horizontal ? cell.y : cell.x) !== line || cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!)) continue;
     if (corners.has(`${cell.x},${cell.y}`)) continue;

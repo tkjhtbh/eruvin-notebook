@@ -5,7 +5,7 @@ import { buildCourtyardCells } from "../domain/sequenceCourtyard";
 import type { CellRecord } from "../domain/model";
 
 type Mode = "line" | "courtyard";
-interface Props { onChange: (cells: CellRecord[]) => void; onFinish: () => void; }
+interface Props { onChange: (cells: CellRecord[]) => void; onFinish: () => void; onOpenTextExperiment?: () => void; }
 
 function parseDimension(value: string): number | undefined {
   const n = Number(value);
@@ -15,7 +15,7 @@ function formatAmount(n: number, d: number): string {
   return n % d === 0 ? String(n / d) : String(Number((n / d).toFixed(3)));
 }
 
-export function SequenceComposer({ onChange, onFinish }: Props) {
+export function SequenceComposer({ onChange, onFinish, onOpenTextExperiment }: Props) {
   const [mode, setMode] = useState<Mode>("line");
   const [length, setLength] = useState("25");
   const [width, setWidth] = useState("25");
@@ -65,7 +65,7 @@ export function SequenceComposer({ onChange, onFinish }: Props) {
     <div className="sequence-composer-heading"><strong>ציור לפי תיאור</strong><div className="sequence-mode" role="group" aria-label="סוג הציור">
       <button type="button" aria-pressed={mode === "line"} className={mode === "line" ? "active" : ""} onClick={() => setModeAndRefresh("line")}>רוח אחת</button>
       <button type="button" aria-pressed={mode === "courtyard"} className={mode === "courtyard" ? "active" : ""} onClick={() => setModeAndRefresh("courtyard")}>חצר</button>
-    </div></div>
+    </div>{onOpenTextExperiment && <button type="button" className="sequence-text-action" onClick={onOpenTextExperiment}>ציור מתוך טקסט</button>}</div>
     {mode === "line" ? <div className="sequence-line-fields">
       <label>אורך כולל<input type="number" min="1" step="1" value={length} onChange={(e) => { setLength(e.target.value); updateLine(line, e.target.value); }} aria-label="אורך כולל בקוביות" /><span>קוביות</span></label>
       <label className="sequence-main-input">רצף<input value={line} onChange={(e) => updateLine(e.target.value, length)} placeholder="עומד 5, פרוץ 3, עומד 2" aria-label="רצף לבנייה" /></label>
