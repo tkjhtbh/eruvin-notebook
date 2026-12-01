@@ -10,19 +10,6 @@ interface Props {
   variant?: "floating" | "inline" | "toolbar";
 }
 
-function downloadMarkdown(content: string): void {
-  const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `משוב-מחברת-עירובין-${new Date().toISOString().slice(0, 10)}.md`;
-  anchor.hidden = true;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 function contextLines(context: FeedbackContext): string[] {
   return [context.location, context.targetLabel, context.targetId ? `מזהה פריט: ${context.targetId}` : undefined, context.details]
     .filter((line): line is string => Boolean(line?.trim()));
@@ -31,8 +18,10 @@ function contextLines(context: FeedbackContext): string[] {
 function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClose: () => void }) {
   const [notes, setNotes] = useState<FeedbackNote[]>([]);
   const [content, setContent] = useState("");
+  const [editingNote, setEditingNote] = useState<FeedbackNote>();
   const [status, setStatus] = useState("טוען הערות שמורות…");
   const [error, setError] = useState("");
+  const [copyFallback, setCopyFallback] = useState("");
   const [busy, setBusy] = useState(false);
 
   const refresh = async () => {
@@ -52,9 +41,10 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
     if (!content.trim()) return;
     setBusy(true); setError("");
     try {
-      await saveFeedbackNote(context, content);
+      await saveFeedbackNote(editingNote?.context ?? context, content, editingNote);
       setContent("");
-      setStatus("ההערה נשמרה במכשיר הזה בלבד.");
+      setEditingNote(undefined);
+      setStatus(editingNote ? "ההערה עודכנה." : "ההערה נשמרה במכשיר הזה בלבד.");
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "שמירת ההערה נכשלה.");
@@ -67,16 +57,18 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
     catch (cause) { setError(cause instanceof Error ? cause.message : "מחיקת ההערה נכשלה."); }
   };
 
-  const exportAll = () => downloadMarkdown(buildFeedbackMarkdown(notes));
+  const edit = (note: FeedbackNote) => { setEditingNote(note); setContent(note.content); setError(""); setStatus("עריכת הערה קיימת"); };
+
   const copyAll = async () => {
     const markdown = buildFeedbackMarkdown(notes);
+    setCopyFallback("");
     try {
       if (!navigator.clipboard?.writeText) throw new Error("העתקה אינה זמינה בסביבה הזאת.");
       await navigator.clipboard.writeText(markdown);
       setStatus("כל ההערות הועתקו. אפשר להדביק אותן בהודעה ל-AI.");
     } catch {
-      exportAll();
-      setStatus("העתקה נחסמה; הורדתי קובץ Markdown שאפשר לצרף להודעה ל-AI.");
+      setCopyFallback(markdown);
+      setStatus("ההעתקה נחסמה בדפדפן. אפשר לסמן את ההערות ולהעתיק אותן ידנית.");
     }
   };
 
@@ -87,9 +79,9 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
       {contextLines(context).map((line, index) => <span key={`${index}-${line}`}>{line}</span>)}
     </div>
     <form onSubmit={(event) => void submit(event)}>
-      <label className="feedback-input-label" htmlFor="feedback-note-content">מה תרצה לשנות או לבדוק כאן?</label>
+      <label className="feedback-input-label" htmlFor="feedback-note-content">{editingNote ? "עריכת הערת מפתח" : "מה תרצה לשנות או לבדוק כאן?"}</label>
       <textarea id="feedback-note-content" autoFocus rows={4} maxLength={10000} value={content} onChange={(event) => setContent(event.target.value)} placeholder="כתוב הערה חופשית. היא תישמר במכשיר ולא תישלח אוטומטית." />
-      <div className="feedback-form-footer"><span>{content.length}/10,000</span><button type="submit" className="primary-button" disabled={busy || !content.trim()}>{busy ? "שומר…" : "שמור הערה"}</button></div>
+      <div className="feedback-form-footer"><span>{content.length}/10,000</span><button type="submit" className="primary-button" disabled={busy || !content.trim()}>{busy ? "שומר…" : editingNote ? "עדכן הערה" : "שמור הערה"}</button>{editingNote && <button type="button" className="text-button" onClick={() => { setEditingNote(undefined); setContent(""); setStatus(""); }}>ביטול עריכה</button>}</div>
     </form>
     <section className="feedback-saved-list" aria-label="הערות שנשמרו">
       <div className="feedback-list-heading"><strong>ההערות שנאספו</strong><span>{notes.length}</span></div>
@@ -97,11 +89,13 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
       {error && <p role="alert" className="form-error">{error}</p>}
       {notes.length === 0 ? <p className="feedback-empty">עדיין לא נשמרו הערות.</p> : <ul>{notes.map((note) => <li key={note.id}>
         <div className="feedback-note-content"><strong>{contextLines(note.context).join(" · ")}</strong><time dateTime={note.createdAt}>{new Date(note.createdAt).toLocaleString("he-IL")}</time><p>{note.content}</p></div>
-        <button type="button" className="text-button danger-text" onClick={() => void remove(note)}>מחק</button>
+        <div className="feedback-note-actions"><button type="button" className="text-button" onClick={() => edit(note)}>ערוך</button><button type="button" className="text-button danger-text" onClick={() => void remove(note)}>מחק</button></div>
       </li>)}</ul>}
     </section>
-    <p className="feedback-privacy-note">ההערות נשארות מקומיות גם ללא אינטרנט. הן אינן חלק מגיבוי הציורים; מעבירים אותן רק בלחיצה על העתקה או הורדה.</p>
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void copyAll()} disabled={notes.length === 0}>העתק הכול ל-AI</button><button type="button" className="secondary-button" onClick={exportAll} disabled={notes.length === 0}>הורד קובץ Markdown</button><button type="button" className="secondary-button" onClick={onClose}>סגור</button></div>
+    {copyFallback && <label className="feedback-copy-fallback">הערות להעתקה ידנית<textarea readOnly rows={8} value={copyFallback} onFocus={(event) => event.currentTarget.select()} /></label>}
+    <p className="feedback-privacy-note">ההערות נשארות מקומיות גם ללא אינטרנט. הן מועתקות רק בלחיצה מפורשת על „העתק הערות”.</p>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void copyAll()} disabled={notes.length === 0}>העתק הערות</button></div>
+    <p className="feedback-contact-note">אשמח אם תעתיקו את הערותיכם ותשלחו למייל <a href="mailto:3124498@gmail.com">3124498@gmail.com</a>. נא לכתוב באופן ברור, כיון שהערות שיתקבלו יועברו כמות שהן ל-AI לתיקון.</p>
   </section></div>;
 }
 

@@ -22,12 +22,14 @@ export async function listFeedbackNotes(): Promise<FeedbackNote[]> {
   } finally { database.close(); }
 }
 
-export async function saveFeedbackNote(context: FeedbackContext, content: string): Promise<FeedbackNote> {
-  const note: FeedbackNote = { id: `feedback-${crypto.randomUUID()}`, context: { ...context }, content: content.trim(), createdAt: new Date().toISOString() };
+export async function saveFeedbackNote(context: FeedbackContext, content: string, existing?: FeedbackNote): Promise<FeedbackNote> {
+  const note: FeedbackNote = existing
+    ? { ...existing, context: { ...context }, content: content.trim() }
+    : { id: `feedback-${crypto.randomUUID()}`, context: { ...context }, content: content.trim(), createdAt: new Date().toISOString() };
   const database = await openNotebookDatabase();
   try {
     const transaction = database.transaction(STORE_NAME, "readwrite");
-    transaction.objectStore(STORE_NAME).add(note);
+    transaction.objectStore(STORE_NAME).put(note);
     await waitForTransaction(transaction);
     return note;
   } finally { database.close(); }

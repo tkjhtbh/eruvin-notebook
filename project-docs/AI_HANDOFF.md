@@ -1,5 +1,9 @@
 # העברת פרויקט ל-AI הבא
 
+## המצב העדכני ביותר — D-078, 2 בדצמבר 2026
+
+סבב 18 הערות המשתמש הושלם בקומיט `Implement D-078 usability feedback`; קרא תחילה את D-078 בראש `PROGRESS.md` וב-`docs/DECISIONS_LOG_HE.md`. הקישור לבדיקה הוא `http://localhost:5173/` (HTTP 200), ושרת Vite פעיל ב-Windows. TypeScript ובניית דפדפן עברו; בדיקות אוטומטיות ומגע פיזי לא הורצו/נבדקו. יש לאסוף משוב משתמש ולתקן נקודתית. אין לארוז Otzaria ללא בקשה. פרטי היישום/קבצים ב-PROGRESS, והמשאלות ב-`docs/USER_WISHES_HE.md`.
+
 ## אריזה מאושרת — D-076 (24 בנובמבר 2026)
 
 המשתמש ביקש במפורש לארוז את השינוי לאוצריא. הושלמה החבילה `releases/eruvin-notebook-0.1.6.otzplugin` (246,888 בתים, 8 קבצים, manifest 0.1.6); אומתו ה-entrypoint, האייקון וה-JS הראשי. חבילת 0.1.5 נשמרה; 0.1.6 לא הותקנה. `npm` לא זמין ב-PowerShell ולכן build והרצת TypeScript נעשו ישירות דרך `node_modules`. למדנו ש-`pack-plugin` מתוך root נכשל כי אין שם `manifest.json`; צריך `pack-plugin dist --force --output releases/<name>.otzplugin`. פרטים ותוצאות ב-D-076 בראש `PROGRESS.md`. אין לארוז שוב בלי בקשה.

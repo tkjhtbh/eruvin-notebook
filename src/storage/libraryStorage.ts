@@ -29,6 +29,8 @@ export interface ExplanationInput {
   personalNote: string;
 }
 
+export interface ExplanationDetailsInput { title: string; source: string; tags: string[]; content: string; personalNote: string }
+
 export type SaveExplanationResult =
   | { kind: "saved"; explanation: DiagramExplanation; geometry: DiagramGeometry }
   | { kind: "duplicate"; geometry: DiagramGeometry };
@@ -71,7 +73,7 @@ async function fingerprintDiagram(cells: CellRecord[], version: number, extras: 
   const normalized = normalizeDiagramData(cells, extras);
   if (!normalized) return undefined;
   const normalizedOverlays = normalized.overlayCells.map(({ id: _id, x, y, angle, typeId }) => ({ x, y, angle: Number(angle.toFixed(6)), typeId })).sort((a, b) => a.y - b.y || a.x - b.x || a.angle - b.angle || a.typeId.localeCompare(b.typeId));
-  const normalizedAnnotations = normalized.annotations.map(({ id: _id, x, y, text, fontSize, bold, italic, underline, color }) => ({ x, y, text, fontSize, bold, italic, underline, color })).sort((a, b) => a.y - b.y || a.x - b.x || a.text.localeCompare(b.text));
+  const normalizedAnnotations = normalized.annotations.map(({ id: _id, x, y, text, fontSize, bold, italic, underline, color, isComment }) => ({ x, y, text, fontSize, bold, italic, underline, color, ...(isComment ? { isComment: true } : {}) })).sort((a, b) => a.y - b.y || a.x - b.x || a.text.localeCompare(b.text));
   const serialized = JSON.stringify({ v: version, cells: normalized.cells, overlayCells: normalizedOverlays, annotations: normalizedAnnotations });
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -93,6 +95,34 @@ export async function loadLibrary(): Promise<LibraryData> {
   } finally {
     database.close();
   }
+}
+
+export async function updateExplanationDetails(explanationId: string, input: ExplanationDetailsInput): Promise<DiagramExplanation> {
+  if (!input.title.trim()) throw new Error("צריך לתת שם להסבר.");
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction([EXPLANATIONS, NOTES], "readwrite");
+    const explanations = transaction.objectStore(EXPLANATIONS); const notes = transaction.objectStore(NOTES);
+    const existing = await requestResult(explanations.get(explanationId) as IDBRequest<DiagramExplanation | undefined>);
+    if (!existing) throw new Error("הפרטים נערכו במקום אחר או שהציור נמחק.");
+    const now = new Date().toISOString();
+    const explanation: DiagramExplanation = {
+      ...existing,
+      title: input.title.trim(), source: input.source.trim(),
+      ...(input.source.trim() !== existing.source ? { sourceReference: undefined } : {}),
+      tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],
+      content: input.content.trim(), updatedAt: now,
+    };
+    if (explanation.sourceReference === undefined) delete explanation.sourceReference;
+    explanations.put(explanation);
+    const currentNotes = await requestResult(notes.getAll() as IDBRequest<PersonalNote[]>);
+    const currentNote = currentNotes.find((note) => note.explanationId === explanationId);
+    if (input.personalNote.trim()) {
+      notes.put({ id: currentNote?.id ?? crypto.randomUUID(), explanationId, content: input.personalNote.trim(), createdAt: currentNote?.createdAt ?? now, updatedAt: now } satisfies PersonalNote);
+    } else if (currentNote) notes.delete(currentNote.id);
+    await transactionResult(transaction);
+    return explanation;
+  } finally { database.close(); }
 }
 
 export async function addCustomTag(titleInput: string): Promise<DiagramTag> {

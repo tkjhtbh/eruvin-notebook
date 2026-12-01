@@ -38,19 +38,36 @@ import { isOtzariaHost, loadOtzariaBackup, saveOtzariaBackup } from "../otzaria/
 
 const LazyTextDiagramPanel = lazy(() => import("../features/text-diagram-experiment/TextDiagramPanel").then((module) => ({ default: module.TextDiagramPanel })));
 
-type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text";
+type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text" | "paste" | "select";
 type Drag =
   | { kind: "paint"; target: CellValue; lastCell: Point; startCell: Point; startPoint: Point; lastPoint: Point; direction?: DragDirection; changes: Map<string, CellChange> }
   | { kind: "courtyard"; startCell: Point; currentCell: Point }
   | { kind: "diagonal"; start: Point; current: Point; typeId: string }
   | { kind: "overlayMove"; ids: Set<string>; startWorld: Point; currentOverlayCells: OverlayCell[]; layersBefore: CanvasLayerState; moved: boolean }
   | { kind: "textMove"; annotation: CanvasText; currentAnnotation: CanvasText; startWorld: Point; startPoint: Point; moved: boolean; layersBefore: CanvasLayerState }
+  | { kind: "selection"; startCell: Point; currentCell: Point }
   | { kind: "pan"; start: Point; offset: Point };
 
 const DEFAULT_CELL_SIZE = 32;
 const MIN_CELL_SIZE = 16;
 const MAX_CELL_SIZE = 64;
 const CELL_SIZE_STEP = 4;
+const CANVAS_CLIPBOARD_KEY = "eruvin-notebook.canvas-clipboard.v1";
+
+interface CanvasClipboardData { cells: CellRecord[]; overlayCells: OverlayCell[]; annotations: CanvasText[] }
+
+function readCanvasClipboard(): CanvasClipboardData | undefined {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(CANVAS_CLIPBOARD_KEY) ?? "null");
+    if (!value || typeof value !== "object" || !Array.isArray((value as { cells?: unknown }).cells)) return undefined;
+    const data = value as Partial<CanvasClipboardData>;
+    const cells = data.cells!;
+    if (!cells.every((cell) => !!cell && typeof cell === "object" && Number.isInteger(cell.x) && Number.isInteger(cell.y) && Array.isArray(cell.regions))) return undefined;
+    if (data.overlayCells !== undefined && !Array.isArray(data.overlayCells)) return undefined;
+    if (data.annotations !== undefined && !Array.isArray(data.annotations)) return undefined;
+    return { cells, overlayCells: data.overlayCells ?? [], annotations: data.annotations ?? [] };
+  } catch { return undefined; }
+}
 
 function typeAtCell(cell: CellRecord | undefined): CellValue {
   const region = cell?.regions.length === 1 ? cell.regions[0] : undefined;
@@ -150,8 +167,6 @@ export function App() {
   const viewportRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<Drag | null>(null);
   const spaceRef = useRef(false);
-  const activeTouchPointsRef = useRef(new Map<number, Point>());
-  const pinchRef = useRef<{ distance: number; size: number; worldAnchor: Point } | null>(null);
   const cellsRef = useRef(new Map<string, CellRecord>());
   const historyRef = useRef<HistoryState>(EMPTY_HISTORY);
   const sequenceSessionRef = useRef<{ before: Map<string, CellRecord>; base: Map<string, CellRecord>; origin: Point } | null>(null);
@@ -167,9 +182,12 @@ export function App() {
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
   const [selectedArea, setSelectedArea] = useState<CellRecord[] | undefined>();
+  const [selectionPreview, setSelectionPreview] = useState<{ startCell: Point; currentCell: Point }>();
+  const [hasCanvasClipboard, setHasCanvasClipboard] = useState(() => Boolean(readCanvasClipboard()));
   const [courtyardBounds, setCourtyardBounds] = useState<{ startCell: Point; currentCell: Point }>();
   const [diagonalPreview, setDiagonalPreview] = useState<OverlayCell[]>([]);
   const [textDialog, setTextDialog] = useState<{ annotation: CanvasText; isNew: boolean }>();
+  const [hoveredTextId, setHoveredTextId] = useState<string>();
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -189,7 +207,9 @@ export function App() {
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
   const [duplicateGeometry, setDuplicateGeometry] = useState<DiagramGeometry>();
   const [tool, setTool] = useState<Tool>("quick");
+  const [commentMode, setCommentMode] = useState(false);
   const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
+  const [showSequenceComposer, setShowSequenceComposer] = useState(false);
   const [showRunNumbers, setShowRunNumbers] = useState(true);
   const [showTextDiagramExperiment, setShowTextDiagramExperiment] = useState(false);
   const [showRecentDrafts, setShowRecentDrafts] = useState(false);
@@ -211,6 +231,12 @@ export function App() {
   const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
   const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns), [horizontalRuns, verticalRuns]);
+  const wallSummary = useMemo(() => {
+    const allRuns = [...horizontalRuns, ...verticalRuns];
+    const built = allRuns.filter((run) => run.typeId === "built").reduce((sum, run) => sum + run.length, 0);
+    const open = allRuns.filter((run) => run.typeId === "open").reduce((sum, run) => sum + run.length, 0);
+    return { horizontal: horizontalRuns.reduce((sum, run) => sum + run.length, 0), vertical: verticalRuns.reduce((sum, run) => sum + run.length, 0), built, open, total: built + open };
+  }, [horizontalRuns, verticalRuns]);
   const cornerKeys = useMemo(() => cornerCellKeys(cellList), [cellList]);
   const diagonalRunLabels = useMemo(() => layoutOverlayRunLabels(draftContext.overlayCells ?? [], cellList), [draftContext.overlayCells, cellList]);
   const rectangleOutlines = useMemo(() => findRectangleOutlines(cellList), [cellList]);
@@ -221,14 +247,18 @@ export function App() {
       ...(draftContext.annotations ?? []).map(({ x, y }) => ({ x: Math.floor(x), y: Math.floor(y) })),
     ];
     const viewWidth = canvasSize.width / cellSize; const viewHeight = canvasSize.height / cellSize;
-    if (!points.length) return { minX: -20, maxX: 20, minY: -20, maxY: 20,
-      x: Math.max(-20, Math.min(20, -offset.x / cellSize)), y: Math.max(-20, Math.min(20, -offset.y / cellSize)) };
+    if (!points.length) {
+      const centerX = -offset.x / cellSize; const centerY = -offset.y / cellSize;
+      const halfWidth = Math.max(20, viewWidth / 2); const halfHeight = Math.max(20, viewHeight / 2);
+      return { minX: centerX - halfWidth, maxX: centerX + halfWidth, minY: centerY - halfHeight, maxY: centerY + halfHeight, x: centerX, y: centerY };
+    }
     const minCellX = Math.min(...points.map((point) => point.x)); const maxCellX = Math.max(...points.map((point) => point.x));
     const minCellY = Math.min(...points.map((point) => point.y)); const maxCellY = Math.max(...points.map((point) => point.y));
     const edgeX1 = minCellX - 2; const edgeX2 = maxCellX + 1 - viewWidth + 2;
     const edgeY1 = minCellY - 2; const edgeY2 = maxCellY + 1 - viewHeight + 2;
-    const minX = Math.min(edgeX1, edgeX2); const maxX = Math.max(edgeX1, edgeX2);
-    const minY = Math.min(edgeY1, edgeY2); const maxY = Math.max(edgeY1, edgeY2);
+    const centerX = -offset.x / cellSize; const centerY = -offset.y / cellSize;
+    const minX = Math.min(edgeX1, edgeX2, centerX - viewWidth / 2 - 20); const maxX = Math.max(edgeX1, edgeX2, centerX + viewWidth / 2 + 20);
+    const minY = Math.min(edgeY1, edgeY2, centerY - viewHeight / 2 - 20); const maxY = Math.max(edgeY1, edgeY2, centerY + viewHeight / 2 + 20);
     return { minX, maxX, minY, maxY, x: Math.max(minX, Math.min(maxX, -offset.x / cellSize)), y: Math.max(minY, Math.min(maxY, -offset.y / cellSize)) };
   }, [canvasSize.height, canvasSize.width, cellList, cellSize, draftContext.annotations, draftContext.overlayCells, offset.x, offset.y]);
 
@@ -266,13 +296,42 @@ export function App() {
       changes.push({ key, before });
       next.delete(key);
     }
-    if (changes.length > 0) {
+    const minX = Math.min(...selectedArea.map((item) => item.x)); const maxX = Math.max(...selectedArea.map((item) => item.x + 1));
+    const minY = Math.min(...selectedArea.map((item) => item.y)); const maxY = Math.max(...selectedArea.map((item) => item.y + 1));
+    const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    const layersAfter = {
+      overlayCells: layersBefore.overlayCells.filter((item) => item.x < minX || item.x > maxX || item.y < minY || item.y > maxY),
+      annotations: layersBefore.annotations.filter((item) => item.x < minX || item.x > maxX || item.y < minY || item.y > maxY),
+    };
+    const layersChanged = layersBefore.overlayCells.length !== layersAfter.overlayCells.length || layersBefore.annotations.length !== layersAfter.annotations.length;
+    if (changes.length > 0 || layersChanged) {
       updateCells(next);
-      commitAction("מחיקת שטח", changes);
+      if (layersChanged) setDraftContext((current) => ({ ...current, ...layersAfter }));
+      commitAction("מחיקת שטח", changes, layersChanged ? { before: layersBefore, after: layersAfter } : undefined);
     }
     setSelectedArea(undefined);
     setStatus(`השטח נמחק (${changes.length} משבצות)`);
-  }, [commitAction, selectedArea, updateCells]);
+  }, [commitAction, draftContext.annotations, draftContext.overlayCells, selectedArea, updateCells]);
+
+  const copySelectedArea = useCallback(() => {
+    if (!selectedArea?.length) return;
+    try {
+      const minX = Math.min(...selectedArea.map((item) => item.x)); const maxX = Math.max(...selectedArea.map((item) => item.x + 1));
+      const minY = Math.min(...selectedArea.map((item) => item.y)); const maxY = Math.max(...selectedArea.map((item) => item.y + 1));
+      const overlays = (draftContext.overlayCells ?? []).filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY);
+      const annotations = (draftContext.annotations ?? []).filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY);
+      localStorage.setItem(CANVAS_CLIPBOARD_KEY, JSON.stringify({ cells: selectedArea, overlayCells: overlays, annotations } satisfies CanvasClipboardData));
+      setHasCanvasClipboard(true);
+      setStatus(`הועתק שטח עם ${selectedArea.length} משבצות, ${overlays.length} אלכסונים ו-${annotations.length} תוויות. אפשר לעבור לציור אחר ולהדביק.`);
+    } catch { setStatus("העתקת הציור נכשלה בדפדפן הזה."); }
+  }, [draftContext.annotations, draftContext.overlayCells, selectedArea]);
+
+  const cutSelectedArea = useCallback(() => {
+    if (!selectedArea?.length) return;
+    copySelectedArea();
+    deleteSelectedArea();
+    setStatus("השטח הועבר ללוח המקומי. בחרו מקום והדביקו אותו.");
+  }, [copySelectedArea, deleteSelectedArea, selectedArea]);
 
   useEffect(() => {
     let active = true;
@@ -433,6 +492,9 @@ export function App() {
       const target = event.target;
       if (isTextEntryTarget(target)) return;
       const key = event.key.toLowerCase();
+      if ((event.ctrlKey || event.metaKey) && key === "c" && selectedArea) { event.preventDefault(); copySelectedArea(); return; }
+      if ((event.ctrlKey || event.metaKey) && key === "x" && selectedArea) { event.preventDefault(); cutSelectedArea(); return; }
+      if ((event.ctrlKey || event.metaKey) && key === "v" && hasCanvasClipboard) { event.preventDefault(); setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); return; }
       if ((event.ctrlKey || event.metaKey) && key === "z") {
         event.preventDefault();
         applyHistory(event.shiftKey ? "redo" : "undo");
@@ -471,7 +533,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, deleteSelectedArea, selectedArea, showLibrary]);
+  }, [applyHistory, copySelectedArea, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, showLibrary]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -554,6 +616,15 @@ export function App() {
       context.fillStyle = annotation.color; context.textAlign = "left"; context.textBaseline = "top";
       const lines = annotation.text.split("\n");
       const lineHeight = annotation.fontSize * cellSize / DEFAULT_CELL_SIZE * 1.25;
+      const textWidth = Math.max(0, ...lines.map((line) => context.measureText(line).width));
+      if (annotation.isComment) {
+        context.fillStyle = "#fff4bd"; context.strokeStyle = "#d5b74b"; context.lineWidth = Math.max(1, cellSize / 48);
+        context.beginPath(); context.roundRect(x - 7, y - 6, textWidth + 14, lines.length * lineHeight + 12, Math.max(3, cellSize / 10)); context.fill(); context.stroke();
+      } else if (annotation.id === hoveredTextId && tool === "text") {
+        context.fillStyle = "rgba(255, 193, 7, .2)"; context.fillRect(x - 5, y - 5, textWidth + 10, lines.length * lineHeight + 10);
+        context.strokeStyle = "#d39b2a"; context.lineWidth = Math.max(1, cellSize / 48); context.strokeRect(x - 5, y - 5, textWidth + 10, lines.length * lineHeight + 10);
+      }
+      context.fillStyle = annotation.color;
       lines.forEach((line, index) => {
         const lineY = y + index * lineHeight;
         context.fillText(line, x, lineY);
@@ -570,6 +641,14 @@ export function App() {
       context.strokeStyle = "#a66a00";
       context.lineWidth = 2;
       context.strokeRect(left + 2, top + 2, cellSize - 4, cellSize - 4);
+    }
+
+    if (selectionPreview) {
+      const minX = Math.min(selectionPreview.startCell.x, selectionPreview.currentCell.x); const maxX = Math.max(selectionPreview.startCell.x, selectionPreview.currentCell.x);
+      const minY = Math.min(selectionPreview.startCell.y, selectionPreview.currentCell.y); const maxY = Math.max(selectionPreview.startCell.y, selectionPreview.currentCell.y);
+      const left = minX * cellSize + offset.x; const top = minY * cellSize + offset.y;
+      context.fillStyle = "rgba(49, 91, 120, .1)"; context.fillRect(left, top, (maxX - minX + 1) * cellSize, (maxY - minY + 1) * cellSize);
+      context.strokeStyle = "#315b78"; context.lineWidth = 2; context.setLineDash([6, 4]); context.strokeRect(left, top, (maxX - minX + 1) * cellSize, (maxY - minY + 1) * cellSize); context.setLineDash([]);
     }
 
     if (courtyardBounds) {
@@ -610,7 +689,7 @@ export function App() {
       drawDimensionLine(context, left, top - edge, right, top - edge, `רוחב ${outline.width}`, (left + right) / 2, top - edge);
       drawDimensionLine(context, left - edge, top, left - edge, bottom, `אורך ${outline.height}`, left - edge, (top + bottom) / 2);
     }
-  }, [canvasSize, cellSize, cells, cornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, offset, rectangleOutlines, runLabels, selectedArea, showRunNumbers]);
+  }, [canvasSize, cellSize, cells, cornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -800,20 +879,7 @@ export function App() {
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!loaded) return;
     const point = localPoint(event);
-    if (event.pointerType === "touch") {
-      event.currentTarget.setPointerCapture(event.pointerId);
-      activeTouchPointsRef.current.set(event.pointerId, point);
-      if (activeTouchPointsRef.current.size === 1) {
-        dragRef.current = { kind: "pan", start: point, offset };
-      } else {
-        const points = [...activeTouchPointsRef.current.values()];
-        const middle = { x: (points[0]!.x + points[1]!.x) / 2, y: (points[0]!.y + points[1]!.y) / 2 };
-        pinchRef.current = { distance: Math.max(1, Math.hypot(points[0]!.x - points[1]!.x, points[0]!.y - points[1]!.y)), size: cellSize, worldAnchor: { x: (middle.x - offset.x) / cellSize, y: (middle.y - offset.y) / cellSize } };
-        dragRef.current = null;
-      }
-      event.preventDefault();
-      return;
-    }
+    if (event.pointerType === "touch") { event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }
     if (event.button === 1 || spaceRef.current) {
       dragRef.current = { kind: "pan", start: point, offset };
       event.currentTarget.setPointerCapture(event.pointerId);
@@ -823,6 +889,41 @@ export function App() {
     }
     if (event.button !== 0) return;
     const worldPoint = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
+    if (tool === "select") {
+      const cell = screenToWorld(point, camera);
+      dragRef.current = { kind: "selection", startCell: cell, currentCell: cell };
+      setSelectionPreview({ startCell: cell, currentCell: cell }); event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
+    }
+    if (tool === "paste") {
+      const copied = readCanvasClipboard();
+      if (!copied?.cells.length) { setHasCanvasClipboard(false); setTool("quick"); setStatus("אין ציור זמין להדבקה."); return; }
+      const anchor = screenToWorld(point, camera);
+      const minX = Math.min(...copied.cells.map((cell) => cell.x)); const minY = Math.min(...copied.cells.map((cell) => cell.y));
+      const dx = anchor.x - minX; const dy = anchor.y - minY;
+      const next = new Map(cellsRef.current); const changes: CellChange[] = [];
+      for (const source of copied.cells) {
+        const after = { ...source, x: source.x + dx, y: source.y + dy };
+        const key = cellKey(after); const before = next.get(key);
+        if (JSON.stringify(before) === JSON.stringify(after)) continue;
+        changes.push({ key, before, after }); next.set(key, after);
+      }
+      const strokeIds = new Map<string, string>();
+      const pastedOverlays = copied.overlayCells.map((item) => {
+        const strokeId = item.strokeId ? (strokeIds.get(item.strokeId) ?? crypto.randomUUID()) : undefined;
+        if (item.strokeId && strokeId) strokeIds.set(item.strokeId, strokeId);
+        return { ...item, id: crypto.randomUUID(), ...(strokeId ? { strokeId } : {}), x: item.x + dx, y: item.y + dy };
+      });
+      const pastedAnnotations = copied.annotations.map((item) => ({ ...item, id: crypto.randomUUID(), x: item.x + dx, y: item.y + dy }));
+      const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+      const layersAfter = { overlayCells: [...layersBefore.overlayCells, ...pastedOverlays], annotations: [...layersBefore.annotations, ...pastedAnnotations] };
+      const layersChanged = pastedOverlays.length > 0 || pastedAnnotations.length > 0;
+      if (changes.length) updateCells(next);
+      if (layersChanged) setDraftContext((current) => ({ ...current, ...layersAfter }));
+      if (changes.length || layersChanged) commitAction("הדבקת ציור", changes, layersChanged ? { before: layersBefore, after: layersAfter } : undefined);
+      setSelectedArea(undefined); setTool("quick");
+      setStatus(`הציור הודבק (${changes.length} משבצות, ${pastedOverlays.length} אלכסונים ו-${pastedAnnotations.length} תוויות).`);
+      event.preventDefault(); return;
+    }
     if (tool === "diagonal") {
       const stroke = overlayStrokeAtPoint(draftContext.overlayCells ?? [], worldPoint);
       if (stroke.length > 0) {
@@ -847,7 +948,7 @@ export function App() {
         dragRef.current = { kind: "textMove", annotation: existing, currentAnnotation: existing, startWorld: worldPoint, startPoint: point, moved: false, layersBefore: { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] } };
         event.currentTarget.setPointerCapture(event.pointerId);
       } else {
-        const annotation: CanvasText = { id: crypto.randomUUID(), x: worldPoint.x, y: worldPoint.y, text: "", fontSize: 16, bold: false, italic: false, underline: false, color: "#263544" };
+        const annotation: CanvasText = { id: crypto.randomUUID(), x: worldPoint.x, y: worldPoint.y, text: "", fontSize: 16, bold: false, italic: false, underline: false, color: "#263544", ...(commentMode ? { isComment: true } : {}) };
         setTextDialog({ annotation, isNew: true });
       }
       event.preventDefault();
@@ -901,28 +1002,15 @@ export function App() {
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
-    if (event.pointerType === "touch" && activeTouchPointsRef.current.has(event.pointerId)) {
-      const point = localPoint(event);
-      activeTouchPointsRef.current.set(event.pointerId, point);
-      const points = [...activeTouchPointsRef.current.values()];
-      if (points.length >= 2) {
-        const [first, second] = points;
-        const distance = Math.max(1, Math.hypot(first!.x - second!.x, first!.y - second!.y));
-        const middle = { x: (first!.x + second!.x) / 2, y: (first!.y + second!.y) / 2 };
-        const pinch = pinchRef.current;
-        if (pinch) {
-          const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, pinch.size * distance / pinch.distance));
-          setCellSize(nextSize);
-          setOffset({ x: middle.x - pinch.worldAnchor.x * nextSize, y: middle.y - pinch.worldAnchor.y * nextSize });
-        }
-      } else if (points.length === 1 && drag?.kind === "pan") {
-        setOffset({ x: drag.offset.x + point.x - drag.start.x, y: drag.offset.y + point.y - drag.start.y });
-      }
-      event.preventDefault();
+    const point = localPoint(event);
+    if (!drag) {
+      if (tool === "text") {
+        const context = event.currentTarget.getContext("2d");
+        const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset) : undefined;
+        setHoveredTextId(existing?.id); event.currentTarget.style.cursor = existing ? "pointer" : "text";
+      } else { setHoveredTextId(undefined); event.currentTarget.style.cursor = "crosshair"; }
       return;
     }
-    if (!drag) return;
-    const point = localPoint(event);
     if (drag.kind === "pan") {
       setOffset({
         x: drag.offset.x + point.x - drag.start.x,
@@ -934,6 +1022,11 @@ export function App() {
       const cell = screenToWorld(point, camera);
       drag.currentCell = cell;
       setCourtyardBounds({ startCell: drag.startCell, currentCell: cell });
+      return;
+    }
+    if (drag.kind === "selection") {
+      drag.currentCell = screenToWorld(point, camera);
+      setSelectionPreview({ startCell: drag.startCell, currentCell: drag.currentCell });
       return;
     }
     if (drag.kind === "diagonal") {
@@ -975,23 +1068,16 @@ export function App() {
     drag.lastPoint = point;
   };
 
-  const endPointer = (event?: PointerEvent<HTMLCanvasElement>) => {
-    if (event?.pointerType === "touch") {
-      activeTouchPointsRef.current.delete(event.pointerId);
-      pinchRef.current = null;
-      const remaining = [...activeTouchPointsRef.current.values()];
-      if (remaining.length === 1) dragRef.current = { kind: "pan", start: remaining[0]!, offset };
-      else if (!remaining.length) dragRef.current = null;
-      else {
-        const [first, second] = remaining;
-        const middle = { x: (first!.x + second!.x) / 2, y: (first!.y + second!.y) / 2 };
-        pinchRef.current = { distance: Math.max(1, Math.hypot(first!.x - second!.x, first!.y - second!.y)), size: cellSize, worldAnchor: { x: (middle.x - offset.x) / cellSize, y: (middle.y - offset.y) / cellSize } };
-        dragRef.current = null;
-      }
-      return;
-    }
+  const endPointer = () => {
     const drag = dragRef.current;
     if (drag?.kind === "pan") setStatus("הלוח הוזז");
+    else if (drag?.kind === "selection") {
+      const minX = Math.min(drag.startCell.x, drag.currentCell.x); const maxX = Math.max(drag.startCell.x, drag.currentCell.x);
+      const minY = Math.min(drag.startCell.y, drag.currentCell.y); const maxY = Math.max(drag.startCell.y, drag.currentCell.y);
+      const selection = [...cellsRef.current.values()].filter((cell) => cell.x >= minX && cell.x <= maxX && cell.y >= minY && cell.y <= maxY);
+      setSelectedArea(selection); setSelectionPreview(undefined); setTool("quick");
+      setStatus(selection.length ? `נבחרו ${selection.length} משבצות. אפשר להעתיק או להעביר אותן.` : "לא נמצאו משבצות בתוך אזור הבחירה.");
+    }
     else if (drag?.kind === "courtyard") {
       const perimeter = rectanglePerimeter(drag.startCell, drag.currentCell);
       if (!perimeter) {
@@ -1341,7 +1427,7 @@ export function App() {
     <main className="app-shell">
       <header className="topbar">
         <div className="brand-mark" aria-hidden="true">ע</div>
-        <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><input className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
+        <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><textarea rows={2} maxLength={240} className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} style={{ fontSize: `${Math.max(12, 16 - Math.max(0, (draftContext.title?.length ?? 0) - 24) * 0.08)}px` }} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
         <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} onRecent={() => void openRecentDrawings()} />
         {!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}
         <div className={`draft-badge save-${saveState}`} role="status" aria-label={saveState === "loading" ? "טוען" : saveState === "saving" ? "שומר" : saveState === "error" ? "שגיאת שמירה" : "נשמר"} title={saveState === "error" ? status : undefined}><span /></div>
@@ -1357,16 +1443,19 @@ export function App() {
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="courtyard" label="הוספת חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
                 <ToolbarIconButton icon="diagonal" label="משבצות אלכסוניות" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
-                <ToolbarIconButton icon="text" label="הוסף כתיבה ללוח" aria-pressed={tool === "text"} className={tool === "text" ? "selected" : ""} onClick={() => setTool("text")} />
+                <ToolbarIconButton icon="text" label="הוסף כתיבה ללוח" aria-pressed={tool === "text" && !commentMode} className={tool === "text" && !commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(false); }} />
+                <ToolbarIconButton icon="feedback" label="הוסף פתק צף לציור" aria-pressed={tool === "text" && commentMode} className={tool === "text" && commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(true); }} />
+                <ToolbarIconButton icon="copy" label="סמן אזור לצורך העתקה או העברה" aria-pressed={tool === "select"} className={tool === "select" ? "selected" : ""} onClick={() => { setTool("select"); setStatus("גררו מסגרת סביב הציור שברצונכם לסמן."); }} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
                 <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
+                <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
               </div><span className="ribbon-group-title">היסטוריה</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="save" label="שמור בספריה" className="emphasized-icon" onClick={() => void openExplanationDialog()} />
                 <ToolbarIconButton icon="clear" label="נקה לוח" onClick={clearBoard} />
-                {selectedArea && <><ToolbarIconButton icon="clear" label={`מחק שטח (${selectedArea.length} משבצות)`} className="danger-icon" onClick={deleteSelectedArea} /><ToolbarIconButton icon="close" label="בטל בחירת שטח" onClick={() => setSelectedArea(undefined)} /></>}
+                {selectedArea && <><ToolbarIconButton icon="copy" label={`העתק שטח (${selectedArea.length} משבצות)`} onClick={copySelectedArea} /><ToolbarIconButton icon="cut" label="העבר שטח ללוח להדבקה במקום אחר" onClick={cutSelectedArea} /><ToolbarIconButton icon="clear" label={`מחק שטח (${selectedArea.length} משבצות)`} className="danger-icon" onClick={deleteSelectedArea} /><ToolbarIconButton icon="close" label="בטל בחירת שטח" onClick={() => setSelectedArea(undefined)} /></>}
+                <ToolbarIconButton icon="paste" label="הדבק ציור שהועתק — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
               </div><span className="ribbon-group-title">לוח</span></div>
             </>
             <>
@@ -1380,22 +1469,32 @@ export function App() {
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} /></div><span className="ribbon-group-title">גיבוי</span></div>
             </>
           </div>
-          <SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} />
+          <button type="button" className={`sequence-composer-toggle ${showSequenceComposer ? "active" : ""}`} aria-expanded={showSequenceComposer} onClick={() => setShowSequenceComposer((visible) => !visible)}>ציור לפי תיאור {showSequenceComposer ? "▴" : "▾"}</button>
+          <div hidden={!showSequenceComposer}><SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} /></div>
           {ENABLE_TEXT_DIAGRAM_EXPERIMENT && <button type="button" onClick={() => setShowTextDiagramExperiment(true)} style={{ alignSelf: "flex-start", margin: "6px 14px 10px", padding: "7px 11px", border: "1px solid #d6e0e7", borderRadius: "7px", background: "#f7f9fa", color: "#425565", font: "inherit", fontSize: ".82rem", cursor: "pointer" }}>ניסוי: ציור מתוך טקסט</button>}
         </div>
 
+        <div className="wall-summary" aria-label="סיכום אורכי הרצפים">
+          <span>אורך כל הכתלים (בנוי ופרוץ): <strong>{formatRunLength(wallSummary.total)}</strong></span>
+          <span>בנוי: <strong>{formatRunLength(wallSummary.built)}</strong></span>
+          <span>פרוץ: <strong>{formatRunLength(wallSummary.open)}</strong></span>
+          <span>רוחב (אופקי): <strong>{formatRunLength(wallSummary.horizontal)}</strong></span>
+          <span>גובה (אנכי): <strong>{formatRunLength(wallSummary.vertical)}</strong></span>
+        </div>
         <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>
+          <div className="compass-label compass-north" aria-hidden="true">צפון</div><div className="compass-label compass-south" aria-hidden="true">דרום</div><div className="compass-label compass-east" aria-hidden="true">מזרח</div><div className="compass-label compass-west" aria-hidden="true">מערב</div>
           <div className="canvas-note-anchor">
             <button type="button" className={`canvas-note-toggle ${showCanvasExplanation ? "active" : ""}`} aria-label="הסבר לציור" aria-expanded={showCanvasExplanation} onClick={() => setShowCanvasExplanation((open) => !open)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-6a7.5 7.5 0 1 1 17-3.5Z" /><path d="M7 10h8M7 14h5" /></svg><span>הסבר</span></button>
             {showCanvasExplanation && <section className="canvas-note-popover" aria-label="הסבר לציור"><div className="canvas-note-heading"><strong>הסבר לציור</strong><button type="button" className="icon-button" aria-label="סגור הסבר" onClick={() => setShowCanvasExplanation(false)}>×</button></div><textarea autoFocus value={draftContext.explanation ?? ""} onChange={(event) => setDraftContext((current) => ({ ...current, explanation: event.target.value }))} placeholder="כתוב כאן את ההסבר. הוא יישמר יחד עם הטיוטה." rows={6} /><button type="button" className="text-button canvas-note-library" onClick={() => void openExplanationDialog()}>פרטי מקור ותגיות בספריה…</button></section>}
           </div>
           <canvas
             ref={canvasRef}
+            tabIndex={0}
             onWheel={onCanvasWheel}
             aria-label="לוח משבצות אינסופי. לחיצה וגרירה מציירות. החזקת רווח וגרירה מזיזה את הלוח."
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
-            onPointerUp={(event) => { onPointerMove(event); endPointer(event); }}
+            onPointerUp={(event) => { onPointerMove(event); endPointer(); }}
             onPointerCancel={endPointer}
             onContextMenu={onCanvasContextMenu}
           />

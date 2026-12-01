@@ -62,7 +62,7 @@ function validExtras(row: Record<string, unknown>, typeIds: Set<string>): boolea
   const overlays = row.overlayCells;
   const annotations = row.annotations;
   const validOverlays = overlays === undefined || Array.isArray(overlays) && overlays.every((item) => isObject(item) && isString(item.id) && Number.isFinite(item.x) && Number.isFinite(item.y) && Number.isFinite(item.angle) && isString(item.typeId) && typeIds.has(item.typeId));
-  const validAnnotations = annotations === undefined || Array.isArray(annotations) && annotations.every((item) => isObject(item) && isString(item.id) && Number.isFinite(item.x) && Number.isFinite(item.y) && isString(item.text) && item.text.length <= 5000 && Number.isFinite(item.fontSize) && (item.fontSize as number) >= 6 && (item.fontSize as number) <= 96 && typeof item.bold === "boolean" && typeof item.italic === "boolean" && typeof item.underline === "boolean" && isString(item.color) && /^#[0-9a-fA-F]{6}$/.test(item.color));
+  const validAnnotations = annotations === undefined || Array.isArray(annotations) && annotations.every((item) => isObject(item) && isString(item.id) && Number.isFinite(item.x) && Number.isFinite(item.y) && isString(item.text) && item.text.length <= 5000 && Number.isFinite(item.fontSize) && (item.fontSize as number) >= 6 && (item.fontSize as number) <= 96 && typeof item.bold === "boolean" && typeof item.italic === "boolean" && typeof item.underline === "boolean" && isString(item.color) && /^#[0-9a-fA-F]{6}$/.test(item.color) && (item.isComment === undefined || typeof item.isComment === "boolean"));
   return validOverlays && validAnnotations;
 }
 

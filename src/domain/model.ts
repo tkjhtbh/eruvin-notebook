@@ -40,6 +40,8 @@ export interface CanvasText {
   italic: boolean;
   underline: boolean;
   color: string;
+  /** A comment-style sticky note, distinct from a plain canvas label. */
+  isComment?: boolean;
 }
 
 export interface DiagramGeometry {

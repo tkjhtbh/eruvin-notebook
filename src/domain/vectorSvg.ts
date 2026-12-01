@@ -93,6 +93,21 @@ function centerlineMarkup(cells: CellRecord[]): string {
   return [...horizontalLines, ...verticalLines].join("");
 }
 
+function diagonalCenterlinesMarkup(overlays: OverlayCell[]): string {
+  const strokes = new Map<string, OverlayCell[]>();
+  for (const overlay of overlays) {
+    const id = overlay.strokeId ?? overlay.id;
+    const stroke = strokes.get(id) ?? []; stroke.push(overlay); strokes.set(id, stroke);
+  }
+  return [...strokes.entries()].map(([id, stroke]) => {
+    const angle = stroke[0]!.angle; const dx = Math.cos(angle); const dy = Math.sin(angle);
+    const ordered = [...stroke].sort((left, right) => (left.x * dx + left.y * dy) - (right.x * dx + right.y * dy));
+    const first = ordered[0]!; const last = ordered.at(-1)!;
+    const lineId = stroke.length === 1 ? `overlay-${first.id}-edge-0` : `overlay-stroke-${id}`;
+    return typedLineMarkup(lineId, first.x - dx * 0.5, first.y - dy * 0.5, last.x + dx * 0.5, last.y + dy * 0.5, first.typeId);
+  }).join("");
+}
+
 function labelMarkup(item: VectorLabelPrimitive): string {
   const x = world(item.position.x) + (item.side === "right" ? LABEL_OFFSET : item.side === "left" ? -LABEL_OFFSET : 0);
   const y = world(item.position.y) + (item.side === "bottom" ? LABEL_OFFSET : item.side === "top" ? -LABEL_OFFSET : 0);
@@ -103,7 +118,11 @@ function textMarkup(item: Extract<VectorScene["primitives"][number], { kind: "te
   const size = item.fontSize / 32;
   const x = world(item.position.x); const y = world(item.position.y);
   const lines = item.text.split("\n").map((line, index) => `<tspan x="${formatNumber(x)}" dy="${index === 0 ? "0" : formatNumber(size * 1.25)}">${escapeXml(line)}</tspan>`).join("");
-  return `<text id="annotation-${escapeXml(item.id)}" x="${formatNumber(x)}" y="${formatNumber(y)}" font-family="Arial, sans-serif" font-size="${formatNumber(size)}" font-weight="${item.bold ? "700" : "400"}" font-style="${item.italic ? "italic" : "normal"}" text-decoration="${item.underline ? "underline" : "none"}" fill="${escapeXml(item.color)}" direction="rtl" unicode-bidi="plaintext">${lines}</text>`;
+  const text = `<text id="annotation-${escapeXml(item.id)}" x="${formatNumber(x)}" y="${formatNumber(y)}" font-family="Arial, sans-serif" font-size="${formatNumber(size)}" font-weight="${item.bold ? "700" : "400"}" font-style="${item.italic ? "italic" : "normal"}" text-decoration="${item.underline ? "underline" : "none"}" fill="${escapeXml(item.color)}" direction="rtl" unicode-bidi="plaintext">${lines}</text>`;
+  if (!item.isComment) return text;
+  const width = Math.max(0.4, ...item.text.split("\n").map((line) => line.length * size * 0.62)) + 0.16;
+  const height = item.text.split("\n").length * size * 1.25;
+  return `<g id="comment-${escapeXml(item.id)}"><rect x="${formatNumber(x - 0.08)}" y="${formatNumber(y - size * 0.2)}" width="${formatNumber(width)}" height="${formatNumber(height)}" rx="0.05" fill="#fff4bd" stroke="#d5b74b" stroke-width="0.025"/>${text}</g>`;
 }
 
 function styleDefs(style: SvgStyle): string {
@@ -163,11 +182,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
   const corners = cornerCellKeys(options.cells);
   const lines = scene.primitives.filter((item): item is VectorLinePrimitive => item.kind === "line");
-  const overlayTypes = new Map((options.overlayCells ?? []).map((overlay) => [overlay.id, overlay.typeId]));
-  const overlayLineMarkup = lines.filter((item) => item.id.startsWith("overlay-")).map((item) => {
-    const overlayId = item.id.slice("overlay-".length, item.id.lastIndexOf("-edge-"));
-    return typedLineMarkup(item.id, world(item.from.x), world(item.from.y), world(item.to.x), world(item.to.y), overlayTypes.get(overlayId));
-  }).join("");
+  const overlayLineMarkup = diagonalCenterlinesMarkup(options.overlayCells ?? []);
   const labels = sceneLabels;
   const annotations = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "text" }> => item.kind === "text");
   const captionMarkup = captions.map((line, index) => {

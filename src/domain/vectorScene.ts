@@ -27,7 +27,7 @@ export interface VectorLabelPrimitive {
   direction?: "horizontal" | "vertical";
   side?: "top" | "bottom" | "left" | "right";
 }
-export interface VectorTextPrimitive { kind: "text"; id: string; position: VectorPoint; text: string; fontSize: number; bold: boolean; italic: boolean; underline: boolean; color: string }
+export interface VectorTextPrimitive { kind: "text"; id: string; position: VectorPoint; text: string; fontSize: number; bold: boolean; italic: boolean; underline: boolean; color: string; isComment?: boolean }
 export interface VectorScene {
   sceneVersion: number;
   bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
@@ -100,7 +100,7 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     }
   }
 
-  const overlayLines: VectorLinePrimitive[] = [];
+  const overlayLineEdges = new Map<string, VectorLinePrimitive>();
   for (const overlay of options.overlayCells ?? []) {
     const cosine = Math.cos(overlay.angle); const sine = Math.sin(overlay.angle);
     const corners = [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([dx, dy]) => ({
@@ -109,14 +109,22 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     }));
     polygons.push({ kind: "polygon", id: `overlay-${overlay.id}`, cellX: Math.floor(overlay.x), cellY: Math.floor(overlay.y), typeId: overlay.typeId, points: corners });
     corners.forEach((point) => { minX = Math.min(minX, numeric(point.x)); minY = Math.min(minY, numeric(point.y)); maxX = Math.max(maxX, numeric(point.x)); maxY = Math.max(maxY, numeric(point.y)); });
-    for (let index = 0; index < corners.length; index++) overlayLines.push({ kind: "line", id: `overlay-${overlay.id}-edge-${index}`, from: corners[index]!, to: corners[(index + 1) % corners.length]!, role: "boundary" });
+    for (let index = 0; index < corners.length; index++) {
+      const from = corners[index]!; const to = corners[(index + 1) % corners.length]!;
+      const endpoints = [`${key(from.x)},${key(from.y)}`, `${key(to.x)},${key(to.y)}`].sort();
+      const group = overlay.strokeId ?? overlay.id;
+      const edgeKey = `${group}:${endpoints.join("|")}`;
+      if (overlayLineEdges.has(edgeKey)) overlayLineEdges.delete(edgeKey);
+      else overlayLineEdges.set(edgeKey, { kind: "line", id: `overlay-${overlay.id}-edge-${index}`, from, to, role: "boundary" });
+    }
   }
+  const overlayLines = [...overlayLineEdges.values()];
 
   const texts: VectorTextPrimitive[] = (options.annotations ?? []).map((item) => {
     minX = Math.min(minX, item.x); minY = Math.min(minY, item.y - item.fontSize / 32);
     maxX = Math.max(maxX, item.x + Math.max(0.4, item.text.length * item.fontSize / 32 * 0.28));
     maxY = Math.max(maxY, item.y + item.text.split("\n").length * item.fontSize / 32 * 1.25);
-    return { kind: "text", id: item.id, position: { x: fractionFromNumber(item.x), y: fractionFromNumber(item.y) }, text: item.text, fontSize: item.fontSize, bold: item.bold, italic: item.italic, underline: item.underline, color: item.color };
+    return { kind: "text", id: item.id, position: { x: fractionFromNumber(item.x), y: fractionFromNumber(item.y) }, text: item.text, fontSize: item.fontSize, bold: item.bold, italic: item.italic, underline: item.underline, color: item.color, ...(item.isComment ? { isComment: true } : {}) };
   });
   if (polygons.length === 0 && texts.length === 0) return { sceneVersion: 1, bounds: null, primitives: [] };
 

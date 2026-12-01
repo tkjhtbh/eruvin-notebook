@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink } from "../domain/model";
-import { assignExplanationToCollection, createDiagramLink, deleteCollection, deleteDiagramLink, deleteExplanation, loadLibrary, moveExplanationInCollection, saveCollection, type LibraryData } from "../storage/libraryStorage";
+import { assignExplanationToCollection, createDiagramLink, deleteCollection, deleteDiagramLink, deleteExplanation, loadLibrary, moveExplanationInCollection, saveCollection, updateExplanationDetails, type ExplanationDetailsInput, type LibraryData } from "../storage/libraryStorage";
 import { CollectionDialog } from "./CollectionDialog";
 import { DiagramPreview } from "./DiagramPreview";
 import { DiagramExportActions } from "./DiagramExportActions";
@@ -47,6 +47,15 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
 
   const refresh = () => loadLibrary().then((next) => { setData(next); setStatus(""); }).catch((error: unknown) => setStatus(error instanceof Error ? error.message : "טעינת הספריה נכשלה."));
   useEffect(() => { void refresh(); }, []);
+
+  const updateViewingDetails = useCallback(async (input: ExplanationDetailsInput) => {
+    if (!viewing) throw new Error("לא נבחר ציור לעריכה.");
+    const updated = await updateExplanationDetails(viewing.explanation.id, input);
+    const next = await loadLibrary();
+    setData(next);
+    setViewing((current) => current?.explanation.id === updated.id ? { ...current, explanation: updated } : current);
+    return updated;
+  }, [viewing?.explanation.id]);
 
   const entries = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase("he");
@@ -208,7 +217,7 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
       </section>
       {showCollectionDialog && <CollectionDialog key={editingCollection?.id ?? "new-collection"} collection={editingCollection} onCancel={() => { setShowCollectionDialog(false); setEditingCollection(undefined); }} onSave={saveCollectionFromDialog} />}
       {showBatchExport && exportRows.length > 0 && <BatchExportDialog rows={exportRows} onClose={() => setShowBatchExport(false)} />}
-      {viewing && <DiagramViewDialog key={viewing.explanation.id} geometry={viewing.geometry} explanation={viewing.explanation} personalNote={data.notes.find((note) => note.explanationId === viewing.explanation.id)?.content} links={data.links} explanations={data.explanations} geometries={data.geometries} onClose={() => setViewing(undefined)} onEdit={() => onOpen(viewing.geometry, viewing.explanation)} onAddLink={addLink} onRemoveLink={removeLink} onViewLinked={(explanation, geometry) => setViewing({ explanation, geometry })} />}
+      {viewing && <DiagramViewDialog key={viewing.explanation.id} geometry={viewing.geometry} explanation={viewing.explanation} personalNote={data.notes.find((note) => note.explanationId === viewing.explanation.id)?.content} links={data.links} explanations={data.explanations} geometries={data.geometries} onClose={() => setViewing(undefined)} onEdit={() => onOpen(viewing.geometry, viewing.explanation)} onUpdateDetails={updateViewingDetails} onAddLink={addLink} onRemoveLink={removeLink} onViewLinked={(explanation, geometry) => setViewing({ explanation, geometry })} />}
     </main>
   );
 }
@@ -236,15 +245,33 @@ function SourceCitation({ explanation }: { explanation: DiagramExplanation }) {
 }
 function TrashIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" /></svg>; }
 
-function DiagramViewDialog({ geometry, explanation, personalNote, links, explanations, geometries, onClose, onEdit, onAddLink, onRemoveLink, onViewLinked }: { geometry: DiagramGeometry; explanation: DiagramExplanation; personalNote?: string; links: DiagramLink[]; explanations: DiagramExplanation[]; geometries: DiagramGeometry[]; onClose: () => void; onEdit: () => void; onAddLink: (toId: string, condition: string) => Promise<void>; onRemoveLink: (id: string) => Promise<void>; onViewLinked: (explanation: DiagramExplanation, geometry: DiagramGeometry) => void }) {
+function DiagramViewDialog({ geometry, explanation, personalNote, links, explanations, geometries, onClose, onEdit, onUpdateDetails, onAddLink, onRemoveLink, onViewLinked }: { geometry: DiagramGeometry; explanation: DiagramExplanation; personalNote?: string; links: DiagramLink[]; explanations: DiagramExplanation[]; geometries: DiagramGeometry[]; onClose: () => void; onEdit: () => void; onUpdateDetails: (input: ExplanationDetailsInput) => Promise<DiagramExplanation>; onAddLink: (toId: string, condition: string) => Promise<void>; onRemoveLink: (id: string) => Promise<void>; onViewLinked: (explanation: DiagramExplanation, geometry: DiagramGeometry) => void }) {
   const [targetId, setTargetId] = useState("");
   const [condition, setCondition] = useState("");
   const [linkError, setLinkError] = useState("");
   const [savingLink, setSavingLink] = useState(false);
   const [comparisonExplanationId, setComparisonExplanationId] = useState<string>();
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [details, setDetails] = useState<ExplanationDetailsInput>({ title: explanation.title, source: explanation.source, tags: explanation.tags, content: explanation.content, personalNote: personalNote ?? "" });
+  const [detailsStatus, setDetailsStatus] = useState("");
+  const savedDetailsRef = useRef(JSON.stringify(details));
   const related = links.filter((link) => link.fromExplanationId === explanation.id || link.toExplanationId === explanation.id);
   const comparisonExplanation = explanations.find((item) => item.id === comparisonExplanationId);
   const comparisonGeometry = comparisonExplanation && geometries.find((item) => item.id === comparisonExplanation.geometryId);
+  const detailsSignature = JSON.stringify(details);
+  const saveDetails = useCallback(async () => {
+    const signature = JSON.stringify(details);
+    if (signature === savedDetailsRef.current) return;
+    setDetailsStatus("שומר שינויים…");
+    try { await onUpdateDetails(details); savedDetailsRef.current = signature; setDetailsStatus("השינויים נשמרו אוטומטית."); }
+    catch (error) { setDetailsStatus(error instanceof Error ? error.message : "שמירת הפרטים נכשלה."); throw error; }
+  }, [details, onUpdateDetails]);
+  useEffect(() => {
+    if (!editingDetails || detailsSignature === savedDetailsRef.current) return;
+    const timer = window.setTimeout(() => { void saveDetails().catch(() => undefined); }, 500);
+    return () => window.clearTimeout(timer);
+  }, [detailsSignature, editingDetails, saveDetails]);
+  const closeDialog = async () => { try { await saveDetails(); onClose(); } catch { /* Keep the dialog open when pending edits could not be saved. */ } };
   const submitLink = async (event: FormEvent) => {
     event.preventDefault();
     setSavingLink(true); setLinkError("");
@@ -258,12 +285,21 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
     catch (error) { setLinkError(error instanceof Error ? error.message : "מחיקת הקישור נכשלה."); }
   };
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-view-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-view-title">
-    <div className="dialog-heading"><div><p className="eyebrow">תצוגת ציור</p><h2 id="diagram-view-title">{explanation.title}</h2></div><button type="button" className="icon-button" aria-label="סגור תצוגה" onClick={onClose}>×</button></div>
+    <div className="dialog-heading"><div><p className="eyebrow">פרטי הציור</p><h2 id="diagram-view-title">{details.title || explanation.title}</h2></div><button type="button" className="icon-button" aria-label="סגור תצוגה" onClick={() => void closeDialog()}>×</button></div>
     <DiagramPreview geometry={geometry} className="diagram-view-preview" showNumbers />
-    <p><strong>מקור: </strong><SourceCitation explanation={explanation} /></p>
-    {explanation.tags.length > 0 && <p><strong>תגיות: </strong>{explanation.tags.join(", ")}</p>}
-    {explanation.content && <div className="diagram-view-text"><strong>הסבר</strong><p>{explanation.content}</p></div>}
-    {personalNote && <div className="diagram-view-text private-view-note"><strong>הערה אישית — פרטית</strong><p>{personalNote}</p></div>}
+    {editingDetails ? <div className="diagram-details-editor">
+      <label>שם<input value={details.title} onChange={(event) => setDetails((current) => ({ ...current, title: event.target.value }))} /></label>
+      <label>מקור<input value={details.source} onChange={(event) => setDetails((current) => ({ ...current, source: event.target.value }))} /></label>
+      <label>תגיות, מופרדות בפסיקים<input value={details.tags.join(", ")} onChange={(event) => setDetails((current) => ({ ...current, tags: event.target.value.split(",").map((tag) => tag.trim()).filter(Boolean) }))} /></label>
+      <label>הסבר<textarea rows={5} value={details.content} onChange={(event) => setDetails((current) => ({ ...current, content: event.target.value }))} /></label>
+      <label>הערה אישית — פרטית<textarea rows={3} value={details.personalNote} onChange={(event) => setDetails((current) => ({ ...current, personalNote: event.target.value }))} /></label>
+      <p className="library-status" role="status" aria-live="polite">{detailsStatus || "השינויים נשמרים אוטומטית."}</p>
+    </div> : <>
+      <p><strong>מקור: </strong><SourceCitation explanation={{ ...explanation, title: details.title, source: details.source, ...(details.source === explanation.source ? {} : { sourceReference: undefined }) }} /></p>
+      {details.tags.length > 0 && <p><strong>תגיות: </strong>{details.tags.join(", ")}</p>}
+      {details.content && <div className="diagram-view-text"><strong>הסבר</strong><p>{details.content}</p></div>}
+      {details.personalNote && <div className="diagram-view-text private-view-note"><strong>הערה אישית — פרטית</strong><p>{details.personalNote}</p></div>}
+    </>}
     <section className="diagram-links"><h3>ציורים מקושרים</h3>{related.length === 0 && <p>עדיין אין קישורים לציור הזה.</p>}
       {related.map((link) => {
         const outgoing = link.fromExplanationId === explanation.id;
@@ -277,6 +313,6 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
       <div className="diagram-comparison-heading"><h3>השוואת ציורים</h3><button type="button" className="text-button" onClick={() => setComparisonExplanationId(undefined)}>סגירה</button></div>
       <div className="diagram-comparison-grid"><figure><figcaption>{explanation.title}</figcaption><DiagramPreview geometry={geometry} showNumbers /></figure><figure><figcaption>{comparisonExplanation.title}</figcaption><DiagramPreview geometry={comparisonGeometry} showNumbers /></figure></div>
     </section>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>סגור</button><FeedbackButton label="הערה על תצוגת הציור" context={{ location: "חלון תצוגת ציור בספריה", targetId: geometry.id, targetLabel: explanation.title, details: `מקור: ${explanation.source || "לא צוין"}` }} /><DiagramExportActions cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור" onClick={onEdit} /></div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void closeDialog()}>סגור</button><button type="button" className="secondary-button" onClick={() => setEditingDetails((value) => !value)}>{editingDetails ? "הצג פרטים" : "ערוך פרטים"}</button><FeedbackButton label="הערה על תצוגת הציור" context={{ location: "חלון תצוגת ציור בספריה", targetId: geometry.id, targetLabel: explanation.title, details: `מקור: ${explanation.source || "לא צוין"}` }} /><DiagramExportActions cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void saveDetails().then(onEdit).catch(() => undefined); }} /></div>
   </section></div>;
 }

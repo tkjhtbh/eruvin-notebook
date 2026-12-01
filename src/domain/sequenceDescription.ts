@@ -76,8 +76,8 @@ function numberWord(token: string): number | undefined {
   return undefined;
 }
 function fractionWord(token: string): Fraction | undefined {
-  const word = token.replace(/^ו/, "");
-  if (["חצי", "מחצית"].includes(word)) return fraction(1, 2);
+  const word = token.replace(/^(?:ו|ב|ל|כ|ה)+/, "");
+  if (["חצי", "חציה", "חציו", "חצייה", "חציים", "חציתן", "חציהם", "מחצי", "מחצית", "מחציתה", "מחציתו"].includes(word)) return fraction(1, 2);
   if (["רבע", "רביעית"].includes(word)) return fraction(1, 4);
   if (["שליש", "שלישית"].includes(word)) return fraction(1, 3);
   if (word === "שמינית") return fraction(1, 8);
