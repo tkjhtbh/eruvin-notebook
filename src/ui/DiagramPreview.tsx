@@ -1,5 +1,5 @@
 import { CELL_TYPES } from "../domain/cellTypes";
-import { computeRuns, isFullRegion } from "../domain/geometry";
+import { computeRuns, cornerCellKeys, isFullRegion } from "../domain/geometry";
 import type { DiagramGeometry } from "../domain/model";
 
 const fraction = (value: { n: number; d: number }) => value.n / value.d;
@@ -21,6 +21,7 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
   const width = maxX - minX;
   const height = maxY - minY;
   const patternId = `dots-${geometry.id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  const corners = cornerCellKeys(geometry.cells);
   const runLabels = showNumbers ? [
     ...computeRuns(geometry.cells, "horizontal").filter((run) => run.length >= 2).map((run) => ({
       x: run.start + run.length / 2,
@@ -41,10 +42,11 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
         const y = cell.y + fraction(region.yStart);
         const regionWidth = fraction(region.xEnd) - fraction(region.xStart);
         const regionHeight = fraction(region.yEnd) - fraction(region.yStart);
-        const color = CELL_TYPES.find((type) => type.id === region.typeId)?.color ?? "#aeb8c0";
+        const isCorner = corners.has(`${cell.x},${cell.y}`);
+        const color = isCorner ? "#25292d" : CELL_TYPES.find((type) => type.id === region.typeId)?.color ?? "#aeb8c0";
         return <g key={`${cell.x},${cell.y}:${index}`}>
           <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={color} stroke="#ffffff" strokeWidth={Math.min(width, height) * 0.012} />
-          {region.typeId === "open" && <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={`url(#${patternId})`} />}
+          {region.typeId === "open" && !isCorner && <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={`url(#${patternId})`} />}
           {isFullRegion(region) && <title>{region.typeId === "open" ? "פרוץ" : "בנוי"}</title>}
         </g>;
       }))}

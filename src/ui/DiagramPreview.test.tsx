@@ -29,4 +29,14 @@ describe("diagram preview", () => {
     expect(withNumbers).toContain("aria-hidden=\"true\"");
     expect(withNumbers).toContain(">3</text>");
   });
+
+  it("shows a shared corner in a dark fill without the open-cell pattern", () => {
+    const geometry: DiagramGeometry = {
+      id: "corner-preview", geometryVersion: 1, fingerprint: "test",
+      cells: [fullCell(0, 0, "open"), fullCell(1, 0, "open"), fullCell(1, 1, "open")], createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const markup = renderToStaticMarkup(createElement(DiagramPreview, { geometry }));
+    expect(markup).toContain('fill="#25292d"');
+    expect(markup.match(/url\(#dots-corner-preview\)/g)).toHaveLength(2);
+  });
 });

@@ -30,12 +30,15 @@ describe("buildVectorScene", () => {
   });
 
   it("emits one dimension label for each horizontal and vertical run", () => {
-    const scene = buildVectorScene({ cells: [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(1, 1, "built")] });
+    const scene = buildVectorScene({ cells: [
+      ...Array.from({ length: 4 }, (_, x) => fullCell(x, 0, "built")),
+      ...[1, 2, 3].map((y) => fullCell(3, y, "built")),
+    ] });
     const labels = scene.primitives.filter((item) => item.kind === "label");
     expect(labels).toHaveLength(2);
     expect(labels).toEqual(expect.arrayContaining([
-      expect.objectContaining({ text: "2", direction: "horizontal" }),
-      expect.objectContaining({ text: "2", direction: "vertical" }),
+      expect.objectContaining({ text: "3", direction: "horizontal" }),
+      expect.objectContaining({ text: "3", direction: "vertical" }),
     ]));
   });
 

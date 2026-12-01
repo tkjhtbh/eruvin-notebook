@@ -37,7 +37,10 @@ describe("renderVectorSceneToSvg", () => {
   });
 
   it("renders the color profile and run labels without embedding user notes", () => {
-    const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(1, 1, "open")];
+    const cells = [
+      ...[0, 1, 2].map((x) => fullCell(x, 0, "built")),
+      ...[1, 2].map((y) => fullCell(2, y, "open")),
+    ];
     const svg = svgFor(cells, { style: "color", title: "ציור & מבחן" });
     expect(svg).toContain("id=\"open-dots\"");
     expect(svg).toContain("&amp;");
@@ -71,6 +74,19 @@ describe("renderVectorSceneToSvg", () => {
     const lines = [...document.querySelectorAll("#diagram line")];
     expect(lines).toHaveLength(3);
     expect(lines.map((line) => line.id).sort()).toEqual(["centerline-h-0", "centerline-v-0", "centerline-v-1"]);
+  });
+
+  it("keeps a continuous line through a shared corner and darkens it only in cell export", () => {
+    const cells = [
+      ...Array.from({ length: 4 }, (_, x) => fullCell(x, 0, "built")),
+      ...[1, 2, 3].map((y) => fullCell(3, y, "built")),
+    ];
+    const cellSvg = svgFor(cells);
+    expect(cellSvg).toContain('points="3,0 4,0 4,1 3,1" fill="#000000"');
+    const lines = new DOMParser().parseFromString(svgFor(cells, { diagramMode: "lines", showDimensions: false }), "image/svg+xml");
+    expect(lines.querySelectorAll("#diagram line")).toHaveLength(2);
+    expect([...lines.querySelectorAll("#diagram line")].every((line) => line.id.startsWith("centerline-"))).toBe(true);
+    expect(lines.querySelector("polygon")).toBeNull();
   });
 
   it("can render centerlines and length labels without filled cell polygons", () => {

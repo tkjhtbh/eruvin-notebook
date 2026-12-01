@@ -162,7 +162,7 @@ describe("counts, rectangle measurements, and runs", () => {
 
   it("finds horizontal runs, gaps, adjacent type changes, and negative coordinates", () => {
     expect(computeRuns(cells, "horizontal").filter((run) => run.line === 0)).toEqual([
-      { typeId: "open", line: 0, start: -2, length: 2 },
+      { typeId: "open", line: 0, start: -1, length: 1 },
       { typeId: "built", line: 0, start: 0, length: 2 },
       { typeId: "open", line: 0, start: 2, length: 3 },
       { typeId: "built", line: 0, start: 5, length: 2 },
@@ -181,7 +181,7 @@ describe("counts, rectangle measurements, and runs", () => {
   it("returns no runs for an empty board and handles ten thousand marked cells", () => {
     expect(computeRuns([], "horizontal")).toEqual([]);
     const large = Array.from({ length: 10_000 }, (_, index) => fullCell(index % 200, Math.floor(index / 200), "built"));
-    const runs = computeRuns(large, "horizontal");
+    const runs = computeRuns(large, "horizontal", { includeCorners: true });
     expect(runs).toHaveLength(50);
     expect(runs.every((run) => run.length === 200)).toBe(true);
     expect(countByType(large).byType.built).toBe(10_000);
@@ -200,9 +200,25 @@ describe("counts, rectangle measurements, and runs", () => {
     ]);
   });
 
+  it("excludes a shared full-cell corner from both wall run lengths", () => {
+    const cells = [
+      ...Array.from({ length: 4 }, (_, x) => fullCell(x, 0, "built")),
+      ...[1, 2, 3].map((y) => fullCell(3, y, "built")),
+    ];
+    expect(computeRuns(cells, "horizontal").filter((run) => run.line === 0)).toEqual([{ typeId: "built", line: 0, start: 0, length: 3 }]);
+    expect(computeRuns(cells, "vertical").filter((run) => run.line === 3)).toEqual([{ typeId: "built", line: 3, start: 1, length: 3 }]);
+    expect(computeRuns(cells, "horizontal", { includeCorners: true })).toContainEqual({ typeId: "built", line: 0, start: 0, length: 4 });
+  });
+
+  it("excludes a corner even when the adjoining walls have different types", () => {
+    const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(2, 0, "built"), fullCell(2, 1, "open"), fullCell(2, 2, "open")];
+    expect(computeRuns(cells, "horizontal").filter((run) => run.line === 0)).toEqual([{ typeId: "built", line: 0, start: 0, length: 2 }]);
+    expect(computeRuns(cells, "vertical").filter((run) => run.line === 2)).toEqual([{ typeId: "open", line: 2, start: 1, length: 2 }]);
+  });
+
   it("summarizes a selected line including empty gaps", () => {
     expect(summarizeLine(cells, { minX: -2, maxX: 6, minY: 0, maxY: 0 })).toEqual([
-      { typeId: "open", length: 2 }, { typeId: "built", length: 2 }, { typeId: "open", length: 3 }, { typeId: "built", length: 2 },
+      { typeId: null, length: 1 }, { typeId: "open", length: 1 }, { typeId: "built", length: 2 }, { typeId: "open", length: 3 }, { typeId: "built", length: 2 },
     ]);
     expect(summarizeLine([fullCell(-1, -2, "built"), fullCell(-1, 0, "open")], { minX: -1, maxX: -1, minY: -2, maxY: 0 })).toEqual([
       { typeId: "built", length: 1 }, { typeId: null, length: 1 }, { typeId: "open", length: 1 },

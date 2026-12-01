@@ -39,6 +39,19 @@ function buildSide(runs: DescribedRun[], side: Side, width: number, height: numb
   return [...cells.values()].map(({ x, y, regions }) => ({ x, y, regions: normalizeCellRegions(regions) }));
 }
 
+function totalTicks(runs: DescribedRun[]): number {
+  return runs.reduce((sum, run) => {
+    if (!Number.isSafeInteger(run.length.n) || !Number.isSafeInteger(run.length.d) || run.length.n <= 0 || run.length.d < 1 || run.length.d > P || P % run.length.d !== 0) {
+      throw new Error("אורכי צלע חייבים להיות שברים חיוביים מדויקים שניתנים לחלוקה ל-24 חלקים.");
+    }
+    return sum + run.length.n * (P / run.length.d);
+  }, 0);
+}
+function endpointType(runs: DescribedRun[], fromStart: boolean): string | undefined {
+  const run = fromStart ? runs[0] : runs[runs.length - 1];
+  return run?.typeId;
+}
+
 export function buildCourtyardCells(input: {
   width: number; height: number;
   north: DescribedRun[]; east: DescribedRun[]; south: DescribedRun[]; west: DescribedRun[];
@@ -46,17 +59,17 @@ export function buildCourtyardCells(input: {
 }): CellRecord[] {
   const { width: w, height: h, origin } = input;
   if (!Number.isInteger(w) || !Number.isInteger(h) || w < 2 || h < 2) throw new Error("מידות החצר חייבות להיות לפחות 2 על 2 קוביות שלמות.");
+  const interiorWidth = w - 2; const interiorHeight = h - 2;
   const sides: [Side, DescribedRun[]][] = [["north", input.north], ["east", input.east], ["south", input.south], ["west", input.west]];
   const byKey = new Map<string, CellRecord>();
   for (const [side, runs] of sides) {
-    const axisLength = side === "north" || side === "south" ? w : h;
-    const total = runs.reduce((sum, run) => sum + run.length.n / run.length.d, 0);
-    if (total > axisLength) throw new Error(`הרצף בצלע ${side} ארוך ממידת החצר.`);
-    const sideOrigin = side === "south" ? { x: origin.x, y: origin.y + h - 1 }
-      : side === "east" ? { x: origin.x + w - 1, y: origin.y }
-      : side === "west" ? { x: origin.x, y: origin.y }
-      : origin;
-    const cells = buildSide(runs, side, w, h, sideOrigin);
+    const axisLength = side === "north" || side === "south" ? interiorWidth : interiorHeight;
+    if (totalTicks(runs) > axisLength * P) throw new Error(`הרצף בצלע ${side} ארוך ממידת החצר.`);
+    const sideOrigin = side === "south" ? { x: origin.x + 1, y: origin.y + h - 1 }
+      : side === "east" ? { x: origin.x + w - 1, y: origin.y + 1 }
+      : side === "west" ? { x: origin.x, y: origin.y + 1 }
+      : { x: origin.x + 1, y: origin.y };
+    const cells = buildSide(runs, side, interiorWidth, interiorHeight, sideOrigin);
     for (const cell of cells) {
       const key = `${cell.x},${cell.y}`;
       const prior = byKey.get(key);
@@ -64,5 +77,16 @@ export function buildCourtyardCells(input: {
       byKey.set(key, cell);
     }
   }
+
+  const northLength = totalTicks(input.north); const eastLength = totalTicks(input.east);
+  const southLength = totalTicks(input.south); const westLength = totalTicks(input.west);
+  const addCorner = (x: number, y: number, typeId: string | undefined) => {
+    if (!typeId) return;
+    byKey.set(`${x},${y}`, { x, y, regions: normalizeCellRegions([{ xStart: { n: 0, d: 1 }, xEnd: { n: 1, d: 1 }, yStart: { n: 0, d: 1 }, yEnd: { n: 1, d: 1 }, typeId }]) });
+  };
+  if (northLength > 0 && westLength === interiorHeight * P) addCorner(origin.x, origin.y, endpointType(input.north, true));
+  if (northLength === interiorWidth * P && eastLength > 0) addCorner(origin.x + w - 1, origin.y, endpointType(input.north, false));
+  if (eastLength === interiorHeight * P && southLength > 0) addCorner(origin.x + w - 1, origin.y + h - 1, endpointType(input.south, true));
+  if (southLength === interiorWidth * P && westLength > 0) addCorner(origin.x, origin.y + h - 1, endpointType(input.south, false));
   return [...byKey.values()];
 }

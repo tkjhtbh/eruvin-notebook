@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
-import { computeRuns, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
+import { computeRuns, cornerCellKeys, findConnectedComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CanvasText, type CellRecord, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -211,6 +211,7 @@ export function App() {
   const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
   const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns), [horizontalRuns, verticalRuns]);
+  const cornerKeys = useMemo(() => cornerCellKeys(cellList), [cellList]);
   const diagonalRunLabels = useMemo(() => layoutOverlayRunLabels(draftContext.overlayCells ?? [], cellList), [draftContext.overlayCells, cellList]);
   const rectangleOutlines = useMemo(() => findRectangleOutlines(cellList), [cellList]);
   const canvasScrollRange = useMemo(() => {
@@ -515,6 +516,10 @@ export function App() {
             }
           }
         }
+        if (record && cornerKeys.has(`${x},${y}`)) {
+          context.fillStyle = "#25292d";
+          context.fillRect(left, top, cellSize, cellSize);
+        }
       }
     }
 
@@ -605,7 +610,7 @@ export function App() {
       drawDimensionLine(context, left, top - edge, right, top - edge, `רוחב ${outline.width}`, (left + right) / 2, top - edge);
       drawDimensionLine(context, left - edge, top, left - edge, bottom, `אורך ${outline.height}`, left - edge, (top + bottom) / 2);
     }
-  }, [canvasSize, cellSize, cells, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, offset, rectangleOutlines, runLabels, selectedArea, showRunNumbers]);
+  }, [canvasSize, cellSize, cells, cornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, offset, rectangleOutlines, runLabels, selectedArea, showRunNumbers]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;

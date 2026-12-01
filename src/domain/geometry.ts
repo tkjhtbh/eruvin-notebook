@@ -188,8 +188,22 @@ export function isFullRegion(region: SubCellRegion): boolean {
 export type RunDirection = "horizontal" | "vertical";
 export interface CellRun { typeId: string; line: number; start: number; length: number; }
 
-export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection): CellRun[] {
-  const segments = [...cells].flatMap((cell) => cell.regions.map((region) => {
+export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
+  const all = [...cells];
+  const occupied = new Set(all.filter((cell) => cell.regions.length > 0).map((cell) => `${cell.x},${cell.y}`));
+  return new Set(all.filter((cell) => {
+    if (cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!)) return false;
+    const horizontalNeighbors = Number(occupied.has(`${cell.x - 1},${cell.y}`)) + Number(occupied.has(`${cell.x + 1},${cell.y}`));
+    const verticalNeighbors = Number(occupied.has(`${cell.x},${cell.y - 1}`)) + Number(occupied.has(`${cell.x},${cell.y + 1}`));
+    return horizontalNeighbors === 1 && verticalNeighbors === 1;
+  })
+    .map((cell) => `${cell.x},${cell.y}`));
+}
+
+export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection, options: { includeCorners?: boolean } = {}): CellRun[] {
+  const all = [...cells];
+  const corners = options.includeCorners ? new Set<string>() : cornerCellKeys(all);
+  const segments = all.filter((cell) => !corners.has(`${cell.x},${cell.y}`)).flatMap((cell) => cell.regions.map((region) => {
     const crossStart = direction === "horizontal" ? cell.y + region.yStart.n / region.yStart.d : cell.x + region.xStart.n / region.xStart.d;
     const crossEnd = direction === "horizontal" ? cell.y + region.yEnd.n / region.yEnd.d : cell.x + region.xEnd.n / region.xEnd.d;
     const start = direction === "horizontal" ? cell.x + region.xStart.n / region.xStart.d : cell.y + region.yStart.n / region.yStart.d;
@@ -338,8 +352,11 @@ export function summarizeLine(cells: Iterable<CellRecord>, bounds: RectangleBoun
   const end = horizontal ? Math.max(bounds.minX, bounds.maxX) : Math.max(bounds.minY, bounds.maxY);
   const line = horizontal ? bounds.minY : bounds.minX;
   const map = new Map<number, string>();
-  for (const cell of cells) {
+  const all = [...cells];
+  const corners = cornerCellKeys(all);
+  for (const cell of all) {
     if ((horizontal ? cell.y : cell.x) !== line || cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!)) continue;
+    if (corners.has(`${cell.x},${cell.y}`)) continue;
     map.set(horizontal ? cell.x : cell.y, cell.regions[0]!.typeId);
   }
   const result: Array<{ typeId: string | null; length: number }> = [];

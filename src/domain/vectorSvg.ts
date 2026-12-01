@@ -1,5 +1,5 @@
 import type { CanvasText, CellRecord, OverlayCell } from "./model";
-import { computeRuns, type CellRun } from "./geometry";
+import { computeRuns, cornerCellKeys, type CellRun } from "./geometry";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
 
 export type SvgStyle = "monochrome" | "color";
@@ -72,8 +72,8 @@ function coveredByPerpendicular(run: CellRun, perpendicularRuns: CellRun[], requ
 
 function centerlineMarkup(cells: CellRecord[]): string {
   if (cells.length === 0) return "";
-  const horizontal = computeRuns(cells, "horizontal");
-  const vertical = computeRuns(cells, "vertical");
+  const horizontal = computeRuns(cells, "horizontal", { includeCorners: true });
+  const vertical = computeRuns(cells, "vertical", { includeCorners: true });
   const minX = Math.min(...cells.map((cell) => cell.x));
   const maxX = Math.max(...cells.map((cell) => cell.x + 1));
   const minY = Math.min(...cells.map((cell) => cell.y));
@@ -161,6 +161,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const widthMm = viewWidth * millimetersPerUnit;
   const heightMm = viewHeight * millimetersPerUnit;
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
+  const corners = cornerCellKeys(options.cells);
   const lines = scene.primitives.filter((item): item is VectorLinePrimitive => item.kind === "line");
   const overlayTypes = new Map((options.overlayCells ?? []).map((overlay) => [overlay.id, overlay.typeId]));
   const overlayLineMarkup = lines.filter((item) => item.id.startsWith("overlay-")).map((item) => {
@@ -175,7 +176,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   }).join("");
   const metadataText = escapeXml(metadata(scene, options));
   const drawingMarkup = diagramMode === "cells"
-    ? `${polygons.map((item) => polygonMarkup(item, style)).join("")}${lines.map(lineMarkup).join("")}`
+    ? `${polygons.map((item) => corners.has(`${item.cellX},${item.cellY}`) ? `<polygon id="region-${escapeXml(item.id)}" points="${item.points.map(point).join(" ")}" fill="#000000"/>` : polygonMarkup(item, style)).join("")}${lines.map(lineMarkup).join("")}`
     : `${centerlineMarkup(options.cells)}${overlayLineMarkup}`;
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,

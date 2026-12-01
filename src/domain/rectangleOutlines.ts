@@ -41,7 +41,8 @@ export function findRectangleOutlines(cells: Iterable<CellRecord>): RectangleOut
     const expected = width >= 2 && height >= 2 ? 2 * width + 2 * height - 4 : -1;
     if (component.length !== expected) continue;
     if (component.some((cell) => cell.x !== minX && cell.x !== maxX && cell.y !== minY && cell.y !== maxY)) continue;
-    results.push({ minX, maxX, minY, maxY, width, height });
+    // The two endpoint tiles belong to the turns, so wall length is the cells between them.
+    results.push({ minX, maxX, minY, maxY, width: Math.max(0, width - 2), height: Math.max(0, height - 2) });
   }
   return results;
 }
