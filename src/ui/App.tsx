@@ -46,6 +46,7 @@ type Drag =
   | { kind: "overlayMove"; ids: Set<string>; startWorld: Point; currentOverlayCells: OverlayCell[]; layersBefore: CanvasLayerState; moved: boolean }
   | { kind: "textMove"; annotation: CanvasText; currentAnnotation: CanvasText; startWorld: Point; startPoint: Point; moved: boolean; layersBefore: CanvasLayerState }
   | { kind: "selection"; startCell: Point; currentCell: Point }
+  | { kind: "shapeMove"; sourceCells: CellRecord[]; beforeCells: Map<string, CellRecord>; startWorld: Point; layersBefore: CanvasLayerState; currentLayers: CanvasLayerState; overlayIds: Set<string>; annotationIds: Set<string>; currentDelta: Point; moved: boolean; blocked: boolean }
   | { kind: "pan"; start: Point; offset: Point };
 
 const DEFAULT_CELL_SIZE = 32;
@@ -926,8 +927,22 @@ export function App() {
     const worldPoint = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
     if (tool === "select") {
       const cell = screenToWorld(point, camera);
-      dragRef.current = { kind: "selection", startCell: cell, currentCell: cell };
-      setSelectionPreview({ startCell: cell, currentCell: cell }); event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
+      const selectedHit = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
+      const component = selectedHit ? selectedArea! : findDrawingComponent(cellsRef.current.values(), cell.x, cell.y);
+      if (component.length > 0) {
+        const minX = Math.min(...component.map((item) => item.x)); const maxX = Math.max(...component.map((item) => item.x + 1));
+        const minY = Math.min(...component.map((item) => item.y)); const maxY = Math.max(...component.map((item) => item.y + 1));
+        const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+        const overlayIds = new Set(layersBefore.overlayCells.filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY).map((item) => item.id));
+        const annotationIds = new Set(layersBefore.annotations.filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY).map((item) => item.id));
+        dragRef.current = { kind: "shapeMove", sourceCells: component, beforeCells: new Map(cellsRef.current), startWorld: worldPoint, layersBefore, currentLayers: layersBefore, overlayIds, annotationIds, currentDelta: { x: 0, y: 0 }, moved: false, blocked: false };
+        setSelectedArea(component); setSelectionPreview(undefined);
+        setStatus("הציור נבחר. גררו אותו כדי להזיז, או השתמשו בפקודות העתקה.");
+      } else {
+        dragRef.current = { kind: "selection", startCell: cell, currentCell: cell };
+        setSelectionPreview({ startCell: cell, currentCell: cell });
+      }
+      event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
     }
     if (tool === "paste") {
       const copied = readCanvasClipboard();
@@ -1043,6 +1058,10 @@ export function App() {
         const context = event.currentTarget.getContext("2d");
         const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset) : undefined;
         setHoveredTextId(existing?.id); event.currentTarget.style.cursor = existing ? "pointer" : "text";
+      } else if (tool === "select") {
+        const cell = screenToWorld(point, camera);
+        setHoveredTextId(undefined);
+        event.currentTarget.style.cursor = cellsRef.current.has(cellKey(cell)) ? "grab" : "crosshair";
       } else { setHoveredTextId(undefined); event.currentTarget.style.cursor = "crosshair"; }
       return;
     }
@@ -1062,6 +1081,30 @@ export function App() {
     if (drag.kind === "selection") {
       drag.currentCell = screenToWorld(point, camera);
       setSelectionPreview({ startCell: drag.startCell, currentCell: drag.currentCell });
+      return;
+    }
+    if (drag.kind === "shapeMove") {
+      event.currentTarget.style.cursor = "grabbing";
+      const world = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
+      if (Math.hypot(point.x - (drag.startWorld.x * cellSize + offset.x), point.y - (drag.startWorld.y * cellSize + offset.y)) > 4) drag.moved = true;
+      if (!drag.moved) return;
+      const dx = Math.round(world.x - drag.startWorld.x); const dy = Math.round(world.y - drag.startWorld.y);
+      const sourceKeys = new Set(drag.sourceCells.map((item) => cellKey(item)));
+      const destinationKeys = drag.sourceCells.map((item) => cellKey({ x: item.x + dx, y: item.y + dy }));
+      if (destinationKeys.some((key) => drag.beforeCells.has(key) && !sourceKeys.has(key))) { drag.blocked = true; return; }
+      drag.blocked = false;
+      drag.currentDelta = { x: dx, y: dy };
+      const next = new Map(drag.beforeCells);
+      for (const item of drag.sourceCells) next.delete(cellKey(item));
+      const movedCells = drag.sourceCells.map((item) => ({ ...item, x: item.x + dx, y: item.y + dy }));
+      for (const item of movedCells) next.set(cellKey(item), item);
+      updateCells(next);
+      setSelectedArea(movedCells);
+      drag.currentLayers = {
+        overlayCells: drag.layersBefore.overlayCells.map((item) => drag.overlayIds.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+        annotations: drag.layersBefore.annotations.map((item) => drag.annotationIds.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+      };
+      setDraftContext((current) => ({ ...current, ...drag.currentLayers }));
       return;
     }
     if (drag.kind === "diagonal") {
@@ -1111,8 +1154,27 @@ export function App() {
       const minY = Math.min(drag.startCell.y, drag.currentCell.y); const maxY = Math.max(drag.startCell.y, drag.currentCell.y);
       let selection = [...cellsRef.current.values()].filter((cell) => cell.x >= minX && cell.x <= maxX && cell.y >= minY && cell.y <= maxY);
       if (minX === maxX && minY === maxY && selection.length === 1) selection = findDrawingComponent(cellsRef.current.values(), minX, minY);
-      setSelectedArea(selection); setSelectionPreview(undefined); setTool("quick");
-      setStatus(selection.length ? `נבחרו ${selection.length} משבצות. אפשר להעתיק או להעביר אותן.` : "לא נמצאו משבצות בתוך אזור הבחירה.");
+      setSelectedArea(selection); setSelectionPreview(undefined);
+      setStatus(selection.length ? `נבחרו ${selection.length} משבצות. אפשר לגרור כדי להזיז או להעתיק.` : "לא נמצאו משבצות בתוך אזור הבחירה.");
+    }
+    else if (drag?.kind === "shapeMove") {
+      const dx = drag.currentDelta.x; const dy = drag.currentDelta.y;
+      if (drag.moved && (dx !== 0 || dy !== 0)) {
+        const allKeys = new Set([...drag.beforeCells.keys(), ...cellsRef.current.keys()]);
+        const changes = [...allKeys].flatMap((key) => {
+          const before = drag.beforeCells.get(key); const after = cellsRef.current.get(key);
+          return JSON.stringify(before) === JSON.stringify(after) ? [] : [{ key, ...(before ? { before } : {}), ...(after ? { after } : {}) }];
+        });
+        const layersAfter = drag.currentLayers;
+        const layersChanged = JSON.stringify(drag.layersBefore) !== JSON.stringify(layersAfter);
+        if (changes.length || layersChanged) commitAction("הזזת ציור", changes, layersChanged ? { before: drag.layersBefore, after: layersAfter } : undefined);
+        setStatus(drag.blocked ? "הציור הוזז; המיקום האחרון שבחרתם תפוס ולכן לא הוזז הלאה." : "הציור הוזז");
+      } else if (drag.blocked) {
+        setStatus("אי אפשר להעביר את הציור למקום תפוס.");
+      } else {
+        setSelectedArea(drag.sourceCells);
+        setStatus(`הציור נבחר (${drag.sourceCells.length} משבצות). אפשר לגרור להזזה או להעתיק.`);
+      }
     }
     else if (drag?.kind === "courtyard") {
       const perimeter = rectanglePerimeter(drag.startCell, drag.currentCell);

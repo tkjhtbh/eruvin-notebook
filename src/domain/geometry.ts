@@ -227,7 +227,16 @@ export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
 export function openCornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
   const all = [...cells];
   const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
-  return new Set([...geometricCornerKeys(all)].filter((key) => {
+  const corners = geometricCornerKeys(all);
+  for (const cell of all) {
+    if (cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!) || cell.regions[0]!.typeId !== "open") continue;
+    const left = isBuiltRegion(byPosition.get(`${cell.x - 1},${cell.y}`), "right");
+    const right = isBuiltRegion(byPosition.get(`${cell.x + 1},${cell.y}`), "left");
+    const top = isBuiltRegion(byPosition.get(`${cell.x},${cell.y - 1}`), "bottom");
+    const bottom = isBuiltRegion(byPosition.get(`${cell.x},${cell.y + 1}`), "top");
+    if ((left !== right && top && bottom) || (top !== bottom && left && right)) corners.add(`${cell.x},${cell.y}`);
+  }
+  return new Set([...corners].filter((key) => {
     const cell = byPosition.get(key);
     return Boolean(cell && cell.regions.length === 1 && isFullRegion(cell.regions[0]!) && cell.regions[0]!.typeId === "open");
   }));
@@ -237,7 +246,17 @@ function excludedCornerKeys(cells: Iterable<CellRecord>, direction: RunDirection
   const all = [...cells];
   const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
   const dark = cornerCellKeys(all);
-  return new Set([...geometricCornerKeys(all)].filter((key) => {
+  const corners = geometricCornerKeys(all);
+  // At a T-junction, assign the shared tile to the wall that continues straight through it.
+  for (const cell of all) {
+    if (cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!)) continue;
+    const left = isBuiltRegion(byPosition.get(`${cell.x - 1},${cell.y}`), "right");
+    const right = isBuiltRegion(byPosition.get(`${cell.x + 1},${cell.y}`), "left");
+    const top = isBuiltRegion(byPosition.get(`${cell.x},${cell.y - 1}`), "bottom");
+    const bottom = isBuiltRegion(byPosition.get(`${cell.x},${cell.y + 1}`), "top");
+    if ((left !== right && top && bottom) || (top !== bottom && left && right)) corners.add(`${cell.x},${cell.y}`);
+  }
+  return new Set([...corners].filter((key) => {
     if (dark.has(key)) return true;
     const [x, y] = key.split(",").map(Number);
     const corner = byPosition.get(key);
@@ -245,6 +264,9 @@ function excludedCornerKeys(cells: Iterable<CellRecord>, direction: RunDirection
     if (!corner || corner.regions.length !== 1 || !isFullRegion(corner.regions[0]!) || corner.regions[0]!.typeId !== "built") return true;
     const horizontalBuilt = isBuiltRegion(byPosition.get(`${x - 1},${y}`), "right") || isBuiltRegion(byPosition.get(`${x + 1},${y}`), "left");
     const verticalBuilt = isBuiltRegion(byPosition.get(`${x},${y - 1}`), "bottom") || isBuiltRegion(byPosition.get(`${x},${y + 1}`), "top");
+    const horizontalThrough = isBuiltRegion(byPosition.get(`${x - 1},${y}`), "right") && isBuiltRegion(byPosition.get(`${x + 1},${y}`), "left");
+    const verticalThrough = isBuiltRegion(byPosition.get(`${x},${y - 1}`), "bottom") && isBuiltRegion(byPosition.get(`${x},${y + 1}`), "top");
+    if (horizontalThrough !== verticalThrough) return direction === "horizontal" ? !horizontalThrough : !verticalThrough;
     // When neither side is built, still count the standing corner once horizontally.
     const countHorizontally = horizontalBuilt || !verticalBuilt;
     return direction === "horizontal" ? !countHorizontally : countHorizontally;
