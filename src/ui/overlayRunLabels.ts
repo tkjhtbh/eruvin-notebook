@@ -48,7 +48,7 @@ export function layoutOverlayRunLabels(cells: OverlayCell[], straightCells: Cell
     let previous = start;
     let runLength = 1;
     const addRun = (end: number, length: number) => {
-      if (length < 2) return;
+      if (length < 1) return;
       const centerPosition = (start + end) / 2;
       labels.push({
         length,

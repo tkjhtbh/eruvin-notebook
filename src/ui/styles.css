@@ -27,10 +27,9 @@
   --color-secondary-subtle: color-mix(in srgb, var(--color-secondary, #536579) 12%, transparent);
 }
 
-html[data-otzaria-plugin="true"] { font-size: var(--font-size-base, 16px); }
-html[data-otzaria-plugin="true"] body { color: var(--color-on-surface, #263544); background: var(--surface-panel, var(--color-surface, #f3f5f7)); font-family: var(--font-ui, "Rubik", system-ui, sans-serif); font-size: var(--font-size-base, 16px); line-height: var(--line-height, 1.5); }
+html[data-otzaria-plugin="true"] body { color: var(--color-on-surface, #263544); background: var(--surface-panel, var(--color-surface, #f3f5f7)); }
 html[data-otzaria-plugin="true"] .app-shell { color: var(--color-on-surface, #263544); background: var(--surface-panel, var(--color-surface, #f3f5f7)); }
-html[data-otzaria-plugin="true"] .topbar { min-height: var(--top-bar-height, 56px); height: auto; padding-block: .35rem; background: var(--surface-top-bar, var(--color-surface-container-high, #fff)); color: var(--color-on-surface, #263544); border-bottom: 1px solid var(--color-outline-variant, #e2e7eb); box-shadow: 0 1px 2px color-mix(in srgb, var(--color-shadow, #000) 8%, transparent); }
+html[data-otzaria-plugin="true"] .topbar { background: var(--surface-top-bar, var(--color-surface-container-high, #fff)); color: var(--color-on-surface, #263544); border-bottom-color: var(--color-outline-variant, #e2e7eb); }
 html[data-otzaria-plugin="true"] .brand-mark { background: var(--color-primary, #315b78); color: var(--color-on-primary, #fff); }
 html[data-otzaria-plugin="true"] .brand-copy .eyebrow { color: var(--color-on-surface-variant, #556573); }
 html[data-otzaria-plugin="true"] .document-title { color: var(--color-on-surface, #263544); }
@@ -41,9 +40,6 @@ html[data-otzaria-plugin="true"] .primary-button, html[data-otzaria-plugin="true
 html[data-otzaria-plugin="true"] .ribbon-tabs button.active, html[data-otzaria-plugin="true"] .workspace-tab.active { color: var(--color-primary, #244d69); background: var(--color-primary-subtle); border-color: var(--color-outline, #dce3e8); }
 html[data-otzaria-plugin="true"] .library-drawer, html[data-otzaria-plugin="true"] .library-screen { background-color: var(--surface-panel, var(--color-surface, #f3f5f7)); color: var(--color-on-surface, #263544); }
 html[data-otzaria-plugin="true"] .library-card, html[data-otzaria-plugin="true"] .collection-manager, html[data-otzaria-plugin="true"] .collection-viewer, html[data-otzaria-plugin="true"] .explanation-dialog, html[data-otzaria-plugin="true"] .canvas-note-popover, html[data-otzaria-plugin="true"] .saved-draft-toast, html[data-otzaria-plugin="true"] .draft-badge { background-color: var(--surface-card, var(--color-surface, #fff)); color: var(--color-on-surface, #263544); border-color: var(--color-outline-variant, #e2e7eb); }
-html[data-otzaria-plugin="true"] :is(button, input, textarea, select, .toolbar-icon-button, .workspace-tab, .library-card, .collection-manager, .collection-viewer, .explanation-dialog, .canvas-note-popover, .saved-draft-toast, .draft-badge) { border-radius: var(--radius); font-family: var(--font-ui, "Rubik", system-ui, sans-serif); }
-html[data-otzaria-plugin="true"] .floating-new-button { border-radius: 50%; }
-html[data-otzaria-plugin="true"] :is(.topbar, .toolbar, .ribbon-tabs, .ribbon-actions, .app-shell, .library-drawer, .library-screen, .library-card, .collection-manager, .collection-viewer, .explanation-dialog, .canvas-note-popover, .saved-draft-toast, .draft-badge, input, textarea, select, button) { transition-property: background-color, color, border-color, box-shadow; transition-duration: 160ms; transition-timing-function: ease-out; }
 html[data-otzaria-plugin="true"] .toolbar-icon-button:hover:not(:disabled), html[data-otzaria-plugin="true"] .toolbar-icon-button:focus-visible, html[data-otzaria-plugin="true"] .ribbon-tabs button:hover, html[data-otzaria-plugin="true"] .workspace-tab:hover { color: var(--color-primary, #315b78); background: var(--color-primary-subtle); border-color: var(--color-outline-variant, #e2e7eb); }
 html[data-otzaria-plugin="true"] .secondary-button, html[data-otzaria-plugin="true"] .zoom-button, html[data-otzaria-plugin="true"] .zoom-reset, html[data-otzaria-plugin="true"] .library-controls input, html[data-otzaria-plugin="true"] .library-controls select, html[data-otzaria-plugin="true"] .explanation-dialog input, html[data-otzaria-plugin="true"] .explanation-dialog select, html[data-otzaria-plugin="true"] .explanation-dialog textarea { background: var(--surface-card, var(--color-surface, #fff)); color: var(--color-on-surface, #263544); border-color: var(--color-outline, #dce3e8); }
 html[data-otzaria-plugin="true"] :is(.eyebrow, .brand-copy .eyebrow, .ribbon-group-title, .draft-badge, .canvas-heading p, .canvas-footer, .library-status, .diagram-export-note, .diagram-export-status) { color: var(--color-on-surface-variant, #556573); }
@@ -53,7 +49,6 @@ html[data-otzaria-plugin="true"] :is(.library-title, .collection-title, .canvas-
 html[data-otzaria-plugin="true"] .canvas-note-toggle.active, html[data-otzaria-plugin="true"] .canvas-note-toggle:hover { color: var(--color-primary, #315b78); background: var(--color-primary-subtle); }
 html[data-otzaria-plugin="true"] :is(.library-empty, .library-status, .diagram-export-preview, .canvas-note-popover) { border-color: var(--color-outline-variant, #e2e7eb); }
 html[data-otzaria-plugin="true"] .canvas-viewport { background-color: var(--surface-card, #fff); border-color: var(--color-outline-variant, #e2e7eb); }
-html[data-otzaria-plugin="true"] .topbar, html[data-otzaria-plugin="true"] .toolbar, html[data-otzaria-plugin="true"] .ribbon-tabs, html[data-otzaria-plugin="true"] .ribbon-actions, html[data-otzaria-plugin="true"] .library-drawer, html[data-otzaria-plugin="true"] .library-screen, html[data-otzaria-plugin="true"] .library-card, html[data-otzaria-plugin="true"] .collection-manager, html[data-otzaria-plugin="true"] .collection-viewer, html[data-otzaria-plugin="true"] .explanation-dialog { border-radius: var(--radius); }
 
 /* Compact, icon-led workspace ribbon */
 .app-shell { padding-inline: clamp(8px, 2vw, 34px); }

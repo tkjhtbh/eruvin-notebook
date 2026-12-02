@@ -1585,6 +1585,7 @@ export function App() {
             <span className="summary-built">עומד {formatRunLength(drawingSummary.total.built)}</span>
             <span className="summary-open">פרוץ {formatRunLength(drawingSummary.total.open)}</span>
             {drawingSummary.sides?.map((side) => <span className="summary-side" key={side.name}>{side.name} {formatRunLength(side.total)} · <i className="summary-built">{formatRunLength(side.built)} עומד</i> · <i className="summary-open">{formatRunLength(side.open)} פרוץ</i></span>)}
+            <button type="button" className="text-button" onClick={() => copySelectedArea()}>העתק ציור נבחר</button>
           </>}
         </div>}
         <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px` }}>

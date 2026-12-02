@@ -1,10 +1,12 @@
+import { memo } from "react";
 import { CELL_TYPES } from "../domain/cellTypes";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys } from "../domain/geometry";
 import type { DiagramGeometry } from "../domain/model";
+import { visibleRunLabels } from "./runLabels";
 
 const fraction = (value: { n: number; d: number }) => value.n / value.d;
 
-export function DiagramPreview({ geometry, className = "", showNumbers = false }: { geometry: DiagramGeometry; className?: string; showNumbers?: boolean }) {
+function DiagramPreviewComponent({ geometry, className = "", showNumbers = false }: { geometry: DiagramGeometry; className?: string; showNumbers?: boolean }) {
   if (geometry.cells.length === 0 && !geometry.overlayCells?.length && !geometry.annotations?.length) return <div className={`diagram-preview empty-preview ${className}`}>ציור ריק</div>;
   let minX = Number.POSITIVE_INFINITY;
   let minY = Number.POSITIVE_INFINITY;
@@ -23,13 +25,14 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
   const patternId = `dots-${geometry.id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const corners = cornerCellKeys(geometry.cells);
   const openCorners = openCornerCellKeys(geometry.cells);
-  const runLabels = showNumbers ? [
-    ...computeRuns(geometry.cells, "horizontal").filter((run) => run.length >= 2).map((run) => ({
+  const runs = showNumbers ? visibleRunLabels(computeRuns(geometry.cells, "horizontal"), computeRuns(geometry.cells, "vertical")) : undefined;
+  const runLabels = runs ? [
+    ...runs.horizontal.map((run) => ({
       x: run.start + run.length / 2,
       y: run.line + 0.25,
       text: String(run.length),
     })),
-    ...computeRuns(geometry.cells, "vertical").filter((run) => run.length >= 2).map((run) => ({
+    ...runs.vertical.map((run) => ({
       x: run.line + 0.5,
       y: run.start + run.length / 2 + 0.25,
       text: String(run.length),
@@ -46,7 +49,7 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
         const isCorner = corners.has(`${cell.x},${cell.y}`);
         const color = isCorner ? "#25292d" : CELL_TYPES.find((type) => type.id === region.typeId)?.color ?? "#aeb8c0";
         return <g key={`${cell.x},${cell.y}:${index}`}>
-          <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={color} stroke="#ffffff" strokeWidth={Math.min(width, height) * 0.012} />
+          <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={color} stroke="#435363" strokeWidth="0.025" />
           {region.typeId === "open" && !isCorner && <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={`url(#${patternId})`} />}
           {region.typeId === "open" && openCorners.has(`${cell.x},${cell.y}`) && <path d={`M ${x + regionWidth * 0.25} ${y + regionHeight * 0.25} L ${x + regionWidth * 0.75} ${y + regionHeight * 0.75} M ${x + regionWidth * 0.75} ${y + regionHeight * 0.25} L ${x + regionWidth * 0.25} ${y + regionHeight * 0.75}`} fill="none" stroke="#46545b" strokeOpacity=".82" strokeWidth={Math.min(width, height) * 0.035} strokeLinecap="round" />}
           {isFullRegion(region) && <title>{region.typeId === "open" ? "פרוץ" : "בנוי"}</title>}
@@ -67,3 +70,5 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
     </svg>
   );
 }
+
+export const DiagramPreview = memo(DiagramPreviewComponent);

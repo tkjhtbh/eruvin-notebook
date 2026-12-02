@@ -14,11 +14,13 @@ describe("automatic run label placement", () => {
     expect(labels[1]?.length).toBe(3);
   });
 
-  it("does not number a single cell in either direction", () => {
-    expect(layoutRunLabels(
+  it("shows one for a single-cell run only once across both axes", () => {
+    const labels = layoutRunLabels(
       [{ typeId: "open", line: -2, start: 3, length: 1 }],
       [{ typeId: "open", line: 3, start: -2, length: 1 }],
-    )).toHaveLength(0);
+    );
+    expect(labels).toHaveLength(1);
+    expect(labels[0]).toMatchObject({ direction: "horizontal", length: 1 });
   });
 
   it("does not clutter a long run with one-cell labels in the crossing direction", () => {

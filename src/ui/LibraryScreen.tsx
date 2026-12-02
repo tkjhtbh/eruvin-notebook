@@ -93,7 +93,8 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
     }), [collectionFilter, data]);
   const activeCollectionIndex = Math.min(collectionIndex, Math.max(0, collectionItems.length - 1));
   const activeCollectionItem = collectionItems[activeCollectionIndex];
-  const exportRows = useMemo<DiagramTableRow[]>(() => data.explanations
+  // Keep checkbox selection cheap; the SVG rendering is deferred until the user opens export.
+  const exportRows = useMemo<DiagramTableRow[]>(() => !showBatchExport ? [] : data.explanations
     .filter((explanation) => selectedForExport.has(explanation.id))
     .flatMap((explanation) => {
       const geometry = data.geometries.find((item) => item.id === explanation.geometryId);
@@ -121,7 +122,7 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
             diagramMode: "lines",
           }),
       }];
-    }), [data, selectedForExport]);
+    }), [data, selectedForExport, showBatchExport]);
 
   const toggleExplanation = (id: string) => setExpandedExplanations((current) => {
     const next = new Set(current);

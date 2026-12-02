@@ -23,7 +23,7 @@ describe("Otzaria host bridge", () => {
     }));
   });
 
-  it("applies Otzaria theme colors and typography from the boot event", () => {
+  it("applies Otzaria colors without changing the notebook's typography or sizing", () => {
     let bootListener: ((payload: unknown) => void) | undefined;
     const on = vi.fn((eventName: string, listener: (payload: unknown) => void) => {
       if (eventName === "plugin.boot") bootListener = listener;
@@ -41,10 +41,11 @@ describe("Otzaria host bridge", () => {
 
     expect(on).toHaveBeenCalledWith("theme.changed", expect.any(Function));
     expect(document.documentElement.style.getPropertyValue("--color-primary")).toBe("#123456");
-    expect(document.documentElement.style.getPropertyValue("--font-main")).toContain("FrankRuhlCLM");
-    expect(document.documentElement.style.getPropertyValue("--font-ui")).toContain("Rubik");
+    expect(document.documentElement.style.getPropertyValue("--font-main")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--font-ui")).toBe("");
     expect(document.documentElement.style.getPropertyValue("--surface-panel")).toBe("#f1f2f3");
-    expect(document.documentElement.style.getPropertyValue("--top-bar-height")).toBe("56px");
+    expect(document.documentElement.style.getPropertyValue("--top-bar-height")).toBe("");
+    expect(document.documentElement.style.getPropertyValue("--radius")).toBe("");
     expect(document.documentElement.dataset.otzariaPlugin).toBe("true");
   });
 
