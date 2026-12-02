@@ -230,9 +230,12 @@ function excludedCornerKeys(cells: Iterable<CellRecord>, direction: RunDirection
   return new Set([...geometricCornerKeys(all)].filter((key) => {
     if (dark.has(key)) return true;
     const [x, y] = key.split(",").map(Number);
+    const corner = byPosition.get(key);
+    // Open corners never count. A built corner is counted once along a built continuation.
+    if (!corner || corner.regions.length !== 1 || !isFullRegion(corner.regions[0]!) || corner.regions[0]!.typeId !== "built") return true;
     const horizontalBuilt = isBuiltRegion(byPosition.get(`${x - 1},${y}`), "right") || isBuiltRegion(byPosition.get(`${x + 1},${y}`), "left");
     const verticalBuilt = isBuiltRegion(byPosition.get(`${x},${y - 1}`), "bottom") || isBuiltRegion(byPosition.get(`${x},${y + 1}`), "top");
-    // A mixed corner belongs to its built continuation only; when neither side is built, count it horizontally once.
+    // When neither side is built, still count the standing corner once horizontally.
     const countHorizontally = horizontalBuilt || !verticalBuilt;
     return direction === "horizontal" ? !countHorizontally : countHorizontally;
   }));
