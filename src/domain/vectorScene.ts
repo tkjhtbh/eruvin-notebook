@@ -1,5 +1,6 @@
 import type { CellTypeId } from "./cellTypes";
-import { compareFractions, computeRuns, findDrawingComponent, normalizeFraction } from "./geometry";
+import { dimensionLabels } from "./dimensionLabels";
+import { compareFractions, normalizeFraction } from "./geometry";
 import type { CanvasText, CellRecord, DiagramGeometry, Fraction, OverlayCell } from "./model";
 
 export interface VectorPoint { x: Fraction; y: Fraction; }
@@ -167,36 +168,15 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     }
   }
 
-  const horizontal = computeRuns(sortedCells, "horizontal");
-  const vertical = computeRuns(sortedCells, "vertical");
-  const labels: VectorLabelPrimitive[] = [];
-  const componentByCell = new Map<string, number>();
-  let componentIndex = 0;
-  for (const cell of sortedCells) {
-    const cellKey = `${cell.x},${cell.y}`;
-    if (componentByCell.has(cellKey)) continue;
-    for (const connected of findDrawingComponent(sortedCells, cell.x, cell.y)) componentByCell.set(`${connected.x},${connected.y}`, componentIndex);
-    componentIndex++;
-  }
-  const seenDimensions = new Set<string>();
-  for (const [direction, runs] of [["horizontal", horizontal], ["vertical", vertical]] as const) {
-    for (const [index, run] of runs.entries()) {
-      if (run.length < 2) continue;
-      const cellX = direction === "horizontal" ? Math.floor(run.start) : Math.floor(run.line);
-      const cellY = direction === "horizontal" ? Math.floor(run.line) : Math.floor(run.start);
-      const dimensionKey = `${componentByCell.get(`${cellX},${cellY}`)}:${direction}:${run.typeId}:${run.length.toFixed(6)}`;
-      if (seenDimensions.has(dimensionKey)) continue;
-      seenDimensions.add(dimensionKey);
-      const center = fractionFromNumber(run.start + run.length / 2);
-      const fixed = fractionFromNumber(run.line + 0.5);
-      const position = direction === "horizontal" ? { x: center, y: fixed } : { x: fixed, y: center };
-      const centerValue = run.line + 0.5;
-      const side = direction === "horizontal"
-        ? centerValue - minY <= maxY - centerValue ? "top" : "bottom"
-        : centerValue - minX <= maxX - centerValue ? "left" : "right";
-      labels.push({ kind: "label", id: `${direction}:${index}:${run.line}:${run.start}:${run.typeId}`, position, text: String(Number(run.length.toFixed(2))), role: "dimension", direction, side });
-    }
-  }
+  // One number per wall, outside its own drawing (D-090). Identical runs on
+  // adjacent lines (a thick wall) are collapsed to the outer one; opposite
+  // walls of a courtyard each keep their own number.
+  const labels: VectorLabelPrimitive[] = dimensionLabels(sortedCells, { collapseParallel: true }).map(({ run, direction, side, along }) => {
+    const center = fractionFromNumber(along);
+    const fixed = fractionFromNumber(run.line + 0.5);
+    const position = direction === "horizontal" ? { x: center, y: fixed } : { x: fixed, y: center };
+    return { kind: "label", id: `${direction}:${run.line}:${run.start}:${run.typeId}`, position, text: String(Number(run.length.toFixed(2))), role: "dimension", direction, side };
+  });
 
   return {
     sceneVersion: 1,

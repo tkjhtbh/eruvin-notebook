@@ -569,11 +569,16 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 
 /* D-078 workspace feedback */
 .document-title { width: min(280px, 24vw); min-height: 2.25em; max-height: 2.25em; padding: 2px 1px; overflow: hidden; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.12; }
-.wall-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 16px; margin: 2px 12px 0; padding: 6px 10px; border: 1px solid #e0e6ea; border-radius: 7px; background: #f8fafb; color: #586a78; font-size: .74rem; }
+.wall-summary { position: absolute; z-index: 5; bottom: 22px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 140px); display: flex; flex-wrap: wrap; align-items: center; gap: 5px 14px; padding: 7px 12px; border: 1px solid #d6e0e7; border-radius: 9px; background: #fffffff2; color: #586a78; font-size: .74rem; box-shadow: 0 8px 24px #20394b24; }
 .wall-summary strong { color: #243b4b; font-variant-numeric: tabular-nums; }
 .wall-summary .summary-built { color: #536579; font-style: normal; font-weight: 700; }
 .wall-summary .summary-open { color: #7b858a; font-style: normal; font-weight: 700; }
 .wall-summary .summary-side { padding-inline-start: 9px; border-inline-start: 1px solid #dbe2e7; white-space: nowrap; }
+.wall-summary .summary-actions { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; }
+.wall-summary .summary-hint { color: #8a98a2; font-size: .68rem; margin-inline-start: 6px; }
+.grab-float-button { position: absolute; z-index: 4; display: inline-flex; align-items: center; gap: 4px; padding: 4px 9px 4px 7px; border: 1px solid #c9d6df; border-radius: 999px; background: #ffffffee; color: #285b7c; font: inherit; font-size: .74rem; font-weight: 700; box-shadow: 0 3px 10px #20394b26; cursor: grab; }
+.grab-float-button svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.grab-float-button:hover { background: #eef6fb; }
 .compass-label { position: absolute; z-index: 3; padding: 2px 5px; color: #627481; background: #ffffffcc; border-radius: 4px; font-size: .68rem; pointer-events: none; }
 .compass-north { top: 5px; left: 50%; transform: translateX(-50%); }
 .compass-south { bottom: 5px; left: 50%; transform: translateX(-50%); }

@@ -18,7 +18,7 @@ describe("renderVectorSceneToSvg", () => {
     expect(document.querySelector("parsererror")).toBeNull();
     const root = document.documentElement;
     expect(root.getAttribute("dir")).toBe("rtl");
-    expect(root.getAttribute("viewBox")).toBe("-3.35 1.65 1.7 1.7");
+    expect(root.getAttribute("viewBox")).toBe("-3.35 0.91 1.7 2.44");
     expect(root.getAttribute("width")).toBe("10.2mm");
     expect(document.querySelector("metadata")?.textContent).toContain("geom-1");
     expect(document.querySelectorAll("polygon")).toHaveLength(1);
@@ -107,11 +107,39 @@ describe("renderVectorSceneToSvg", () => {
     const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(1, 1, "open")];
     const document = new DOMParser().parseFromString(svgFor(cells, { diagramMode: "lines", showDimensions: false }), "image/svg+xml");
     const h = document.querySelector("#centerline-h-0");
-    const v = [...document.querySelectorAll("#diagram line")].find((line) => line.id.startsWith("centerline-v-") && line.hasAttribute("stroke-dasharray"));
-    expect(h).not.toBeNull();
-    expect(v).toBeDefined();
-    expect(Number(h!.getAttribute("x2"))).toBe(Number(v!.getAttribute("x1")));
-    expect(Number(h!.getAttribute("y1"))).toBe(Number(v!.getAttribute("y1")));
+    const verticals = [...document.querySelectorAll("#diagram line")].filter((line) => line.id.startsWith("centerline-v-"));
+    expect(h?.getAttribute("x2")).toBe("1.5");
+    // The built corner cell continues solid from its center; the open arm is dashed from the cell edge on.
+    const solid = verticals.find((line) => !line.hasAttribute("stroke-dasharray"));
+    const dashed = verticals.find((line) => line.hasAttribute("stroke-dasharray"));
+    expect([solid?.getAttribute("x1"), solid?.getAttribute("y1"), solid?.getAttribute("y2")]).toEqual(["1.5", "0.5", "1"]);
+    expect([dashed?.getAttribute("y1"), dashed?.getAttribute("y2")]).toEqual(["1", "2"]);
+  });
+
+  it("does not overhang where a built corner meets an open wall (courtyard with open segment)", () => {
+    const cells = [
+      ...Array.from({ length: 4 }, (_, x) => fullCell(x, 3, "built")),
+      fullCell(3, 1, "open"), fullCell(3, 2, "open"), fullCell(3, 0, "built"),
+    ];
+    const document = new DOMParser().parseFromString(svgFor(cells, { diagramMode: "lines", showDimensions: false }), "image/svg+xml");
+    const lines = [...document.querySelectorAll("#diagram line")].map((line) => ["x1", "y1", "x2", "y2"].map((name) => Number(line.getAttribute(name))));
+    const maxY = Math.max(...lines.flatMap(([, y1, , y2]) => [y1!, y2!]));
+    const maxX = Math.max(...lines.flatMap(([x1, , x2]) => [x1!, x2!]));
+    expect(maxY).toBe(3.5);
+    expect(maxX).toBe(3.5);
+  });
+
+  it("keeps numbers of a cross off the crossing arm", () => {
+    const cells = [
+      ...Array.from({ length: 7 }, (_, x) => fullCell(x, 3, "built")),
+      ...[0, 1, 2, 4, 5, 6].map((y) => fullCell(3, y, "built")),
+    ];
+    const labels = buildVectorScene({ cells }).primitives.filter((item) => item.kind === "label");
+    for (const label of labels) {
+      if (label.kind !== "label") continue;
+      const along = label.direction === "horizontal" ? label.position.x : label.position.y;
+      expect(Math.abs(along.n / along.d - 3.5)).toBeGreaterThan(0.9);
+    }
   });
 
   it("can render centerlines and length labels without filled cell polygons", () => {
@@ -125,15 +153,34 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain('id="centerline-h-0"');
   });
 
-  it("places line-only length labels outside the diagram above the drawing", () => {
+  it("places a single line's number just above that line", () => {
     const cells = [
       ...Array.from({ length: 4 }, (_, x) => fullCell(x, 0, "built")),
       ...Array.from({ length: 4 }, (_, x) => fullCell(x, 4, "built")),
     ];
     const document = new DOMParser().parseFromString(svgFor(cells, { diagramMode: "lines" }), "image/svg+xml");
-    const labels = [...document.querySelectorAll(".dimension-label text")];
-    expect(labels).toHaveLength(2);
-    expect(labels.every((label) => Number(label.getAttribute("y")) < 0)).toBe(true);
+    const ys = [...document.querySelectorAll(".dimension-label text")].map((label) => Number(label.getAttribute("y"))).sort((a, b) => a - b);
+    expect(ys).toHaveLength(2);
+    expect(ys[0]).toBeLessThan(0.5);
+    expect(ys[0]).toBeGreaterThan(-0.5);
+    expect(ys[1]).toBeLessThan(4.5);
+    expect(ys[1]).toBeGreaterThan(3.5);
+  });
+
+  it("keeps courtyard numbers outside each wall in both modes", () => {
+    const cells = [
+      ...Array.from({ length: 5 }, (_, x) => fullCell(x, 0, "built")),
+      ...Array.from({ length: 5 }, (_, x) => fullCell(x, 4, "built")),
+      ...[1, 2, 3].flatMap((y) => [fullCell(0, y, "built"), fullCell(4, y, "built")]),
+    ];
+    for (const diagramMode of ["cells", "lines"] as const) {
+      const document = new DOMParser().parseFromString(svgFor(cells, { diagramMode }), "image/svg+xml");
+      const points = [...document.querySelectorAll(".dimension-label text")].map((label) => ({ x: Number(label.getAttribute("x")), y: Number(label.getAttribute("y")) }));
+      expect(points).toHaveLength(4);
+      // Cells mode: outside the outer cell edges. Lines mode: outside the centerlines.
+      const [low, high] = diagramMode === "cells" ? [0, 5] : [0.5, 4.5];
+      for (const { x, y } of points) expect(x < low || x > high || y < low || y > high).toBe(true);
+    }
   });
 
   it("exports an inline figure with a compact natural size", () => {
@@ -141,7 +188,7 @@ describe("renderVectorSceneToSvg", () => {
     const svg = svgFor(cells, { figureSize: "inline", diagramMode: "lines" });
     expect(svg).toContain('width="48mm"');
     const heightMm = Number(svg.match(/height="([\d.]+)mm"/)?.[1]);
-    expect(heightMm).toBeGreaterThan(1.062959);
+    expect(heightMm).toBeGreaterThan(0.9);
   });
 
   it("can omit dimensions when labels are not wanted", () => {
@@ -200,7 +247,7 @@ describe("renderVectorSceneToSvg", () => {
     ]);
     const svg = renderVectorSceneToSvg(scene, { cells });
     expect((svg.match(/<polygon\b/g) ?? [])).toHaveLength(10_000);
-    expect(svg.match(/viewBox="([^"]+)"/)?.[1]).toBe("-5000.35 -2.35 10000.7 1.76");
+    expect(svg.match(/viewBox="([^"]+)"/)?.[1]).toBe("-5000.35 -3.09 10000.7 2.44");
     const printHtml = buildPdfPrintHtml(svg, "תרשים גדול");
     expect(printHtml).toContain("size: A4 portrait");
     expect(printHtml).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");

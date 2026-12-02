@@ -26,7 +26,8 @@ const CELL_MM = 6;
 const MAX_SIDE_MM = 160;
 const MAX_SIDE_MM_BY_FIGURE_SIZE: Record<ExportFigureSize, number> = { inline: 48, column: 90, page: MAX_SIDE_MM };
 const PADDING = 0.35;
-const LABEL_OFFSET = 0.72;
+const LINE_LABEL_CLEARANCE = 0.08;
+const LABEL_GAP = 0.12;
 const LABEL_HEIGHT = 0.62;
 const LABEL_FONT_SIZE = 0.56;
 
@@ -99,34 +100,29 @@ function centerlineMarkup(cells: CellRecord[]): string {
     .filter((run) => shouldKeep(run, "vertical", horizontal))
     .map((run, index) => ({ id: `centerline-v-${index}`, run, x: run.line + 0.5, y1: run.start, y2: run.start + run.length }));
 
-  // Meet the two centerlines at the center of an occupied corner tile. Without
-  // this adjustment each run reaches the outside edge of that tile, producing
-  // a cross shaped overhang instead of a clean turn.
-  const epsilon = 1e-7;
-  for (const h of horizontalLines) for (const v of verticalLines) {
-    const x = v.x;
-    const y = h.y;
-    const junction = byPosition.get(`${Math.floor(x)},${Math.floor(y)}`);
-    if (!junction?.regions.some(isFullRegion)) continue;
-    if (x < h.x1 - 0.5 - epsilon || x > h.x2 + 0.5 + epsilon || y < v.y1 - 0.5 - epsilon || y > v.y2 + 0.5 + epsilon) continue;
-
-    const hStartDistance = Math.abs(h.x1 - x);
-    const hEndDistance = Math.abs(h.x2 - x);
-    if (Math.min(hStartDistance, hEndDistance) <= 0.5 + epsilon && Math.abs(hStartDistance - hEndDistance) > epsilon) {
-      if (hStartDistance < hEndDistance) h.x1 = x;
-      else h.x2 = x;
-    }
-    const vStartDistance = Math.abs(v.y1 - y);
-    const vEndDistance = Math.abs(v.y2 - y);
-    if (Math.min(vStartDistance, vEndDistance) <= 1 + epsilon && Math.abs(vStartDistance - vEndDistance) > epsilon) {
-      if (vStartDistance < vEndDistance) v.y1 = y;
-      else v.y2 = y;
-    }
+  // A line that ends in a cell where the wall turns (a corner or the top of a
+  // T) must stop at that cell's center, where the perpendicular centerline
+  // passes; otherwise it overhangs into a cross. A free end (nothing turns
+  // there) keeps reaching the cell's outer edge.
+  const isFull = (x: number, y: number) => byPosition.get(`${x},${y}`)?.regions.some(isFullRegion) ?? false;
+  const occupied = (x: number, y: number) => byPosition.has(`${x},${y}`);
+  const turnsAt = (x: number, y: number, axis: "horizontal" | "vertical") => isFull(x, y) && (axis === "horizontal"
+    ? occupied(x, y - 1) || occupied(x, y + 1)
+    : occupied(x - 1, y) || occupied(x + 1, y));
+  for (const h of horizontalLines) {
+    const y = h.run.line;
+    if (Number.isInteger(h.x1) && !occupied(h.x1 - 1, y) && turnsAt(h.x1, y, "horizontal")) h.x1 += 0.5;
+    if (Number.isInteger(h.x2) && !occupied(h.x2, y) && turnsAt(h.x2 - 1, y, "horizontal")) h.x2 -= 0.5;
+  }
+  for (const v of verticalLines) {
+    const x = v.run.line;
+    if (Number.isInteger(v.y1) && !occupied(x, v.y1 - 1) && turnsAt(x, v.y1, "vertical")) v.y1 += 0.5;
+    if (Number.isInteger(v.y2) && !occupied(x, v.y2) && turnsAt(x, v.y2 - 1, "vertical")) v.y2 -= 0.5;
   }
 
   return [
-    ...horizontalLines.map((line) => typedLineMarkup(line.id, line.x1, line.y, line.x2, line.y, line.run.typeId)),
-    ...verticalLines.map((line) => typedLineMarkup(line.id, line.x, line.y1, line.x, line.y2, line.run.typeId)),
+    ...horizontalLines.filter((line) => line.x2 - line.x1 > 1e-9).map((line) => typedLineMarkup(line.id, line.x1, line.y, line.x2, line.y, line.run.typeId)),
+    ...verticalLines.filter((line) => line.y2 - line.y1 > 1e-9).map((line) => typedLineMarkup(line.id, line.x, line.y1, line.x, line.y2, line.run.typeId)),
   ].join("");
 }
 
@@ -145,29 +141,30 @@ function diagonalCenterlinesMarkup(overlays: OverlayCell[]): string {
   }).join("");
 }
 
-function labelPosition(item: VectorLabelPrimitive, diagramMode: DiagramMode, sceneLabels: VectorLabelPrimitive[], sceneBounds: VectorScene["bounds"]): { x: number; y: number } {
-  const distance = diagramMode === "lines" ? LABEL_OFFSET : -0.25;
-  const xDirection = item.side === "right" ? 1 : item.side === "left" ? -1 : 0;
-  const yDirection = item.side === "bottom" ? 1 : item.side === "top" ? -1 : 0;
-  if (diagramMode === "lines" && sceneBounds) {
-    if (item.direction === "horizontal") {
-      const rows = [...new Set(sceneLabels.filter((label) => label.direction === "horizontal").map((label) => world(label.position.y)))].sort((a, b) => a - b);
-      const rowIndex = rows.indexOf(world(item.position.y));
-      return { x: world(item.position.x), y: sceneBounds.minY - distance - Math.max(0, rowIndex) * LABEL_OFFSET };
-    }
-    if (item.direction === "vertical") {
-      return { x: (item.side === "right" ? sceneBounds.maxX : sceneBounds.minX) + (item.side === "right" ? distance : -distance), y: world(item.position.y) };
-    }
+function labelWidth(item: VectorLabelPrimitive): number { return Math.max(0.5, item.text.length * LABEL_FONT_SIZE * 0.72); }
+
+/**
+ * Puts each number just outside its own wall, on the side chosen in the scene
+ * (D-090): beside the cell edge in cells mode, beside the centerline in lines
+ * mode. It never moves to the edge of the whole figure, so a number always
+ * stays next to the wall it measures.
+ */
+function labelPosition(item: VectorLabelPrimitive, diagramMode: DiagramMode): { x: number; y: number } {
+  const edge = diagramMode === "lines" ? LINE_LABEL_CLEARANCE : 0.5;
+  const x = world(item.position.x);
+  const y = world(item.position.y);
+  const vertical = item.direction === "vertical" || item.side === "left" || item.side === "right";
+  if (vertical) {
+    const distance = edge + LABEL_GAP + labelWidth(item) / 2;
+    return { x: x + (item.side === "right" ? distance : -distance), y };
   }
-  return {
-    x: world(item.position.x) + xDirection * distance,
-    y: world(item.position.y) + yDirection * distance,
-  };
+  const distance = edge + LABEL_GAP + LABEL_HEIGHT / 2;
+  return { x, y: y + (item.side === "bottom" ? distance : -distance) };
 }
 
-function labelMarkup(item: VectorLabelPrimitive, diagramMode: DiagramMode, sceneLabels: VectorLabelPrimitive[], sceneBounds: VectorScene["bounds"]): string {
-  const { x, y } = labelPosition(item, diagramMode, sceneLabels, sceneBounds);
-  const width = Math.max(0.5, item.text.length * LABEL_FONT_SIZE * 0.72);
+function labelMarkup(item: VectorLabelPrimitive, diagramMode: DiagramMode): string {
+  const { x, y } = labelPosition(item, diagramMode);
+  const width = labelWidth(item);
   const background = diagramMode === "cells" ? `<rect x="${formatNumber(x - width / 2 - 0.08)}" y="${formatNumber(y - LABEL_HEIGHT / 2)}" width="${formatNumber(width + 0.16)}" height="${LABEL_HEIGHT}" rx="0.12" fill="#ffffff"/>` : "";
   return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl">${background}<text x="${formatNumber(x)}" y="${formatNumber(y)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="${LABEL_FONT_SIZE}" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
 }
@@ -214,8 +211,8 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const { minX, minY, maxX, maxY } = scene.bounds;
   const sceneLabels = options.showDimensions === false ? [] : scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label");
   const labelBounds = sceneLabels.map((item) => {
-    const { x, y } = labelPosition(item, diagramMode, sceneLabels, scene.bounds);
-    const width = Math.max(0.5, item.text.length * LABEL_FONT_SIZE * 0.72);
+    const { x, y } = labelPosition(item, diagramMode);
+    const width = labelWidth(item);
     return { minX: x - width / 2, maxX: x + width / 2, minY: y - LABEL_HEIGHT / 2, maxY: y + LABEL_HEIGHT / 2 };
   });
   const contentMinX = Math.min(minX, ...labelBounds.map((bounds) => bounds.minX));
@@ -258,7 +255,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map((label) => labelMarkup(label, diagramMode, sceneLabels, scene.bounds)).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map((label) => labelMarkup(label, diagramMode)).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }

@@ -42,7 +42,7 @@ describe("buildVectorScene", () => {
     ]));
   });
 
-  it("does not repeat dimensions on parallel sides of the same connected outline", () => {
+  it("labels every courtyard wall once, each outside its own wall (D-090)", () => {
     const cells = [
       ...Array.from({ length: 4 }, (_, x) => fullCell(x, 0, "built")),
       ...Array.from({ length: 4 }, (_, x) => fullCell(x, 3, "built")),
@@ -50,8 +50,28 @@ describe("buildVectorScene", () => {
       fullCell(0, 2, "built"), fullCell(3, 2, "built"),
     ];
     const labels = buildVectorScene({ cells }).primitives.filter((item) => item.kind === "label");
+    expect(labels.map((label) => `${label.direction}:${label.side}:${label.text}`).sort()).toEqual([
+      "horizontal:bottom:2", "horizontal:top:2", "vertical:left:2", "vertical:right:2",
+    ]);
+  });
+
+  it("collapses a thick wall to one outside number", () => {
+    const cells = [
+      ...Array.from({ length: 5 }, (_, x) => fullCell(x, 0, "built")),
+      ...Array.from({ length: 5 }, (_, x) => fullCell(x, 1, "built")),
+    ];
+    const labels = buildVectorScene({ cells }).primitives.filter((item) => item.kind === "label" && item.direction === "horizontal");
+    // Corner cells of the block are excluded by the existing corner rule (D-079),
+    // so the measured length is 3; the point here is a single, outer number.
+    expect(labels).toEqual([expect.objectContaining({ text: "3", side: "top" })]);
+  });
+
+  it("decides the side per drawing, not per board", () => {
+    const line = Array.from({ length: 3 }, (_, x) => fullCell(x, 10, "built"));
+    const far = Array.from({ length: 3 }, (_, x) => fullCell(x, 0, "built"));
+    const labels = buildVectorScene({ cells: [...line, ...far] }).primitives.filter((item) => item.kind === "label");
     expect(labels).toHaveLength(2);
-    expect(labels.map((label) => `${label.direction}:${label.text}`).sort()).toEqual(["horizontal:2", "vertical:2"]);
+    expect(labels.every((label) => label.kind === "label" && label.side === "top")).toBe(true);
   });
 
   it("keeps dimensions for disconnected drawings with matching lengths", () => {

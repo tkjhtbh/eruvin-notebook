@@ -220,6 +220,10 @@ export function App() {
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [cellSize, setCellSize] = useState(DEFAULT_CELL_SIZE);
   const [status, setStatus] = useState("לחצו על משבצת כדי להתחיל לצייר");
+  // Floating "grab" button over the drawing under the pointer (D-088 #9).
+  const [grabHover, setGrabHover] = useState<{ cell: Point; keys: Set<string>; minX: number; minY: number; maxX: number; maxY: number }>();
+  const grabHideTimerRef = useRef<number | undefined>(undefined);
+  const keyActionsRef = useRef<{ moveSelectedArea: (dx: number, dy: number) => void }>({ moveSelectedArea: () => undefined });
 
   useEffect(() => {
     const refreshBackupStatus = () => setBackupStatus(getBackupReminderStatus());
@@ -231,7 +235,7 @@ export function App() {
   const cellList = useMemo(() => [...cells.values()], [cells]);
   const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
   const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
-  const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns), [horizontalRuns, verticalRuns]);
+  const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns, cellList), [cellList, horizontalRuns, verticalRuns]);
   const drawingSummary = useMemo(() => {
     if (!selectedArea?.length) return undefined;
     const connected = findDrawingComponent(selectedArea, selectedArea[0]!.x, selectedArea[0]!.y);
@@ -319,6 +323,10 @@ export function App() {
   }, []);
 
   const applyHistory = useCallback((direction: "undo" | "redo") => {
+    if ((direction === "undo" ? historyRef.current.past : historyRef.current.future).length === 0) {
+      setStatus(direction === "undo" ? "אין פעולה לבטל" : "אין פעולה לשחזר");
+      return;
+    }
     const result = direction === "undo"
       ? undo(historyRef.current, cellsRef.current, { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] })
       : redo(historyRef.current, cellsRef.current, { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] });
@@ -516,6 +524,20 @@ export function App() {
     };
   }, [draftContext, loaded]);
 
+  // After loading, open the board on the drawing itself rather than on world
+  // origin: a drawing made in a larger window could otherwise be off-screen and
+  // look lost.
+  const centeredOnLoadRef = useRef(false);
+  useEffect(() => {
+    if (!loaded || centeredOnLoadRef.current || canvasSize.width === 0 || canvasSize.height === 0) return;
+    centeredOnLoadRef.current = true;
+    const list = [...cellsRef.current.values()];
+    if (!list.length) return;
+    const minX = Math.min(...list.map((cell) => cell.x)); const maxX = Math.max(...list.map((cell) => cell.x + 1));
+    const minY = Math.min(...list.map((cell) => cell.y)); const maxY = Math.max(...list.map((cell) => cell.y + 1));
+    setOffset({ x: canvasSize.width / 2 - (minX + maxX) / 2 * cellSize, y: canvasSize.height / 2 - (minY + maxY) / 2 * cellSize });
+  }, [canvasSize.height, canvasSize.width, cellSize, loaded]);
+
   useEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -550,15 +572,37 @@ export function App() {
         applyHistory("redo");
         return;
       }
-      if (event.key === "Delete" && selectedArea) {
+      if ((event.ctrlKey || event.metaKey) && key === "a" && cellsRef.current.size > 0) {
+        event.preventDefault();
+        setTool("select");
+        setSelectedArea([...cellsRef.current.values()]);
+        setStatus(`נבחרו כל ${cellsRef.current.size} המשבצות בלוח.`);
+        return;
+      }
+      if ((event.key === "Delete" || event.key === "Backspace") && selectedArea) {
         event.preventDefault();
         deleteSelectedArea();
+        return;
+      }
+      const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+      if (arrow && selectedArea && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        keyActionsRef.current.moveSelectedArea(arrow[0]!, arrow[1]!);
         return;
       }
       if (event.key === "Escape" && selectedArea) {
         event.preventDefault();
         setSelectedArea(undefined);
         setStatus("בחירת השטח בוטלה");
+        return;
+      }
+      if (event.key === "Escape" && tool !== "quick") {
+        event.preventDefault();
+        setTool("quick");
+        setCourtyardBounds(undefined);
+        setSelectionPreview(undefined);
+        setDiagonalPreview([]);
+        setStatus("חזרה לכלי ההחלפה המהירה");
         return;
       }
       if (event.code === "Space" && !(target instanceof HTMLButtonElement)) {
@@ -578,7 +622,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, copySelectedArea, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, showLibrary]);
+  }, [applyHistory, copySelectedArea, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, showLibrary, tool]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -936,6 +980,7 @@ export function App() {
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!loaded) return;
     if (event.button === 0) event.currentTarget.focus({ preventScroll: true });
+    setGrabHover(undefined);
     const point = localPoint(event);
     if (event.pointerType === "touch") { event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }
     if (event.button === 1 || spaceRef.current) {
@@ -1078,6 +1123,23 @@ export function App() {
         setHoveredTextId(undefined);
         event.currentTarget.style.cursor = cellsRef.current.has(cellKey(cell)) ? "grab" : "crosshair";
       } else { setHoveredTextId(undefined); event.currentTarget.style.cursor = "crosshair"; }
+      if (tool === "quick" || tool === "erase") {
+        const cell = screenToWorld(point, camera);
+        const key = cellKey(cell);
+        if (grabHover?.keys.has(key)) { window.clearTimeout(grabHideTimerRef.current); return; }
+        if (cellsRef.current.has(key)) {
+          window.clearTimeout(grabHideTimerRef.current);
+          const component = findDrawingComponent(cellsRef.current.values(), cell.x, cell.y);
+          setGrabHover({
+            cell, keys: new Set(component.map((item) => cellKey(item))),
+            minX: Math.min(...component.map((item) => item.x)), maxX: Math.max(...component.map((item) => item.x + 1)),
+            minY: Math.min(...component.map((item) => item.y)), maxY: Math.max(...component.map((item) => item.y + 1)),
+          });
+        } else if (grabHover) {
+          const near = cell.x >= grabHover.minX - 2 && cell.x < grabHover.maxX + 2 && cell.y >= grabHover.minY - 2 && cell.y < grabHover.maxY + 2;
+          if (!near) setGrabHover(undefined);
+        }
+      } else if (grabHover) setGrabHover(undefined);
       return;
     }
     if (drag.kind === "pan") {
@@ -1248,6 +1310,53 @@ export function App() {
     }
     dragRef.current = null;
   };
+
+  /** Selects the whole drawing under the floating grab button and switches to the select tool. */
+  const grabHoveredDrawing = () => {
+    if (!grabHover) return;
+    const component = findDrawingComponent(cellsRef.current.values(), grabHover.cell.x, grabHover.cell.y);
+    setGrabHover(undefined);
+    if (!component.length) return;
+    setTool("select");
+    setSelectedArea(component);
+    canvasRef.current?.focus({ preventScroll: true });
+    setStatus(`הציור נתפס (${component.length} משבצות). גררו להזזה, או העתיקו, גזרו ומחקו. Esc מבטל.`);
+  };
+
+  /** Moves the selected cells (and the overlays/texts inside their frame) by whole cells, as one undo step. */
+  const moveSelectedArea = (dx: number, dy: number) => {
+    if (!selectedArea?.length) return;
+    const sourceKeys = new Set(selectedArea.map((item) => cellKey(item)));
+    const before = cellsRef.current;
+    if (selectedArea.some((item) => { const key = cellKey({ x: item.x + dx, y: item.y + dy }); return before.has(key) && !sourceKeys.has(key); })) {
+      setStatus("אי אפשר להזיז את הציור למקום תפוס.");
+      return;
+    }
+    const next = new Map(before);
+    for (const item of selectedArea) next.delete(cellKey(item));
+    const moved = selectedArea.map((item) => ({ ...item, x: item.x + dx, y: item.y + dy }));
+    for (const item of moved) next.set(cellKey(item), item);
+    const keys = new Set([...sourceKeys, ...moved.map((item) => cellKey(item))]);
+    const changes: CellChange[] = [...keys].flatMap((key) => {
+      const b = before.get(key); const a = next.get(key);
+      return JSON.stringify(b) === JSON.stringify(a) ? [] : [{ key, ...(b ? { before: b } : {}), ...(a ? { after: a } : {}) }];
+    });
+    const minX = Math.min(...selectedArea.map((item) => item.x)); const maxX = Math.max(...selectedArea.map((item) => item.x + 1));
+    const minY = Math.min(...selectedArea.map((item) => item.y)); const maxY = Math.max(...selectedArea.map((item) => item.y + 1));
+    const inside = (item: { x: number; y: number }) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY;
+    const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    const layersAfter = {
+      overlayCells: layersBefore.overlayCells.map((item) => inside(item) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+      annotations: layersBefore.annotations.map((item) => inside(item) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+    };
+    const layersChanged = JSON.stringify(layersBefore) !== JSON.stringify(layersAfter);
+    updateCells(next);
+    if (layersChanged) setDraftContext((current) => ({ ...current, ...layersAfter }));
+    commitAction("הזזת ציור", changes, layersChanged ? { before: layersBefore, after: layersAfter } : undefined);
+    setSelectedArea(moved);
+    setStatus("הציור הוזז");
+  };
+  keyActionsRef.current.moveSelectedArea = moveSelectedArea;
 
   const clearBoard = () => {
     if (cellsRef.current.size === 0 && !draftContext.overlayCells?.length && !draftContext.annotations?.length) return;
@@ -1593,16 +1702,6 @@ export function App() {
           </div> : <div className="ribbon-panel"><SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} onOpenTextExperiment={ENABLE_TEXT_DIAGRAM_EXPERIMENT ? () => setShowTextDiagramExperiment(true) : undefined} /></div>}
         </div>
 
-        {drawingSummary && <div className="wall-summary" aria-label="סיכום הציור הנבחר">
-          {drawingSummary.disconnected ? <span>הבחירה כוללת כמה ציורים נפרדים; בחרו ציור אחד כדי לראות את הסיכום שלו.</span> : <>
-            <strong>{drawingSummary.sides ? "סיכום החצר" : "סיכום הציור"}</strong>
-            <span>היקף {formatRunLength(drawingSummary.total.total)}</span>
-            <span className="summary-built">עומד {formatRunLength(drawingSummary.total.built)}</span>
-            <span className="summary-open">פרוץ {formatRunLength(drawingSummary.total.open)}</span>
-            {drawingSummary.sides?.map((side) => <span className="summary-side" key={side.name}>{side.name} {formatRunLength(side.total)} · <i className="summary-built">{formatRunLength(side.built)} עומד</i> · <i className="summary-open">{formatRunLength(side.open)} פרוץ</i></span>)}
-            <button type="button" className="text-button" onClick={() => copySelectedArea()}>העתק ציור נבחר</button>
-          </>}
-        </div>}
         <div className="canvas-viewport" ref={viewportRef} style={{ backgroundSize: `${cellSize}px ${cellSize}px`, backgroundPosition: `${offset.x}px ${offset.y}px`, backgroundImage: `linear-gradient(to right, rgba(112, 130, 145, ${Math.min(0.55, 0.3 * cellSize / DEFAULT_CELL_SIZE)}) 1px, transparent 1px), linear-gradient(to bottom, rgba(112, 130, 145, ${Math.min(0.55, 0.3 * cellSize / DEFAULT_CELL_SIZE)}) 1px, transparent 1px)` }}>
           <div className="compass-label compass-north" aria-hidden="true">צפון</div><div className="compass-label compass-south" aria-hidden="true">דרום</div><div className="compass-label compass-east" aria-hidden="true">מזרח</div><div className="compass-label compass-west" aria-hidden="true">מערב</div>
           <div className="canvas-note-anchor">
@@ -1618,10 +1717,36 @@ export function App() {
             onPointerMove={onPointerMove}
             onPointerUp={(event) => { onPointerMove(event); endPointer(); }}
             onPointerCancel={endPointer}
+            onPointerLeave={() => { window.clearTimeout(grabHideTimerRef.current); grabHideTimerRef.current = window.setTimeout(() => setGrabHover(undefined), 700); }}
             onContextMenu={onCanvasContextMenu}
           />
+          {grabHover && <button
+            type="button"
+            className="grab-float-button"
+            style={{ left: `${Math.max(4, grabHover.minX * cellSize + offset.x)}px`, top: `${Math.max(4, grabHover.minY * cellSize + offset.y - 34)}px` }}
+            aria-label="תפוס את הציור — בחירה, פרטים, העתקה, גרירה ומחיקה"
+            title="תפוס את הציור"
+            onPointerEnter={() => window.clearTimeout(grabHideTimerRef.current)}
+            onClick={grabHoveredDrawing}
+          ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1V4.5a1.5 1.5 0 0 1 3 0V10m0-.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1.2a6 6 0 0 1-4.6-2.2L3.5 14a1.6 1.6 0 0 1 2.4-2.1L8 14" /></svg><span>תפוס</span></button>}
           <input className="canvas-scrollbar canvas-scrollbar-horizontal" type="range" min={canvasScrollRange.minX} max={canvasScrollRange.maxX} step="0.25" value={canvasScrollRange.x} aria-label="גלילה אופקית בלוח" title="גררו כדי לגלול לצדדים" onChange={(event) => setOffset((current) => ({ ...current, x: -Number(event.target.value) * cellSize }))} />
           <input className="canvas-scrollbar canvas-scrollbar-vertical" type="range" min={canvasScrollRange.minY} max={canvasScrollRange.maxY} step="0.25" value={canvasScrollRange.y} aria-label="גלילה אנכית בלוח" title="גררו כדי לגלול למעלה ולמטה" onChange={(event) => setOffset((current) => ({ ...current, y: -Number(event.target.value) * cellSize }))} />
+          {drawingSummary && <div className="wall-summary" aria-label="סיכום הציור הנבחר">
+            {drawingSummary.disconnected ? <span>הבחירה כוללת כמה ציורים נפרדים; בחרו ציור אחד כדי לראות את הסיכום שלו.</span> : <>
+              <strong>{drawingSummary.sides ? "סיכום החצר" : "סיכום הציור"}</strong>
+              <span>היקף {formatRunLength(drawingSummary.total.total)}</span>
+              <span className="summary-built">עומד {formatRunLength(drawingSummary.total.built)}</span>
+              <span className="summary-open">פרוץ {formatRunLength(drawingSummary.total.open)}</span>
+              {drawingSummary.sides?.map((side) => <span className="summary-side" key={side.name}>{side.name} {formatRunLength(side.total)} · <i className="summary-built">{formatRunLength(side.built)} עומד</i> · <i className="summary-open">{formatRunLength(side.open)} פרוץ</i></span>)}
+              <span className="summary-cells">{selectedArea?.length ?? 0} משבצות</span>
+            </>}
+            <span className="summary-actions">
+              <button type="button" className="text-button" onClick={() => copySelectedArea()} title="Ctrl+C">העתק</button>
+              <button type="button" className="text-button" onClick={cutSelectedArea} title="Ctrl+X">גזור</button>
+              <button type="button" className="text-button danger-text" onClick={deleteSelectedArea} title="Delete">מחק</button>
+              <span className="summary-hint">גרירה או חיצים מזיזים · Esc מבטל</span>
+            </span>
+          </div>}
           {cells.size === 0 && <div className="canvas-hint" aria-hidden="true"><span>＋</span><br />הלוח שלך מתחיל כאן</div>}
         </div>
 

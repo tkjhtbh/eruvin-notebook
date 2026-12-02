@@ -1,4 +1,8 @@
+import { dimensionLabels, visibleRunLabels } from "../domain/dimensionLabels";
 import type { CellRun } from "../domain/geometry";
+import type { CellRecord } from "../domain/model";
+
+export { visibleRunLabels };
 
 export interface RunLabel {
   typeId: string;
@@ -9,65 +13,29 @@ export interface RunLabel {
   side: "top" | "bottom" | "left" | "right";
 }
 
-export function visibleRunLabels(horizontalRuns: CellRun[], verticalRuns: CellRun[]): { horizontal: CellRun[]; vertical: CellRun[] } {
-  const epsilon = 1e-8;
-  const horizontalSpan = horizontalRuns.length ? Math.max(...horizontalRuns.map((run) => run.start + run.length)) - Math.min(...horizontalRuns.map((run) => run.start)) : 0;
-  const verticalSpan = verticalRuns.length ? Math.max(...verticalRuns.map((run) => run.start + run.length)) - Math.min(...verticalRuns.map((run) => run.start)) : 0;
-  const preferHorizontal = horizontalSpan >= verticalSpan;
-  const horizontal = horizontalRuns.filter((run) => {
-    if (run.length > 1) return true;
-    if (run.length <= 0) return false;
-    const x = run.start + run.length / 2;
-    const y = run.line + 0.5;
-    if (verticalRuns.some((candidate) => candidate.length > 1 && candidate.typeId === run.typeId && Math.abs(candidate.line + 0.5 - x) < epsilon && y >= candidate.start - epsilon && y <= candidate.start + candidate.length + epsilon)) return false;
-    const crossingSingle = verticalRuns.some((candidate) => candidate.length <= 1 && candidate.typeId === run.typeId && Math.abs(candidate.line + 0.5 - x) < epsilon && Math.abs(candidate.start + candidate.length / 2 - y) < epsilon);
-    return !crossingSingle || preferHorizontal;
-  });
-  const vertical = verticalRuns.filter((run) => {
-    if (run.length > 1) return true;
-    if (run.length <= 0) return false;
-    const x = run.line + 0.5;
-    const y = run.start + run.length / 2;
-    if (horizontalRuns.some((candidate) => candidate.length > 1 && candidate.typeId === run.typeId && Math.abs(candidate.line + 0.5 - y) < epsilon && x >= candidate.start - epsilon && x <= candidate.start + candidate.length + epsilon)) return false;
-    const crossingSingle = horizontalRuns.some((candidate) => candidate.length <= 1 && candidate.typeId === run.typeId && Math.abs(candidate.line + 0.5 - y) < epsilon && Math.abs(candidate.start + candidate.length / 2 - x) < epsilon);
-    return !crossingSingle || !preferHorizontal;
-  });
-  return { horizontal, vertical };
+function toBoardLabel(run: CellRun, direction: "horizontal" | "vertical", side: RunLabel["side"], along = run.start + run.length / 2): RunLabel {
+  if (direction === "horizontal") {
+    return { typeId: run.typeId, length: run.length, direction, centerX: along, centerY: side === "top" ? run.line - 0.25 : run.line + 1.25, side };
+  }
+  return { typeId: run.typeId, length: run.length, direction, centerX: side === "left" ? run.line - 0.25 : run.line + 1.25, centerY: along, side };
 }
 
-/** Places one length label per contiguous run without duplicate single-cell labels across axes. */
-export function layoutRunLabels(horizontalRuns: CellRun[], verticalRuns: CellRun[]): RunLabel[] {
-  const labels: RunLabel[] = [];
+/**
+ * Places one length label per contiguous run, outside the run's own drawing.
+ * With `cells` the side is chosen per connected drawing (D-090); without it the
+ * runs are treated as one drawing (kept for callers that only have runs).
+ */
+export function layoutRunLabels(horizontalRuns: CellRun[], verticalRuns: CellRun[], cells?: CellRecord[]): RunLabel[] {
+  if (cells?.length) {
+    return dimensionLabels(cells, { horizontalRuns, verticalRuns }).map((label) => toBoardLabel(label.run, label.direction, label.side, label.along));
+  }
   const visible = visibleRunLabels(horizontalRuns, verticalRuns);
-  const horizontalCenters = visible.horizontal.map((run) => run.line + 0.5);
-  const verticalCenters = visible.vertical.map((run) => run.line + 0.5);
-  const minY = Math.min(...horizontalCenters);
-  const maxY = Math.max(...horizontalCenters);
-  const minX = Math.min(...verticalCenters);
-  const maxX = Math.max(...verticalCenters);
-
-  for (const run of visible.horizontal) {
-    const side = run.line + 0.5 - minY <= maxY - (run.line + 0.5) ? "top" : "bottom";
-    labels.push({
-      typeId: run.typeId,
-      length: run.length,
-      direction: "horizontal",
-      centerX: run.start + run.length / 2,
-      centerY: side === "top" ? run.line - 0.25 : run.line + 1.25,
-      side,
-    });
-  }
-
-  for (const run of visible.vertical) {
-    const side = run.line + 0.5 - minX <= maxX - (run.line + 0.5) ? "left" : "right";
-    labels.push({
-      typeId: run.typeId,
-      length: run.length,
-      direction: "vertical",
-      centerX: side === "left" ? run.line - 0.25 : run.line + 1.25,
-      centerY: run.start + run.length / 2,
-      side,
-    });
-  }
-  return labels;
+  const minY = Math.min(...visible.horizontal.map((run) => run.line));
+  const maxY = Math.max(...visible.horizontal.map((run) => run.line));
+  const minX = Math.min(...visible.vertical.map((run) => run.line));
+  const maxX = Math.max(...visible.vertical.map((run) => run.line));
+  return [
+    ...visible.horizontal.map((run) => toBoardLabel(run, "horizontal", run.line - minY <= maxY - run.line ? "top" : "bottom")),
+    ...visible.vertical.map((run) => toBoardLabel(run, "vertical", run.line - minX <= maxX - run.line ? "left" : "right")),
+  ];
 }
