@@ -104,6 +104,16 @@ export function normalizeCellRegions(regions: SubCellRegion[]): SubCellRegion[] 
   );
 }
 
+/** Drops empty or unknown override values; returns undefined when nothing is overridden. */
+export function normalizeCountOverride(value: CellRecord["count"]): CellRecord["count"] | undefined {
+  if (!value) return undefined;
+  const valid = (mode: unknown) => mode === "count" || mode === "skip" ? mode : undefined;
+  const horizontal = valid(value.horizontal);
+  const vertical = valid(value.vertical);
+  if (!horizontal && !vertical) return undefined;
+  return { ...(horizontal ? { horizontal } : {}), ...(vertical ? { vertical } : {}) };
+}
+
 export interface CanonicalGeometry {
   cells: CellRecord[];
   canonicalJson: string;
@@ -118,7 +128,8 @@ export function canonicalizeGeometry(cells: CellRecord[], geometryVersion = 1): 
     if (seen.has(key)) throw new Error(`יש יותר מרשומה אחת למשבצת (${key}).`);
     seen.add(key);
     const regions = normalizeCellRegions(cell.regions);
-    return regions.length === 0 ? [] : [{ x: cell.x, y: cell.y, regions }];
+    const count = normalizeCountOverride(cell.count);
+    return regions.length === 0 ? [] : [{ x: cell.x, y: cell.y, regions, ...(count ? { count } : {}) }];
   });
 
   if (normalized.length === 0) {
@@ -139,6 +150,8 @@ export function canonicalizeGeometry(cells: CellRecord[], geometryVersion = 1): 
       return { ...cell, x, y };
     })
     .sort((left, right) => left.y - right.y || left.x - right.x);
+  // A manual count override changes what the drawing measures, so it is part
+  // of the canonical form — but only when present, keeping older fingerprints.
   const rows = shifted.map((cell) => [
     cell.y,
     cell.x,
@@ -149,6 +162,7 @@ export function canonicalizeGeometry(cells: CellRecord[], geometryVersion = 1): 
       fractionString(region.yEnd),
       region.typeId,
     ]),
+    ...(cell.count ? [{ h: cell.count.horizontal ?? null, v: cell.count.vertical ?? null }] : []),
   ]);
   return {
     cells: shifted,
@@ -209,8 +223,8 @@ function geometricCornerKeys(cells: Iterable<CellRecord>): Set<string> {
     .map((cell) => `${cell.x},${cell.y}`));
 }
 
-/** Built/built turns are the only dark, uncounted corners. */
-export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
+/** Built/built turns are the only dark, uncounted corners (automatic rule, before overrides). */
+function autoDarkCornerKeys(cells: Iterable<CellRecord>): Set<string> {
   const all = [...cells];
   const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
   return new Set([...geometricCornerKeys(all)].filter((key) => {
@@ -223,8 +237,8 @@ export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
   }));
 }
 
-/** Full open cells at geometric turns are excluded from counting and marked in the drawing. */
-export function openCornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
+/** Full open cells at geometric turns are excluded from counting (automatic rule, before overrides). */
+function autoOpenCornerKeys(cells: Iterable<CellRecord>): Set<string> {
   const all = [...cells];
   const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
   const corners = geometricCornerKeys(all);
@@ -234,10 +248,10 @@ export function openCornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
   }));
 }
 
-function excludedCornerKeys(cells: Iterable<CellRecord>, direction: RunDirection): Set<string> {
+function autoExcludedKeys(cells: Iterable<CellRecord>, direction: RunDirection): Set<string> {
   const all = [...cells];
   const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
-  const dark = cornerCellKeys(all);
+  const dark = autoDarkCornerKeys(all);
   const corners = geometricCornerKeys(all);
   // At a T-junction, assign the shared tile to the wall that continues straight through it.
   for (const cell of all) {
@@ -267,9 +281,50 @@ function excludedCornerKeys(cells: Iterable<CellRecord>, direction: RunDirection
   }));
 }
 
+/**
+ * Cells left out of runs in one direction: the automatic corner/T rules, then
+ * the manual per-cell override on top (D-091). "skip" always leaves the cell
+ * out; "count" always keeps it in.
+ */
+export function excludedCellKeys(cells: Iterable<CellRecord>, direction: RunDirection): Set<string> {
+  const all = [...cells];
+  const excluded = autoExcludedKeys(all, direction);
+  for (const cell of all) {
+    const mode = cell.count?.[direction];
+    if (mode === "skip") excluded.add(`${cell.x},${cell.y}`);
+    else if (mode === "count") excluded.delete(`${cell.x},${cell.y}`);
+  }
+  return excluded;
+}
+
+function fullTypeKeysExcludedBothWays(cells: Iterable<CellRecord>, typeId: string, automatic: Set<string>): Set<string> {
+  const all = [...cells];
+  if (!all.some((cell) => cell.count)) return automatic;
+  const horizontal = excludedCellKeys(all, "horizontal");
+  const vertical = excludedCellKeys(all, "vertical");
+  return new Set(all.filter((cell) => {
+    const key = `${cell.x},${cell.y}`;
+    if (!horizontal.has(key) || !vertical.has(key)) return false;
+    if (cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!) || cell.regions[0]!.typeId !== typeId) return false;
+    return automatic.has(key) || Boolean(cell.count);
+  }).map((cell) => `${cell.x},${cell.y}`));
+}
+
+/** Built cells that are counted in neither direction: dark corners, plus manual "skip both". */
+export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
+  const all = [...cells];
+  return fullTypeKeysExcludedBothWays(all, "built", autoDarkCornerKeys(all));
+}
+
+/** Open cells that are counted in neither direction: open corners, plus manual "skip both". */
+export function openCornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
+  const all = [...cells];
+  return fullTypeKeysExcludedBothWays(all, "open", autoOpenCornerKeys(all));
+}
+
 export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection, options: { includeCorners?: boolean } = {}): CellRun[] {
   const all = [...cells];
-  const corners = options.includeCorners ? new Set<string>() : excludedCornerKeys(all, direction);
+  const corners = options.includeCorners ? new Set<string>() : excludedCellKeys(all, direction);
   const segments = all.filter((cell) => !corners.has(`${cell.x},${cell.y}`)).flatMap((cell) => cell.regions.map((region) => {
     const crossStart = direction === "horizontal" ? cell.y + region.yStart.n / region.yStart.d : cell.x + region.xStart.n / region.xStart.d;
     const crossEnd = direction === "horizontal" ? cell.y + region.yEnd.n / region.yEnd.d : cell.x + region.xEnd.n / region.xEnd.d;
@@ -441,7 +496,7 @@ export function summarizeLine(cells: Iterable<CellRecord>, bounds: RectangleBoun
   const line = horizontal ? bounds.minY : bounds.minX;
   const map = new Map<number, string>();
   const all = [...cells];
-  const corners = excludedCornerKeys(all, horizontal ? "horizontal" : "vertical");
+  const corners = excludedCellKeys(all, horizontal ? "horizontal" : "vertical");
   for (const cell of all) {
     if ((horizontal ? cell.y : cell.x) !== line || cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!)) continue;
     if (corners.has(`${cell.x},${cell.y}`)) continue;

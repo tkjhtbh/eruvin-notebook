@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
-import { computeRuns, cornerCellKeys, findDrawingComponent, isFullRegion, openCornerCellKeys, rectanglePerimeter, resizeCellDrawing } from "../domain/geometry";
-import { fullCell, type CanvasText, type CellRecord, type OverlayCell } from "../domain/model";
+import { computeRuns, cornerCellKeys, excludedCellKeys, findDrawingComponent, isFullRegion, openCornerCellKeys, rectanglePerimeter, resizeCellDrawing } from "../domain/geometry";
+import { fullCell, type CanvasText, type CellRecord, type CountMode, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
 import type { ExplanationDefaults } from "./ExplanationDialog";
@@ -223,6 +223,9 @@ export function App() {
   // Floating "grab" button over the drawing under the pointer (D-088 #9).
   const [grabHover, setGrabHover] = useState<{ cell: Point; keys: Set<string>; minX: number; minY: number; maxX: number; maxY: number }>();
   const grabHideTimerRef = useRef<number | undefined>(undefined);
+  // Manual counting editor for one cell of the grabbed drawing (D-091).
+  const [countEditMode, setCountEditMode] = useState(false);
+  const [countEditor, setCountEditor] = useState<{ cell: Point; left: number; top: number }>();
   const keyActionsRef = useRef<{ moveSelectedArea: (dx: number, dy: number) => void }>({ moveSelectedArea: () => undefined });
 
   useEffect(() => {
@@ -590,6 +593,11 @@ export function App() {
         keyActionsRef.current.moveSelectedArea(arrow[0]!, arrow[1]!);
         return;
       }
+      if (event.key === "Escape" && (countEditor || countEditMode)) {
+        event.preventDefault();
+        if (countEditor) setCountEditor(undefined); else setCountEditMode(false);
+        return;
+      }
       if (event.key === "Escape" && selectedArea) {
         event.preventDefault();
         setSelectedArea(undefined);
@@ -622,7 +630,13 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, copySelectedArea, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, showLibrary, tool]);
+  }, [applyHistory, copySelectedArea, countEditMode, countEditor, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, showLibrary, tool]);
+
+  useEffect(() => {
+    if (selectedArea) return;
+    setCountEditMode(false);
+    setCountEditor(undefined);
+  }, [selectedArea]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -681,6 +695,17 @@ export function App() {
           context.lineWidth = Math.max(1.1, cellSize * 0.045);
           context.lineCap = "round";
           context.stroke();
+        }
+        if (record?.count && (record.count.horizontal || record.count.vertical)) {
+          // Manual count override (D-091): small amber corner flag.
+          const size = Math.max(5, cellSize * 0.32);
+          context.beginPath();
+          context.moveTo(left + cellSize - size, top);
+          context.lineTo(left + cellSize, top);
+          context.lineTo(left + cellSize, top + size);
+          context.closePath();
+          context.fillStyle = "#e0a100";
+          context.fill();
         }
       }
     }
@@ -995,6 +1020,12 @@ export function App() {
     if (tool === "select") {
       const cell = screenToWorld(point, camera);
       const selectedHit = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
+      if (countEditMode && selectedHit) {
+        setCountEditor({ cell, left: Math.min(point.x + 12, canvasSize.width - 290), top: Math.min(point.y + 12, canvasSize.height - 190) });
+        event.preventDefault();
+        return;
+      }
+      if (countEditMode && !selectedHit) { setCountEditMode(false); setCountEditor(undefined); }
       const component = selectedHit ? selectedArea! : findDrawingComponent(cellsRef.current.values(), cell.x, cell.y);
       if (component.length > 0) {
         const minX = Math.min(...component.map((item) => item.x)); const maxX = Math.max(...component.map((item) => item.x + 1));
@@ -1309,6 +1340,43 @@ export function App() {
       setStatus("הציור עודכן");
     }
     dragRef.current = null;
+  };
+
+  /** Sets or clears (mode undefined) the manual count of one cell in one direction, as an undoable step. */
+  const setCellCount = (point: Point, direction: "horizontal" | "vertical", mode: CountMode | undefined) => {
+    const key = cellKey(point);
+    const before = cellsRef.current.get(key);
+    if (!before || before.count?.[direction] === mode) return;
+    const nextCount = { ...before.count, [direction]: mode };
+    if (!mode) delete nextCount[direction];
+    const { count: _old, ...rest } = before;
+    const after: CellRecord = nextCount.horizontal || nextCount.vertical ? { ...rest, count: nextCount } : rest;
+    const next = new Map(cellsRef.current);
+    next.set(key, after);
+    updateCells(next);
+    setSelectedArea((current) => current?.map((item) => item.x === point.x && item.y === point.y ? after : item));
+    commitAction("ספירה ידנית", [{ key, before, after }]);
+    setStatus(mode ? `המשבצת ${mode === "count" ? "תיספר" : "לא תיספר"} ברצף ה${direction === "horizontal" ? "אופקי" : "אנכי"}.` : "המשבצת חזרה לכלל האוטומטי.");
+  };
+
+  const clearCountOverrides = () => {
+    if (!selectedArea?.length) return;
+    const next = new Map(cellsRef.current);
+    const changes: CellChange[] = [];
+    for (const item of selectedArea) {
+      const key = cellKey(item);
+      const before = next.get(key);
+      if (!before?.count) continue;
+      const { count: _old, ...after } = before;
+      next.set(key, after);
+      changes.push({ key, before, after });
+    }
+    if (!changes.length) return;
+    updateCells(next);
+    setSelectedArea(selectedArea.map((item) => next.get(cellKey(item)) ?? item));
+    commitAction("איפוס ספירה ידנית", changes);
+    setCountEditor(undefined);
+    setStatus(`הוחזרו ${changes.length} משבצות לכלל האוטומטי.`);
   };
 
   /** Selects the whole drawing under the floating grab button and switches to the select tool. */
@@ -1720,6 +1788,30 @@ export function App() {
             onPointerLeave={() => { window.clearTimeout(grabHideTimerRef.current); grabHideTimerRef.current = window.setTimeout(() => setGrabHover(undefined), 700); }}
             onContextMenu={onCanvasContextMenu}
           />
+          {countEditMode && !countEditor && <div className="count-edit-banner" role="status">ספירה ידנית: לחצו על משבצת בציור הנבחר · Esc ליציאה</div>}
+          {countEditor && (() => {
+            const record = cells.get(cellKey(countEditor.cell));
+            if (!record) return null;
+            const key = cellKey(countEditor.cell);
+            const withoutOverride = cellList.map((item) => item.x === record.x && item.y === record.y ? { x: item.x, y: item.y, regions: item.regions } : item);
+            const rows = [["horizontal", "ברצף האופקי (מזרח–מערב)"], ["vertical", "ברצף האנכי (צפון–דרום)"]] as const;
+            return <section className="count-editor" style={{ left: `${Math.max(8, countEditor.left)}px`, top: `${Math.max(8, countEditor.top)}px` }} aria-label="ספירה ידנית למשבצת">
+              <div className="count-editor-heading"><strong>ספירה ידנית למשבצת</strong><button type="button" className="icon-button" aria-label="סגור" onClick={() => setCountEditor(undefined)}>×</button></div>
+              {rows.map(([direction, label]) => {
+                const automatic = excludedCellKeys(withoutOverride, direction).has(key) ? "לא נספרת" : "נספרת";
+                const current = record.count?.[direction];
+                return <div className="count-editor-row" key={direction}>
+                  <span>{label}</span>
+                  <div className="count-editor-choices" role="radiogroup" aria-label={label}>
+                    <button type="button" role="radio" aria-checked={!current} className={!current ? "selected" : ""} onClick={() => setCellCount(countEditor.cell, direction, undefined)}>אוטומטי <small>({automatic})</small></button>
+                    <button type="button" role="radio" aria-checked={current === "count"} className={current === "count" ? "selected" : ""} onClick={() => setCellCount(countEditor.cell, direction, "count")}>נספרת</button>
+                    <button type="button" role="radio" aria-checked={current === "skip"} className={current === "skip" ? "selected" : ""} onClick={() => setCellCount(countEditor.cell, direction, "skip")}>לא נספרת</button>
+                  </div>
+                </div>;
+              })}
+              <p className="count-editor-note">הקביעה גוברת על כללי הפינות וה-T רק במשבצת הזו. סימן כתום בפינת המשבצת מראה שיש בה קביעה ידנית.</p>
+            </section>;
+          })()}
           {grabHover && <button
             type="button"
             className="grab-float-button"
@@ -1744,6 +1836,8 @@ export function App() {
               <button type="button" className="text-button" onClick={() => copySelectedArea()} title="Ctrl+C">העתק</button>
               <button type="button" className="text-button" onClick={cutSelectedArea} title="Ctrl+X">גזור</button>
               <button type="button" className="text-button danger-text" onClick={deleteSelectedArea} title="Delete">מחק</button>
+            <button type="button" className={`text-button count-edit-toggle ${countEditMode ? "active" : ""}`} aria-pressed={countEditMode} title="כשהכלל האוטומטי לא מתאים: לחצו על משבצת בציור וקבעו אם היא נספרת" onClick={() => { setCountEditMode((on) => !on); setCountEditor(undefined); setStatus(countEditMode ? "יצאתם מקביעת ספירה ידנית." : "לחצו על משבצת בציור הנבחר כדי לקבוע אם היא נספרת."); }}>ספירה ידנית</button>
+            {(selectedArea ?? []).some((item) => item.count) && <button type="button" className="text-button" onClick={clearCountOverrides} title="להחזיר את כל המשבצות בציור לכלל האוטומטי">אפס ספירה ({(selectedArea ?? []).filter((item) => item.count).length})</button>}
               <span className="summary-hint">גרירה או חיצים מזיזים · Esc מבטל</span>
             </span>
           </div>}

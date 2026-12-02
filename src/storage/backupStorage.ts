@@ -5,7 +5,14 @@ import type { StoredDraft } from "./draftStorage";
 import { markNotebookChanged } from "./backupReminder";
 
 const ACTIVE_DRAFT_ID = "active-board";
-const BACKUP_SCHEMA_VERSION = 1;
+/**
+ * 2 (D-091): cells may carry an optional manual `count` override. Version 1
+ * files are identical minus that field, so they load unchanged (migration is a
+ * no-op). Older app versions reject version 2, instead of silently dropping
+ * the overrides.
+ */
+const BACKUP_SCHEMA_VERSION = 2;
+const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2]);
 const STORE_NAMES = ["drafts", "geometries", "explanations", "collections", "customTags", "personalNotes", "links"] as const;
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
@@ -68,6 +75,8 @@ function validExtras(row: Record<string, unknown>, typeIds: Set<string>): boolea
 
 function validCell(value: unknown, typeIds: Set<string>): value is CellRecord {
   if (!isObject(value) || !Number.isInteger(value.x) || !Number.isInteger(value.y) || !Array.isArray(value.regions)) return false;
+  const countMode = (mode: unknown) => mode === undefined || mode === "count" || mode === "skip";
+  if (value.count !== undefined && (!isObject(value.count) || !countMode(value.count.horizontal) || !countMode(value.count.vertical))) return false;
   const fractionValue = (fraction: unknown): number | undefined => {
     if (!isObject(fraction) || !Number.isInteger(fraction.n) || !Number.isInteger(fraction.d)
       || (fraction.d as number) <= 0 || (fraction.n as number) < 0 || (fraction.n as number) > (fraction.d as number)) return undefined;
@@ -87,7 +96,7 @@ function requireRows<T>(value: unknown, name: string, isRow: (row: unknown) => r
 }
 
 export function validateNotebookBackup(value: unknown): LibraryBackup {
-  if (!isObject(value) || value.format !== "eruvin-notebook-backup" || value.schemaVersion !== BACKUP_SCHEMA_VERSION || !isString(value.exportedAt)) {
+  if (!isObject(value) || value.format !== "eruvin-notebook-backup" || !SUPPORTED_BACKUP_SCHEMA_VERSIONS.has(value.schemaVersion as number) || !isString(value.exportedAt)) {
     throw new Error("קובץ הגיבוי אינו מוכר או שגרסתו אינה נתמכת.");
   }
   const cellTypes = requireRows(value.cellTypes, "סוגי משבצות", (row): row is LibraryBackup["cellTypes"][number] => isObject(row) && isString(row.id) && isString(row.label) && isString(row.color) && Number.isInteger(row.order) && (row.pattern === "solid" || row.pattern === "dots"));

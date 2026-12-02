@@ -13,10 +13,27 @@ export interface SubCellRegion {
   typeId: CellTypeId;
 }
 
+/** Manual counting decision for one axis of a cell (D-091). Absent = automatic rules. */
+export type CountMode = "count" | "skip";
+
+export interface CellCountOverride {
+  horizontal?: CountMode;
+  vertical?: CountMode;
+}
+
 export interface CellRecord {
   x: number;
   y: number;
   regions: SubCellRegion[];
+  /**
+   * Optional manual override of the automatic corner/T counting rules, per run
+   * direction. Added in backup schema 2; older data simply has no field.
+   */
+  count?: CellCountOverride;
+}
+
+export function hasCountOverride(cell: CellRecord): boolean {
+  return Boolean(cell.count?.horizontal || cell.count?.vertical);
 }
 
 /** A rotated unit cell stored in the separate diagonal overlay layer. */
