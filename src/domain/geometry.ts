@@ -223,6 +223,16 @@ export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
   }));
 }
 
+/** Full open cells at geometric turns are excluded from counting and marked in the drawing. */
+export function openCornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
+  const all = [...cells];
+  const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
+  return new Set([...geometricCornerKeys(all)].filter((key) => {
+    const cell = byPosition.get(key);
+    return Boolean(cell && cell.regions.length === 1 && isFullRegion(cell.regions[0]!) && cell.regions[0]!.typeId === "open");
+  }));
+}
+
 function excludedCornerKeys(cells: Iterable<CellRecord>, direction: RunDirection): Set<string> {
   const all = [...cells];
   const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));

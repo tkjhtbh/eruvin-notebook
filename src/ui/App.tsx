@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
-import { computeRuns, cornerCellKeys, findConnectedComponent, findDrawingComponent, isFullRegion, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
+import { computeRuns, cornerCellKeys, findConnectedComponent, findDrawingComponent, isFullRegion, openCornerCellKeys, rectanglePerimeter, resizeCellDrawing, spansTwoDimensions } from "../domain/geometry";
 import { fullCell, type CanvasText, type CellRecord, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -209,7 +209,7 @@ export function App() {
   const [tool, setTool] = useState<Tool>("quick");
   const [commentMode, setCommentMode] = useState(false);
   const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
-  const [showSequenceComposer, setShowSequenceComposer] = useState(false);
+  const [activeRibbonTab, setActiveRibbonTab] = useState<"draw" | "description">("draw");
   const [showRunNumbers, setShowRunNumbers] = useState(true);
   const [showTextDiagramExperiment, setShowTextDiagramExperiment] = useState(false);
   const [showRecentDrafts, setShowRecentDrafts] = useState(false);
@@ -261,6 +261,7 @@ export function App() {
     return { disconnected: false as const, total, sides: sides.map(([name, runs]) => ({ name, ...measure(runs) })) };
   }, [selectedArea]);
   const cornerKeys = useMemo(() => cornerCellKeys(cellList), [cellList]);
+  const openCornerKeys = useMemo(() => openCornerCellKeys(cellList), [cellList]);
   const diagonalRunLabels = useMemo(() => layoutOverlayRunLabels(draftContext.overlayCells ?? [], cellList), [draftContext.overlayCells, cellList]);
   const rectangleOutlines = useMemo(() => findRectangleOutlines(cellList), [cellList]);
   const canvasScrollRange = useMemo(() => {
@@ -604,6 +605,17 @@ export function App() {
         if (record && cornerKeys.has(`${x},${y}`)) {
           context.fillStyle = "#25292d";
           context.fillRect(left, top, cellSize, cellSize);
+        } else if (record && openCornerKeys.has(`${x},${y}`)) {
+          const inset = cellSize * 0.25;
+          context.beginPath();
+          context.moveTo(left + inset, top + inset);
+          context.lineTo(left + cellSize - inset, top + cellSize - inset);
+          context.moveTo(left + cellSize - inset, top + inset);
+          context.lineTo(left + inset, top + cellSize - inset);
+          context.strokeStyle = "rgba(65, 76, 82, .78)";
+          context.lineWidth = Math.max(1.1, cellSize * 0.045);
+          context.lineCap = "round";
+          context.stroke();
         }
       }
     }
@@ -694,14 +706,14 @@ export function App() {
     }
 
     for (const label of showRunNumbers ? runLabels : []) {
-      const centerX = (label.centerX + (label.side === "right" ? 0.72 : label.side === "left" ? -0.72 : 0)) * cellSize + offset.x;
-      const centerY = (label.centerY + (label.side === "bottom" ? 0.72 : label.side === "top" ? -0.72 : 0)) * cellSize + offset.y;
+      const centerX = (label.centerX + (label.side === "right" ? -0.25 : label.side === "left" ? 0.25 : 0)) * cellSize + offset.x;
+      const centerY = (label.centerY + (label.side === "bottom" ? -0.25 : label.side === "top" ? 0.25 : 0)) * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
     }
     for (const label of showRunNumbers ? diagonalRunLabels : []) {
-      const centerX = (label.centerX + label.normalX * 0.72) * cellSize + offset.x;
-      const centerY = (label.centerY + label.normalY * 0.72) * cellSize + offset.y;
+      const centerX = (label.centerX - label.normalX * 0.25) * cellSize + offset.x;
+      const centerY = (label.centerY - label.normalY * 0.25) * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
     }
@@ -712,7 +724,7 @@ export function App() {
       drawDimensionLine(context, left, top - edge, right, top - edge, `רוחב ${outline.width}`, (left + right) / 2, top - edge);
       drawDimensionLine(context, left - edge, top, left - edge, bottom, `אורך ${outline.height}`, left - edge, (top + bottom) / 2);
     }
-  }, [canvasSize, cellSize, cells, cornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
+  }, [canvasSize, cellSize, cells, cornerKeys, openCornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -1465,7 +1477,11 @@ export function App() {
 
       <section className="workbench" aria-label="לוח העבודה">
         <div className="toolbar">
-          <div className="ribbon-actions" role="toolbar" aria-label="פקודות לוח">
+          <div className="ribbon-tabs" role="tablist" aria-label="כלי הלוח">
+            <button type="button" role="tab" aria-selected={activeRibbonTab === "draw"} className={activeRibbonTab === "draw" ? "active" : ""} onClick={() => setActiveRibbonTab("draw")}>ציור</button>
+            <button type="button" role="tab" aria-selected={activeRibbonTab === "description"} className={activeRibbonTab === "description" ? "active" : ""} onClick={() => setActiveRibbonTab("description")}>ציור לפי תיאור</button>
+          </div>
+          {activeRibbonTab === "draw" ? <div className="ribbon-actions" role="toolbar" aria-label="פקודות ציור">
             <>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="quick" label="החלפה מהירה" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
@@ -1475,7 +1491,6 @@ export function App() {
                 <ToolbarIconButton icon="text" label="הוסף כתיבה ללוח" aria-pressed={tool === "text" && !commentMode} className={tool === "text" && !commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(false); }} />
                 <ToolbarIconButton icon="feedback" label="הוסף פתק צף לציור" aria-pressed={tool === "text" && commentMode} className={tool === "text" && commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(true); }} />
                 <ToolbarIconButton icon="copy" label="בחר ציור להעתקה או העברה" aria-pressed={tool === "select"} className={tool === "select" ? "selected" : ""} onClick={() => { setTool("select"); setStatus("לחצו על ציור כדי לבחור את כולו, או גררו מסגרת לבחירת שטח."); }} />
-                <ToolbarIconButton icon="numbers" label="ציור לפי תיאור" aria-expanded={showSequenceComposer} className={showSequenceComposer ? "selected" : ""} onClick={() => setShowSequenceComposer((visible) => !visible)} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
@@ -1498,8 +1513,7 @@ export function App() {
               <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא ציורים</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} /></div><span className="ribbon-group-title">גיבוי</span></div>
             </>
-          </div>
-          <div hidden={!showSequenceComposer}><SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} onOpenTextExperiment={ENABLE_TEXT_DIAGRAM_EXPERIMENT ? () => setShowTextDiagramExperiment(true) : undefined} /></div>
+          </div> : <div className="ribbon-panel"><SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} onOpenTextExperiment={ENABLE_TEXT_DIAGRAM_EXPERIMENT ? () => setShowTextDiagramExperiment(true) : undefined} /></div>}
         </div>
 
         {drawingSummary && <div className="wall-summary" aria-label="סיכום הציור הנבחר">

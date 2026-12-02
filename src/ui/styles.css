@@ -547,10 +547,12 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 .source-citation-error { display: block; color: var(--color-error, #a23b3b); font-size: .75rem; }
 @media (max-width: 640px) { .feedback-launcher { left: 14px; bottom: 18px; min-height: 44px; } .feedback-dialog { padding: 16px; } .feedback-dialog .dialog-actions { flex-wrap: wrap; } }
 
-/* Compact command area for the Otzaria reader. */
-.workbench > .toolbar { min-height: 0 !important; height: auto !important; flex: 0 0 auto !important; overflow: visible !important; }
-.workbench > .toolbar > .ribbon-tabs { display: none !important; height: 0 !important; padding: 0 !important; border: 0 !important; }
-.workbench > .toolbar > .ribbon-actions { min-height: 58px !important; height: 58px; padding: 2px 8px !important; align-items: stretch; overflow-x: auto; overflow-y: hidden; }
+/* Compact Office-style tabbed ribbon for the drawing workspace. */
+.workbench > .toolbar { min-height: 134px !important; height: auto !important; flex: 0 0 auto !important; overflow: visible !important; }
+.workbench > .toolbar > .ribbon-tabs { display: flex !important; width: 100% !important; height: 42px !important; padding: 0 16px !important; border-bottom: 1px solid #d9e0e5 !important; }
+.workbench > .toolbar > .ribbon-actions { min-height: 92px !important; height: auto !important; padding: 2px 8px !important; align-items: stretch; overflow-x: auto; overflow-y: hidden; }
+.workbench > .toolbar > .ribbon-panel { display: block; min-height: 92px; padding: 0 8px 5px; }
+.workbench > .toolbar > .ribbon-panel .sequence-composer { min-height: 92px; border-top: 0; }
 .ribbon-group { min-width: unset; padding: 0 6px 2px; }
 .ribbon-group-actions { gap: 2px; }
 .ribbon-group-title { font-size: .5625rem; }

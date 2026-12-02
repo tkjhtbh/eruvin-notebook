@@ -1,5 +1,5 @@
 import type { CanvasText, CellRecord, OverlayCell } from "./model";
-import { computeRuns, cornerCellKeys, type CellRun } from "./geometry";
+import { computeRuns, cornerCellKeys, openCornerCellKeys, type CellRun } from "./geometry";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
 
 export type SvgStyle = "monochrome" | "color";
@@ -108,9 +108,18 @@ function diagonalCenterlinesMarkup(overlays: OverlayCell[]): string {
   }).join("");
 }
 
-function labelMarkup(item: VectorLabelPrimitive): string {
-  const x = world(item.position.x) + (item.side === "right" ? LABEL_OFFSET : item.side === "left" ? -LABEL_OFFSET : 0);
-  const y = world(item.position.y) + (item.side === "bottom" ? LABEL_OFFSET : item.side === "top" ? -LABEL_OFFSET : 0);
+function labelPosition(item: VectorLabelPrimitive, diagramMode: DiagramMode): { x: number; y: number } {
+  const distance = diagramMode === "lines" ? LABEL_OFFSET : -0.25;
+  const xDirection = item.side === "right" ? 1 : item.side === "left" ? -1 : 0;
+  const yDirection = item.side === "bottom" ? 1 : item.side === "top" ? -1 : 0;
+  return {
+    x: world(item.position.x) + xDirection * distance,
+    y: world(item.position.y) + yDirection * distance,
+  };
+}
+
+function labelMarkup(item: VectorLabelPrimitive, diagramMode: DiagramMode): string {
+  const { x, y } = labelPosition(item, diagramMode);
   return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl"><text x="${formatNumber(x)}" y="${formatNumber(y)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="${LABEL_FONT_SIZE}" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
 }
 
@@ -156,8 +165,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const { minX, minY, maxX, maxY } = scene.bounds;
   const sceneLabels = options.showDimensions === false ? [] : scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label");
   const labelBounds = sceneLabels.map((item) => {
-    const x = world(item.position.x) + (item.side === "right" ? LABEL_OFFSET : item.side === "left" ? -LABEL_OFFSET : 0);
-    const y = world(item.position.y) + (item.side === "bottom" ? LABEL_OFFSET : item.side === "top" ? -LABEL_OFFSET : 0);
+    const { x, y } = labelPosition(item, diagramMode);
     const width = Math.max(0.5, item.text.length * LABEL_FONT_SIZE * 0.72);
     return { minX: x - width / 2, maxX: x + width / 2, minY: y - LABEL_HEIGHT / 2, maxY: y + LABEL_HEIGHT / 2 };
   });
@@ -181,6 +189,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const heightMm = viewHeight * millimetersPerUnit;
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
   const corners = cornerCellKeys(options.cells);
+  const openCorners = openCornerCellKeys(options.cells);
   const lines = scene.primitives.filter((item): item is VectorLinePrimitive => item.kind === "line");
   const overlayLineMarkup = diagonalCenterlinesMarkup(options.overlayCells ?? []);
   const labels = sceneLabels;
@@ -191,7 +200,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   }).join("");
   const metadataText = escapeXml(metadata(scene, options));
   const drawingMarkup = diagramMode === "cells"
-    ? `${polygons.map((item) => corners.has(`${item.cellX},${item.cellY}`) ? `<polygon id="region-${escapeXml(item.id)}" points="${item.points.map(point).join(" ")}" fill="#000000"/>` : polygonMarkup(item, style)).join("")}${lines.map(lineMarkup).join("")}`
+    ? `${polygons.map((item) => corners.has(`${item.cellX},${item.cellY}`) ? `<polygon id="region-${escapeXml(item.id)}" points="${item.points.map(point).join(" ")}" fill="#000000"/>` : polygonMarkup(item, style)).join("")}${[...openCorners].map((key) => { const [x, y] = key.split(",").map(Number); return `<path d="M ${formatNumber(x + 0.25)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.75)} ${formatNumber(y + 0.75)} M ${formatNumber(x + 0.75)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.25)} ${formatNumber(y + 0.75)}" fill="none" stroke="#46545b" stroke-opacity="0.82" stroke-width="0.045" stroke-linecap="round"/>`; }).join("")}${lines.map(lineMarkup).join("")}`
     : `${centerlineMarkup(options.cells)}${overlayLineMarkup}`;
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -200,7 +209,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map(labelMarkup).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map((label) => labelMarkup(label, diagramMode)).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }

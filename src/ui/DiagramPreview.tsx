@@ -1,5 +1,5 @@
 import { CELL_TYPES } from "../domain/cellTypes";
-import { computeRuns, cornerCellKeys, isFullRegion } from "../domain/geometry";
+import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys } from "../domain/geometry";
 import type { DiagramGeometry } from "../domain/model";
 
 const fraction = (value: { n: number; d: number }) => value.n / value.d;
@@ -22,6 +22,7 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
   const height = maxY - minY;
   const patternId = `dots-${geometry.id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const corners = cornerCellKeys(geometry.cells);
+  const openCorners = openCornerCellKeys(geometry.cells);
   const runLabels = showNumbers ? [
     ...computeRuns(geometry.cells, "horizontal").filter((run) => run.length >= 2).map((run) => ({
       x: run.start + run.length / 2,
@@ -47,6 +48,7 @@ export function DiagramPreview({ geometry, className = "", showNumbers = false }
         return <g key={`${cell.x},${cell.y}:${index}`}>
           <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={color} stroke="#ffffff" strokeWidth={Math.min(width, height) * 0.012} />
           {region.typeId === "open" && !isCorner && <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={`url(#${patternId})`} />}
+          {region.typeId === "open" && openCorners.has(`${cell.x},${cell.y}`) && <path d={`M ${x + regionWidth * 0.25} ${y + regionHeight * 0.25} L ${x + regionWidth * 0.75} ${y + regionHeight * 0.75} M ${x + regionWidth * 0.75} ${y + regionHeight * 0.25} L ${x + regionWidth * 0.25} ${y + regionHeight * 0.75}`} fill="none" stroke="#46545b" strokeOpacity=".82" strokeWidth={Math.min(width, height) * 0.035} strokeLinecap="round" />}
           {isFullRegion(region) && <title>{region.typeId === "open" ? "פרוץ" : "בנוי"}</title>}
         </g>;
       }))}
