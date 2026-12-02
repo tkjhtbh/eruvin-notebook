@@ -14,6 +14,6 @@ describe("diagonal overlay run labels", () => {
   it("labels a single diagonal cell and keeps separated runs distinct", () => {
     expect(layoutOverlayRunLabels(row(1, Math.PI / 4))).toEqual([expect.objectContaining({ length: 1 })]);
     const separated = [...row(2, Math.PI / 4), { ...row(1, Math.PI / 4)[0]!, id: "far", x: 8, y: 9 }];
-    expect(layoutOverlayRunLabels(separated).map((label) => label.length)).toEqual([2]);
+    expect(layoutOverlayRunLabels(separated).map((label) => label.length)).toEqual([2, 1]);
   });
 });

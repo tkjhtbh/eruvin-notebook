@@ -47,24 +47,26 @@ export function layoutRunLabels(horizontalRuns: CellRun[], verticalRuns: CellRun
   const maxX = Math.max(...verticalCenters);
 
   for (const run of visible.horizontal) {
+    const side = run.line + 0.5 - minY <= maxY - (run.line + 0.5) ? "top" : "bottom";
     labels.push({
       typeId: run.typeId,
       length: run.length,
       direction: "horizontal",
       centerX: run.start + run.length / 2,
-      centerY: run.line + 0.5,
-      side: run.line + 0.5 - minY <= maxY - (run.line + 0.5) ? "top" : "bottom",
+      centerY: side === "top" ? run.line - 0.25 : run.line + 1.25,
+      side,
     });
   }
 
   for (const run of visible.vertical) {
+    const side = run.line + 0.5 - minX <= maxX - (run.line + 0.5) ? "left" : "right";
     labels.push({
       typeId: run.typeId,
       length: run.length,
       direction: "vertical",
-      centerX: run.line + 0.5,
+      centerX: side === "left" ? run.line - 0.25 : run.line + 1.25,
       centerY: run.start + run.length / 2,
-      side: run.line + 0.5 - minX <= maxX - (run.line + 0.5) ? "left" : "right",
+      side,
     });
   }
   return labels;

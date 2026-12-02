@@ -7,7 +7,7 @@ import { ToolbarIconButton } from "./ToolbarIconButton";
 interface Props {
   context: FeedbackContext;
   label: string;
-  variant?: "floating" | "inline" | "toolbar";
+  variant?: "floating" | "inline" | "toolbar" | "dialog";
 }
 
 function contextLines(context: FeedbackContext): string[] {
@@ -103,8 +103,9 @@ export function FeedbackButton({ context, label, variant = "inline" }: Props) {
   const [open, setOpen] = useState(false);
   return <>
     {variant === "toolbar" ? <ToolbarIconButton icon="feedback" label={`${label} — ההערות נשמרות במכשיר`} onClick={() => setOpen(true)} />
+      : variant === "dialog" ? <button type="button" className="feedback-dialog-button" onClick={() => setOpen(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-6a7.5 7.5 0 1 1 17-3.5Z" /><path d="M7 10h9M7 14h6" /></svg><span>{label}</span></button>
       : variant === "floating" ? <button type="button" className="feedback-launcher" onClick={() => setOpen(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-6a7.5 7.5 0 1 1 17-3.5Z" /><path d="M7 10h9M7 14h6" /></svg><span>{label}</span></button>
-        : <button type="button" className="secondary-button feedback-inline-button" onClick={() => setOpen(true)}>{label}</button>}
+        : <button type="button" className="feedback-dialog-button feedback-inline-button" onClick={() => setOpen(true)}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l-2 2v-6a7.5 7.5 0 1 1 17-3.5Z" /><path d="M7 10h9M7 14h6" /></svg><span>{label}</span></button>}
     {open && <FeedbackDialog context={context} onClose={() => setOpen(false)} />}
   </>;
 }

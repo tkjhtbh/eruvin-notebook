@@ -42,6 +42,26 @@ describe("buildVectorScene", () => {
     ]));
   });
 
+  it("does not repeat dimensions on parallel sides of the same connected outline", () => {
+    const cells = [
+      ...Array.from({ length: 4 }, (_, x) => fullCell(x, 0, "built")),
+      ...Array.from({ length: 4 }, (_, x) => fullCell(x, 3, "built")),
+      fullCell(0, 1, "built"), fullCell(3, 1, "built"),
+      fullCell(0, 2, "built"), fullCell(3, 2, "built"),
+    ];
+    const labels = buildVectorScene({ cells }).primitives.filter((item) => item.kind === "label");
+    expect(labels).toHaveLength(2);
+    expect(labels.map((label) => `${label.direction}:${label.text}`).sort()).toEqual(["horizontal:2", "vertical:2"]);
+  });
+
+  it("keeps dimensions for disconnected drawings with matching lengths", () => {
+    const cells = [
+      fullCell(0, 0, "built"), fullCell(1, 0, "built"),
+      fullCell(5, 0, "built"), fullCell(6, 0, "built"),
+    ];
+    expect(buildVectorScene({ cells }).primitives.filter((item) => item.kind === "label")).toHaveLength(2);
+  });
+
   it("labels a fractional extension of a run with its decimal length", () => {
     const scene = buildVectorScene({ cells: [fullCell(0, 0, "built"), fullCell(1, 0, "built"), { x: 2, y: 0, regions: [
       region(f(0), f(1, 4), f(0), f(1), "built"), region(f(1, 4), f(1), f(0), f(1), "open"),

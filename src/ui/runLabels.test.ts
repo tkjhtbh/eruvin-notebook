@@ -12,6 +12,13 @@ describe("automatic run label placement", () => {
     expect(labels[1]?.side).toBe("left");
     expect(labels[0]?.length).toBe(3);
     expect(labels[1]?.length).toBe(3);
+    expect(labels[0]?.centerY).toBe(-0.25);
+    expect(labels[1]?.centerX).toBe(-0.25);
+  });
+
+  it("places a single row label just outside the run instead of over its cells", () => {
+    const labels = layoutRunLabels([{ typeId: "built", line: 4, start: 0, length: 3 }], []);
+    expect(labels[0]).toMatchObject({ centerY: 3.75, side: "top" });
   });
 
   it("shows one for a single-cell run only once across both axes", () => {

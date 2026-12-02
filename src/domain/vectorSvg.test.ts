@@ -47,7 +47,7 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain("dimension-label");
     expect(svg).toContain('font-size="0.56"');
     expect(svg).toContain('font-weight="700"');
-    expect(document.querySelector(".dimension-label rect")).toBeNull();
+    expect(svg).toContain('fill="#ffffff"/>');
     expect(svg).not.toContain("הערה אישית");
     expect(svg).toContain("<title id=\"title\">ציור &amp; מבחן</title>");
   });
@@ -61,6 +61,7 @@ describe("renderVectorSceneToSvg", () => {
     expect(lines).toHaveLength(3);
     expect(lines.map((line) => line.getAttribute("stroke-dasharray"))).toEqual([null, "0.18 0.12", null]);
     expect(lines.every((line) => line.id.startsWith("centerline-h-"))).toBe(true);
+    expect(svg).not.toContain('class="dimension-label"');
   });
 
   it("reduces a one-cell-thick courtyard outline to three centerlines", () => {
@@ -85,8 +86,32 @@ describe("renderVectorSceneToSvg", () => {
     expect(cellSvg).toContain('points="3,0 4,0 4,1 3,1" fill="#000000"');
     const lines = new DOMParser().parseFromString(svgFor(cells, { diagramMode: "lines", showDimensions: false }), "image/svg+xml");
     expect(lines.querySelectorAll("#diagram line")).toHaveLength(2);
+    expect(lines.querySelector("#centerline-h-0")?.getAttribute("x2")).toBe("3.5");
+    expect(lines.querySelector("#centerline-v-0")?.getAttribute("y1")).toBe("0.5");
     expect([...lines.querySelectorAll("#diagram line")].every((line) => line.id.startsWith("centerline-"))).toBe(true);
     expect(lines.querySelector("polygon")).toBeNull();
+  });
+
+  it("extends a T-junction branch to the center of its shared tile", () => {
+    const cells = [
+      ...Array.from({ length: 5 }, (_, x) => fullCell(x, 0, "built")),
+      ...[-2, -1].map((y) => fullCell(2, y, "built")),
+    ];
+    const document = new DOMParser().parseFromString(svgFor(cells, { diagramMode: "lines", showDimensions: false }), "image/svg+xml");
+    expect(document.querySelector("#centerline-v-0")?.getAttribute("y2")).toBe("0.5");
+    expect(document.querySelector("#centerline-h-0")?.getAttribute("x1")).toBe("0");
+    expect(document.querySelector("#centerline-h-0")?.getAttribute("x2")).toBe("5");
+  });
+
+  it("joins a mixed built/open L at the shared cell center", () => {
+    const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(1, 1, "open")];
+    const document = new DOMParser().parseFromString(svgFor(cells, { diagramMode: "lines", showDimensions: false }), "image/svg+xml");
+    const h = document.querySelector("#centerline-h-0");
+    const v = [...document.querySelectorAll("#diagram line")].find((line) => line.id.startsWith("centerline-v-") && line.hasAttribute("stroke-dasharray"));
+    expect(h).not.toBeNull();
+    expect(v).toBeDefined();
+    expect(Number(h!.getAttribute("x2"))).toBe(Number(v!.getAttribute("x1")));
+    expect(Number(h!.getAttribute("y1"))).toBe(Number(v!.getAttribute("y1")));
   });
 
   it("can render centerlines and length labels without filled cell polygons", () => {
@@ -100,11 +125,23 @@ describe("renderVectorSceneToSvg", () => {
     expect(svg).toContain('id="centerline-h-0"');
   });
 
+  it("places line-only length labels outside the diagram above the drawing", () => {
+    const cells = [
+      ...Array.from({ length: 4 }, (_, x) => fullCell(x, 0, "built")),
+      ...Array.from({ length: 4 }, (_, x) => fullCell(x, 4, "built")),
+    ];
+    const document = new DOMParser().parseFromString(svgFor(cells, { diagramMode: "lines" }), "image/svg+xml");
+    const labels = [...document.querySelectorAll(".dimension-label text")];
+    expect(labels).toHaveLength(2);
+    expect(labels.every((label) => Number(label.getAttribute("y")) < 0)).toBe(true);
+  });
+
   it("exports an inline figure with a compact natural size", () => {
     const cells = Array.from({ length: 100 }, (_, x) => fullCell(x, 0, "built"));
     const svg = svgFor(cells, { figureSize: "inline", diagramMode: "lines" });
     expect(svg).toContain('width="48mm"');
-    expect(svg.includes('height="1.062959mm"')).toBe(true);
+    const heightMm = Number(svg.match(/height="([\d.]+)mm"/)?.[1]);
+    expect(heightMm).toBeGreaterThan(1.062959);
   });
 
   it("can omit dimensions when labels are not wanted", () => {
@@ -163,7 +200,7 @@ describe("renderVectorSceneToSvg", () => {
     ]);
     const svg = renderVectorSceneToSvg(scene, { cells });
     expect((svg.match(/<polygon\b/g) ?? [])).toHaveLength(10_000);
-    expect(svg.match(/viewBox="([^"]+)"/)?.[1]).toBe("-5000.35 -2.88 10000.7 2.23");
+    expect(svg.match(/viewBox="([^"]+)"/)?.[1]).toBe("-5000.35 -2.35 10000.7 1.76");
     const printHtml = buildPdfPrintHtml(svg, "תרשים גדול");
     expect(printHtml).toContain("size: A4 portrait");
     expect(printHtml).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");

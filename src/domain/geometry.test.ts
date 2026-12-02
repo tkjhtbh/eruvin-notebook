@@ -210,9 +210,9 @@ describe("counts, rectangle measurements, and runs", () => {
     expect(computeRuns(cells, "horizontal", { includeCorners: true })).toContainEqual({ typeId: "built", line: 0, start: 0, length: 4 });
   });
 
-  it("excludes a corner even when the adjoining walls have different types", () => {
+  it("counts a built corner where it meets an open wall but never counts the open cells", () => {
     const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(2, 0, "built"), fullCell(2, 1, "open"), fullCell(2, 2, "open")];
-    expect(computeRuns(cells, "horizontal").filter((run) => run.line === 0)).toEqual([{ typeId: "built", line: 0, start: 0, length: 2 }]);
+    expect(computeRuns(cells, "horizontal").filter((run) => run.line === 0)).toEqual([{ typeId: "built", line: 0, start: 0, length: 3 }]);
     expect(computeRuns(cells, "vertical").filter((run) => run.line === 2)).toEqual([{ typeId: "open", line: 2, start: 1, length: 2 }]);
   });
 

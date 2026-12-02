@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cornerCellKeys, computeRuns } from "./geometry";
+import { cornerCellKeys, computeRuns, openCornerCellKeys } from "./geometry";
 import { buildCourtyardCells } from "./sequenceCourtyard";
 import type { DescribedRun } from "./sequenceDescription";
 
@@ -13,7 +13,8 @@ describe("buildCourtyardCells", () => {
       south: [run("open", 3)], west: [run("built", 2)],
     });
     const corners = cornerCellKeys(cells);
-    expect(corners).toEqual(new Set(["-2,7", "2,7", "2,10", "-2,10"]));
+    expect(corners).toEqual(new Set(["-2,7", "2,7"]));
+    expect(openCornerCellKeys(cells)).toEqual(new Set(["-2,10", "2,10"]));
     expect(cells).toHaveLength(14);
     expect(computeRuns(cells, "horizontal")).toEqual(expect.arrayContaining([
       { typeId: "built", line: 7, start: -1, length: 3 },

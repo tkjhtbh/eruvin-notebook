@@ -1,5 +1,5 @@
 import type { CellTypeId } from "./cellTypes";
-import { compareFractions, computeRuns, normalizeFraction } from "./geometry";
+import { compareFractions, computeRuns, findDrawingComponent, normalizeFraction } from "./geometry";
 import type { CanvasText, CellRecord, DiagramGeometry, Fraction, OverlayCell } from "./model";
 
 export interface VectorPoint { x: Fraction; y: Fraction; }
@@ -47,6 +47,19 @@ function fractionAtCell(cell: number, offset: Fraction): Fraction {
 function key(value: Fraction): string {
   const normalized = normalizeFraction(value);
   return `${normalized.n}/${normalized.d}`;
+}
+
+function preciseVectorKey(value: Fraction): string {
+  // Rotated overlay corners can have high precision denominators; these are
+  // export coordinates, not fractions entered on the drawing grid.
+  if (!Number.isSafeInteger(value.n) || !Number.isSafeInteger(value.d) || value.d < 1) {
+    throw new Error("הקואורדינטה אינה מתאימה לייצוג וקטורי.");
+  }
+  let left = Math.abs(value.n);
+  let right = value.d;
+  while (right) [left, right] = [right, left % right];
+  const divisor = left || 1;
+  return `${value.n / divisor}/${value.d / divisor}`;
 }
 
 function edgeGroupKey(axis: Edge["axis"], fixed: Fraction): string { return `${axis}:${key(fixed)}`; }
@@ -111,7 +124,7 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     corners.forEach((point) => { minX = Math.min(minX, numeric(point.x)); minY = Math.min(minY, numeric(point.y)); maxX = Math.max(maxX, numeric(point.x)); maxY = Math.max(maxY, numeric(point.y)); });
     for (let index = 0; index < corners.length; index++) {
       const from = corners[index]!; const to = corners[(index + 1) % corners.length]!;
-      const endpoints = [`${key(from.x)},${key(from.y)}`, `${key(to.x)},${key(to.y)}`].sort();
+      const endpoints = [`${preciseVectorKey(from.x)},${preciseVectorKey(from.y)}`, `${preciseVectorKey(to.x)},${preciseVectorKey(to.y)}`].sort();
       const group = overlay.strokeId ?? overlay.id;
       const edgeKey = `${group}:${endpoints.join("|")}`;
       if (overlayLineEdges.has(edgeKey)) overlayLineEdges.delete(edgeKey);
@@ -157,9 +170,23 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   const horizontal = computeRuns(sortedCells, "horizontal");
   const vertical = computeRuns(sortedCells, "vertical");
   const labels: VectorLabelPrimitive[] = [];
+  const componentByCell = new Map<string, number>();
+  let componentIndex = 0;
+  for (const cell of sortedCells) {
+    const cellKey = `${cell.x},${cell.y}`;
+    if (componentByCell.has(cellKey)) continue;
+    for (const connected of findDrawingComponent(sortedCells, cell.x, cell.y)) componentByCell.set(`${connected.x},${connected.y}`, componentIndex);
+    componentIndex++;
+  }
+  const seenDimensions = new Set<string>();
   for (const [direction, runs] of [["horizontal", horizontal], ["vertical", vertical]] as const) {
     for (const [index, run] of runs.entries()) {
       if (run.length < 2) continue;
+      const cellX = direction === "horizontal" ? Math.floor(run.start) : Math.floor(run.line);
+      const cellY = direction === "horizontal" ? Math.floor(run.line) : Math.floor(run.start);
+      const dimensionKey = `${componentByCell.get(`${cellX},${cellY}`)}:${direction}:${run.typeId}:${run.length.toFixed(6)}`;
+      if (seenDimensions.has(dimensionKey)) continue;
+      seenDimensions.add(dimensionKey);
       const center = fractionFromNumber(run.start + run.length / 2);
       const fixed = fractionFromNumber(run.line + 0.5);
       const position = direction === "horizontal" ? { x: center, y: fixed } : { x: fixed, y: center };

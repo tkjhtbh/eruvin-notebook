@@ -1,5 +1,5 @@
 import type { CanvasText, CellRecord, OverlayCell } from "./model";
-import { computeRuns, cornerCellKeys, openCornerCellKeys, type CellRun } from "./geometry";
+import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys, type CellRun } from "./geometry";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
 
 export type SvgStyle = "monochrome" | "color";
@@ -79,18 +79,55 @@ function centerlineMarkup(cells: CellRecord[]): string {
   const minY = Math.min(...cells.map((cell) => cell.y));
   const maxY = Math.max(...cells.map((cell) => cell.y + 1));
   const primaryDirection = maxX - minX >= maxY - minY ? "horizontal" : "vertical";
+  const byPosition = new Map(cells.map((cell) => [`${cell.x},${cell.y}`, cell]));
   const shouldKeep = (run: CellRun, direction: "horizontal" | "vertical", perpendicular: CellRun[]) => {
     if (run.length !== 1) return true;
+    const x = Math.floor(direction === "horizontal" ? run.start : run.line);
+    const y = Math.floor(direction === "horizontal" ? run.line : run.start);
+    const hasDifferentNeighbor = (direction === "horizontal"
+      ? [byPosition.get(`${x - 1},${y}`), byPosition.get(`${x + 1},${y}`)]
+      : [byPosition.get(`${x},${y - 1}`), byPosition.get(`${x},${y + 1}`)])
+      .some((cell) => cell?.regions.some((region) => region.typeId !== run.typeId));
+    if (hasDifferentNeighbor) return true;
     if (coveredByPerpendicular(run, perpendicular, true)) return false;
     return direction === primaryDirection || !coveredByPerpendicular(run, perpendicular, false);
   };
   const horizontalLines = horizontal
     .filter((run) => shouldKeep(run, "horizontal", vertical))
-    .map((run, index) => typedLineMarkup(`centerline-h-${index}`, run.start, run.line + 0.5, run.start + run.length, run.line + 0.5, run.typeId));
+    .map((run, index) => ({ id: `centerline-h-${index}`, run, x1: run.start, x2: run.start + run.length, y: run.line + 0.5 }));
   const verticalLines = vertical
     .filter((run) => shouldKeep(run, "vertical", horizontal))
-    .map((run, index) => typedLineMarkup(`centerline-v-${index}`, run.line + 0.5, run.start, run.line + 0.5, run.start + run.length, run.typeId));
-  return [...horizontalLines, ...verticalLines].join("");
+    .map((run, index) => ({ id: `centerline-v-${index}`, run, x: run.line + 0.5, y1: run.start, y2: run.start + run.length }));
+
+  // Meet the two centerlines at the center of an occupied corner tile. Without
+  // this adjustment each run reaches the outside edge of that tile, producing
+  // a cross shaped overhang instead of a clean turn.
+  const epsilon = 1e-7;
+  for (const h of horizontalLines) for (const v of verticalLines) {
+    const x = v.x;
+    const y = h.y;
+    const junction = byPosition.get(`${Math.floor(x)},${Math.floor(y)}`);
+    if (!junction?.regions.some(isFullRegion)) continue;
+    if (x < h.x1 - 0.5 - epsilon || x > h.x2 + 0.5 + epsilon || y < v.y1 - 0.5 - epsilon || y > v.y2 + 0.5 + epsilon) continue;
+
+    const hStartDistance = Math.abs(h.x1 - x);
+    const hEndDistance = Math.abs(h.x2 - x);
+    if (Math.min(hStartDistance, hEndDistance) <= 0.5 + epsilon && Math.abs(hStartDistance - hEndDistance) > epsilon) {
+      if (hStartDistance < hEndDistance) h.x1 = x;
+      else h.x2 = x;
+    }
+    const vStartDistance = Math.abs(v.y1 - y);
+    const vEndDistance = Math.abs(v.y2 - y);
+    if (Math.min(vStartDistance, vEndDistance) <= 1 + epsilon && Math.abs(vStartDistance - vEndDistance) > epsilon) {
+      if (vStartDistance < vEndDistance) v.y1 = y;
+      else v.y2 = y;
+    }
+  }
+
+  return [
+    ...horizontalLines.map((line) => typedLineMarkup(line.id, line.x1, line.y, line.x2, line.y, line.run.typeId)),
+    ...verticalLines.map((line) => typedLineMarkup(line.id, line.x, line.y1, line.x, line.y2, line.run.typeId)),
+  ].join("");
 }
 
 function diagonalCenterlinesMarkup(overlays: OverlayCell[]): string {
@@ -108,19 +145,31 @@ function diagonalCenterlinesMarkup(overlays: OverlayCell[]): string {
   }).join("");
 }
 
-function labelPosition(item: VectorLabelPrimitive, diagramMode: DiagramMode): { x: number; y: number } {
+function labelPosition(item: VectorLabelPrimitive, diagramMode: DiagramMode, sceneLabels: VectorLabelPrimitive[], sceneBounds: VectorScene["bounds"]): { x: number; y: number } {
   const distance = diagramMode === "lines" ? LABEL_OFFSET : -0.25;
   const xDirection = item.side === "right" ? 1 : item.side === "left" ? -1 : 0;
   const yDirection = item.side === "bottom" ? 1 : item.side === "top" ? -1 : 0;
+  if (diagramMode === "lines" && sceneBounds) {
+    if (item.direction === "horizontal") {
+      const rows = [...new Set(sceneLabels.filter((label) => label.direction === "horizontal").map((label) => world(label.position.y)))].sort((a, b) => a - b);
+      const rowIndex = rows.indexOf(world(item.position.y));
+      return { x: world(item.position.x), y: sceneBounds.minY - distance - Math.max(0, rowIndex) * LABEL_OFFSET };
+    }
+    if (item.direction === "vertical") {
+      return { x: (item.side === "right" ? sceneBounds.maxX : sceneBounds.minX) + (item.side === "right" ? distance : -distance), y: world(item.position.y) };
+    }
+  }
   return {
     x: world(item.position.x) + xDirection * distance,
     y: world(item.position.y) + yDirection * distance,
   };
 }
 
-function labelMarkup(item: VectorLabelPrimitive, diagramMode: DiagramMode): string {
-  const { x, y } = labelPosition(item, diagramMode);
-  return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl"><text x="${formatNumber(x)}" y="${formatNumber(y)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="${LABEL_FONT_SIZE}" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
+function labelMarkup(item: VectorLabelPrimitive, diagramMode: DiagramMode, sceneLabels: VectorLabelPrimitive[], sceneBounds: VectorScene["bounds"]): string {
+  const { x, y } = labelPosition(item, diagramMode, sceneLabels, sceneBounds);
+  const width = Math.max(0.5, item.text.length * LABEL_FONT_SIZE * 0.72);
+  const background = diagramMode === "cells" ? `<rect x="${formatNumber(x - width / 2 - 0.08)}" y="${formatNumber(y - LABEL_HEIGHT / 2)}" width="${formatNumber(width + 0.16)}" height="${LABEL_HEIGHT}" rx="0.12" fill="#ffffff"/>` : "";
+  return `<g id="label-${escapeXml(item.id)}" class="dimension-label" direction="rtl">${background}<text x="${formatNumber(x)}" y="${formatNumber(y)}" text-anchor="middle" dominant-baseline="central" font-family="Arial, sans-serif" font-size="${LABEL_FONT_SIZE}" font-weight="700" fill="#1e2a33" direction="rtl" unicode-bidi="isolate">${escapeXml(item.text)}</text></g>`;
 }
 
 function textMarkup(item: Extract<VectorScene["primitives"][number], { kind: "text" }>): string {
@@ -165,7 +214,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const { minX, minY, maxX, maxY } = scene.bounds;
   const sceneLabels = options.showDimensions === false ? [] : scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label");
   const labelBounds = sceneLabels.map((item) => {
-    const { x, y } = labelPosition(item, diagramMode);
+    const { x, y } = labelPosition(item, diagramMode, sceneLabels, scene.bounds);
     const width = Math.max(0.5, item.text.length * LABEL_FONT_SIZE * 0.72);
     return { minX: x - width / 2, maxX: x + width / 2, minY: y - LABEL_HEIGHT / 2, maxY: y + LABEL_HEIGHT / 2 };
   });
@@ -209,7 +258,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map((label) => labelMarkup(label, diagramMode)).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map((label) => labelMarkup(label, diagramMode, sceneLabels, scene.bounds)).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }

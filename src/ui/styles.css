@@ -318,6 +318,10 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .dialog-heading { position: sticky; top: -22px; z-index: 2; display: flex; align-items: center; justify-content: space-between; margin: -22px -22px 18px; padding: 16px 22px 12px; border-bottom: 1px solid #e8edf0; background: #fff; }
 .dialog-heading h2 { margin: 0; font-size: 1.25rem; }
 .dialog-heading .eyebrow { margin-bottom: 5px; }
+.dialog-heading-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.feedback-dialog-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 34px; padding: 6px 10px; border: 1px solid #bdcbd5; border-radius: var(--radius); background: #f4f7f9; color: #315b78; font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.feedback-dialog-button:hover { background: #eaf1f5; border-color: #8ea6b7; }
+.feedback-dialog-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
 .icon-button { border: 0; background: #f1f4f6; color: #667480; width: 34px; height: 34px; font-size: 1.438rem; line-height: 1; }
 .view-icon-button, .delete-icon-button { display: inline-grid; place-items: center; width: 31px; height: 31px; font-size: 1rem; }
 .view-icon-button svg, .delete-icon-button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -399,6 +403,8 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .canvas-heading p { color: #8995a0; font-size: 0.75rem; margin: 0; }
 .legend { display: flex; align-items: center; gap: 18px; color: #65727e; font-size: 0.75rem; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-swatch.built-not-counted { background: #25292d; border: 1px solid #111; }
+.legend-swatch.open-not-counted { background: linear-gradient(45deg, transparent 44%, #46545b 45%, #46545b 55%, transparent 56%), linear-gradient(-45deg, #e5e7e7 44%, #46545b 45%, #46545b 55%, #e5e7e7 56%); border: 1px solid #a8b1b6; }
 .canvas-viewport { margin: 0 16px; position: relative; height: min(68vh, 700px); min-height: 390px; overflow: hidden; background-color: #fff; background-image: linear-gradient(to right, #c6d0d9 1px, transparent 1px), linear-gradient(to bottom, #c6d0d9 1px, transparent 1px); background-size: 32px 32px; border: 1px solid #e1e6ea; border-radius: var(--radius); }
 .canvas-viewport canvas { width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
 .canvas-viewport canvas:active { cursor: crosshair; }
@@ -554,6 +560,7 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 .ribbon-actions .legend { margin: 0; gap: 6px; font-size: .625rem; }
 .ribbon-group.legend-group { margin-inline-start: auto; }
 .workspace-tabs { gap: 2px; margin-inline-start: 8px; }
+.ribbon-tabs .workspace-tabs { margin-inline-start: auto; align-self: stretch; }
 .workspace-tab { min-width: unset; height: 30px; padding: 0 9px; border-radius: 6px; font-size: .8125rem; }
 .draft-badge { min-width: 9px; width: 9px; height: 9px; padding: 0; margin-inline-start: auto; background: transparent; }
 .draft-badge span { width: 8px; height: 8px; margin: 0; }

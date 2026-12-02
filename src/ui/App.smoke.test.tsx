@@ -9,6 +9,8 @@ describe("application smoke test", () => {
     expect(page).toContain("מחברת עירובין");
     expect(page).toContain("לוח");
     expect(page).toContain("ספריה");
+    expect(page).toContain("בנוי, לא נספר");
+    expect(page).toContain("פרוץ, לא נספר");
     expect(page).toContain("החלפה מהירה");
     expect(page).toContain("הוספת חצר");
     expect(page).toContain("aria-label=\"הוסף ציור חדש\"");
