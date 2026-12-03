@@ -10,9 +10,10 @@ import { ExplanationDialog } from "./ExplanationDialog";
 import { LibraryScreen } from "./LibraryScreen";
 import { EMPTY_HISTORY, recordAction, redo, undo, type CanvasLayerState, type CellChange, type HistoryState } from "../domain/history";
 import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftSnapshots, requestPersistentStorage, saveActiveDraft, saveDraftSnapshot, type DraftContext, type StoredDraft } from "../storage/draftStorage";
-import { addCustomTag, loadLibrary, type ExplanationInput } from "../storage/libraryStorage";
-import { describeBoardDrawings, effectiveSaveMode, saveBoard, type SaveBoardResult } from "../storage/boardSave";
-import { composeParts, isMultiCard, resolvePartCollisions } from "../domain/multiDrawing";
+import { addCustomTag, detachPart, loadLibrary, updateExplanationDetails, type ExplanationInput } from "../storage/libraryStorage";
+import { describeBoardDrawings, effectiveSaveMode, placedPartsOf, saveBoard, type SaveBoardResult } from "../storage/boardSave";
+import { composeParts, containersOf, isMultiCard, matchDrawingsToParts, resolvePartCollisions, splitBoardIntoDrawings, type PlacedPart } from "../domain/multiDrawing";
+import { PartDetailsDialog } from "./PartDetailsDialog";
 import type { BoardSaveChoice } from "./ExplanationDialog";
 import { layoutRunLabels, toInsideCellLabels } from "./runLabels";
 import { findRectangleOutlines } from "../domain/rectangleOutlines";
@@ -201,6 +202,11 @@ export function App() {
   const [textDialog, setTextDialog] = useState<{ annotation: CanvasText; isNew: boolean }>();
   const [hoveredTextId, setHoveredTextId] = useState<string>();
   const [hoveredNoteId, setHoveredNoteId] = useState<string>();
+  // Multi-drawing cards (D-097): the card on the board, the multi-drawing cards it is part of, and its parts.
+  const [cardContext, setCardContext] = useState<{ current?: DiagramExplanation; containers: DiagramExplanation[]; parts: PlacedPart[]; titles: Map<string, string> }>({ containers: [], parts: [], titles: new Map() });
+  const [cardContextVersion, setCardContextVersion] = useState(0);
+  const [hoveredPartId, setHoveredPartId] = useState<string>();
+  const [partDetails, setPartDetails] = useState<{ card: DiagramExplanation; containerTitle: string }>();
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -252,6 +258,20 @@ export function App() {
   const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns, cellList), [cellList, horizontalRuns, verticalRuns]);
   const drawingSummary = useMemo(() => summarizeDrawings(selectedArea ?? []), [selectedArea]);
   const noteOwnership = useMemo(() => commentOwnership(cellList, draftContext.annotations ?? []), [cellList, draftContext.annotations]);
+  /** Which part of the multi-drawing card on the board every cell belongs to (matched by shared cells). */
+  const partByCell = useMemo(() => {
+    const result = new Map<string, { explanationId: string; index: number; total: number; title: string }>();
+    if (!cardContext.parts.length) return result;
+    const drawings = splitBoardIntoDrawings({ cells: cellList, overlayCells: [], annotations: [] });
+    const matched = matchDrawingsToParts(drawings, cardContext.parts);
+    drawings.forEach((drawing, drawingIndex) => {
+      const explanationId = matched[drawingIndex];
+      if (!explanationId) return;
+      const info = { explanationId, index: cardContext.parts.findIndex((part) => part.explanationId === explanationId), total: cardContext.parts.length, title: cardContext.titles.get(explanationId) ?? "" };
+      for (const key of drawing.cellKeys) result.set(key, info);
+    });
+    return result;
+  }, [cardContext, cellList]);
   const selectedOverrides = selectedArea?.filter((cell) => cell.count).length ?? 0;
   const cornerKeys = useMemo(() => cornerCellKeys(cellList), [cellList]);
   const openCornerKeys = useMemo(() => openCornerCellKeys(cellList), [cellList]);
@@ -1151,6 +1171,9 @@ export function App() {
           (point.x >= item.x * cellSize + offset.x && point.x <= item.x * cellSize + offset.x + icon && point.y >= item.y * cellSize + offset.y && point.y <= item.y * cellSize + offset.y + icon)
           || (owner !== undefined && noteOwnership.ownerByNote.get(item.id) === owner)));
         setHoveredNoteId(note?.id);
+        const part = partByCell.get(cellKey(screenToWorld(point, camera)));
+        setHoveredPartId(part?.explanationId);
+        event.currentTarget.title = part ? `${part.title} · ציור ${part.index + 1} מתוך ${part.total}` : "";
       }
       if (tool === "text") {
         const context = event.currentTarget.getContext("2d");
@@ -1567,7 +1590,7 @@ export function App() {
 
   const savedMessage = (result: Extract<SaveBoardResult, { kind: "saved" }>, fallback: string) => {
     const moved = result.movedInContainers.length ? ` ציור הוזז הצידה ב„${result.movedInContainers[0]!.containerTitle}” כי נגע בציור אחר.` : "";
-    return (result.mode === "multi" ? `נשמר ככרטיס מרובה ציורים (${result.partCount} ציורים)` : fallback) + moved;
+    return (result.mode === "multi" ? `נשמר ככרטיס מרובה ציורים (${result.partCount === 1 ? "ציור אחד" : `${result.partCount} ציורים`})` : fallback) + moved;
   };
 
   const saveToLibrary = async (input: ExplanationInput, duplicateAction?: "attach", board?: BoardSaveChoice) => {
@@ -1581,6 +1604,7 @@ export function App() {
     setDuplicateGeometry(undefined);
     setShowExplanationDialog(false);
     setStatus(savedMessage(result, "הציור וההסבר נשמרו בספריה"));
+    setCardContextVersion((value) => value + 1);
   };
 
   const autoSaveNamedDrawing = useCallback(async (): Promise<boolean> => {
@@ -1615,6 +1639,7 @@ export function App() {
       autoSaveSignatureRef.current = signature;
       setDraftContext((current) => ({ ...current, explanationId: saved.explanation.id, baseGeometryId: saved.geometry.id }));
       setStatus(matchedExistingGeometry ? "הציור נשמר לצד הסבר קיים לאותה צורה" : savedMessage(saved, "הציור נשמר בספריה"));
+      setCardContextVersion((value) => value + 1);
       return true;
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "השמירה האוטומטית בספריה נכשלה.");
@@ -1631,9 +1656,62 @@ export function App() {
     return () => window.clearTimeout(autoSaveTimerRef.current);
   }, [autoSaveNamedDrawing, cells, draftContext, loaded]);
 
-  const openGeometry = (geometry: DiagramGeometry, explanation?: DiagramExplanation): boolean => {
+  useEffect(() => {
+    if (!loaded) return;
+    let active = true;
+    const id = draftContext.explanationId;
+    if (!id) { setCardContext({ containers: [], parts: [], titles: new Map() }); return; }
+    void loadLibrary().then((library) => {
+      if (!active) return;
+      const current = library.explanations.find((item) => item.id === id);
+      setCardContext({
+        current,
+        containers: containersOf(id, library.explanations),
+        parts: placedPartsOf(current, library),
+        titles: new Map(library.explanations.map((item) => [item.id, item.title])),
+      });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [draftContext.explanationId, cardContextVersion, loaded]);
+
+  /** Opens a card from the library by id; with `saveFirst` the board is saved first, so nothing is lost. */
+  const openCardById = async (id: string, saveFirst: boolean, skipConfirm = saveFirst) => {
+    if (saveFirst && draftContext.title?.trim() && !(await autoSaveNamedDrawing())) return;
+    try {
+      const library = await loadLibrary();
+      const card = library.explanations.find((item) => item.id === id);
+      const geometry = card && library.geometries.find((item) => item.id === card.geometryId);
+      if (!card || !geometry) { setStatus("הכרטיס כבר אינו בספריה."); return; }
+      openGeometry(geometry, card, skipConfirm);
+    } catch (error) { setStatus(error instanceof Error ? error.message : "פתיחת הכרטיס נכשלה"); }
+  };
+
+  const detachDrawing = async (partId: string) => {
+    const container = cardContext.current;
+    if (!container || !isMultiCard(container)) return;
+    const title = cardContext.titles.get(partId) ?? "הציור";
+    if (!window.confirm(`לנתק את „${title}” מהכרטיס „${container.title}”? הציור יישאר בספריה ככרטיס רגיל.`)) return;
+    if (!(await autoSaveNamedDrawing())) return;
+    try {
+      await detachPart(container.id, partId);
+      await openCardById(container.id, false, true);
+      setStatus(`„${title}” נותק. הוא נשאר בספריה ככרטיס רגיל.`);
+    } catch (error) { setStatus(error instanceof Error ? error.message : "הניתוק נכשל"); }
+  };
+
+  const savePartDetails = async (values: { title: string; source: string; content: string }) => {
+    if (!partDetails) return;
+    const library = await loadLibrary();
+    const note = library.notes.find((item) => item.explanationId === partDetails.card.id)?.content ?? "";
+    await updateExplanationDetails(partDetails.card.id, { ...values, tags: partDetails.card.tags, personalNote: note });
+    setPartDetails(undefined);
+    setCardContextVersion((value) => value + 1);
+    setStatus("פרטי הציור נשמרו");
+  };
+
+  const openGeometry = (geometry: DiagramGeometry, explanation?: DiagramExplanation, skipConfirm = false): boolean => {
     const currentHasUnsavedDrawing = (cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length) && geometry.id !== draftContext.baseGeometryId;
-    if (currentHasUnsavedDrawing && !window.confirm("להחליף את הטיוטה הפעילה? ציורים שכבר נשמרו בספריה יישארו שם.")) return false;
+    if (!skipConfirm && currentHasUnsavedDrawing && !window.confirm("להחליף את הטיוטה הפעילה? ציורים שכבר נשמרו בספריה יישארו שם.")) return false;
     if (explanation && isMultiCard(explanation)) {
       void openMultiCard(explanation, geometry);
       return true;
@@ -1751,6 +1829,13 @@ export function App() {
       ? selectedArea
       : findDrawingComponent(cellList, cellContextMenu.cell.x, cellContextMenu.cell.y)
     : [];
+  const activePart = (() => {
+    const hovered = hoveredPartId ? [...partByCell.values()].find((info) => info.explanationId === hoveredPartId) : undefined;
+    if (hovered) return hovered;
+    const first = selectedArea?.[0];
+    return first ? partByCell.get(cellKey(first)) : undefined;
+  })();
+  const contextPart = cellContextMenu ? partByCell.get(cellKey(cellContextMenu.cell)) : undefined;
   const legendGroup = <div className="ribbon-group legend-group"><div className="ribbon-group-actions"><div className="legend" aria-label="מקרא סוגי משבצות">{CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}<span><i className="legend-swatch empty" />ריק</span><span><i className="legend-swatch built-not-counted" />בנוי, לא נספר</span><span><i className="legend-swatch open-not-counted" />פרוץ, לא נספר</span></div></div><span className="ribbon-group-title">מקרא</span></div>
   if (showLibrary) return <LibraryScreen
     onBack={() => setShowLibrary(false)}
@@ -1845,9 +1930,10 @@ export function App() {
             onPointerMove={onPointerMove}
             onPointerUp={(event) => { onPointerMove(event); endPointer(); }}
             onPointerCancel={endPointer}
-            onPointerLeave={() => setHoveredNoteId(undefined)}
+            onPointerLeave={() => { setHoveredNoteId(undefined); setHoveredPartId(undefined); }}
             onContextMenu={onCanvasContextMenu}
           />
+          {cardContext.containers.length > 0 && !isMultiCard(cardContext.current) && <div className="part-of-banner" role="note">{cardContext.containers.map((container) => <span key={container.id}>חלק מ: <button type="button" className="text-button" title="פתח את הכרטיס מרובה הציורים" onClick={() => void openCardById(container.id, true)}>{container.title}</button></span>)}</div>}
           {countEditMode && !countEditor && <div className="count-edit-banner" role="status">ספירה ידנית: לחצו על משבצת בציור הנבחר · Esc ליציאה</div>}
           {countEditor && (() => {
             const record = cells.get(cellKey(countEditor.cell));
@@ -1874,10 +1960,11 @@ export function App() {
           })()}
           <input className="canvas-scrollbar canvas-scrollbar-horizontal" type="range" min={canvasScrollRange.minX} max={canvasScrollRange.maxX} step="0.25" value={canvasScrollRange.x} aria-label="גלילה אופקית בלוח" title="גררו כדי לגלול לצדדים" onChange={(event) => setOffset((current) => ({ ...current, x: -Number(event.target.value) * cellSize }))} />
           <input className="canvas-scrollbar canvas-scrollbar-vertical" type="range" min={canvasScrollRange.minY} max={canvasScrollRange.maxY} step="0.25" value={canvasScrollRange.y} aria-label="גלילה אנכית בלוח" title="גררו כדי לגלול למעלה ולמטה" onChange={(event) => setOffset((current) => ({ ...current, y: -Number(event.target.value) * cellSize }))} />
-          {drawingSummary && <div className="wall-summary" role="status" aria-label="סיכום הציור הנבחר" title="עומד בכחול כהה, פרוץ באפור">
+          {(drawingSummary || activePart) && <div className="wall-summary" role="status" aria-label="סיכום הציור הנבחר" title="עומד בכחול כהה, פרוץ באפור">
             {/* Office-style status bar (notes 6, 7): information only; the commands are in the ribbon and on right-click. */}
-            <span className="summary-item summary-general"><strong>{drawingSummary.drawings > 1 ? `סיכום כללי (${drawingSummary.drawings} ציורים)` : drawingSummary.isRectangle ? "סיכום החצר" : "סיכום כללי"}</strong> <SummaryNumbers value={drawingSummary.total} /></span>
-            {drawingSummary.sides?.map((side) => <span className="summary-item summary-side" key={side.name}>{side.name} <SummaryNumbers value={side} /></span>)}
+            {activePart && <span className="summary-item summary-part">ציור {activePart.index + 1} מתוך {activePart.total} · {activePart.title}</span>}
+            {drawingSummary && <span className="summary-item summary-general"><strong>{drawingSummary.drawings > 1 ? `סיכום כללי (${drawingSummary.drawings} ציורים)` : drawingSummary.isRectangle ? "סיכום החצר" : "סיכום כללי"}</strong> <SummaryNumbers value={drawingSummary.total} /></span>}
+            {drawingSummary?.sides?.map((side) => <span className="summary-item summary-side" key={side.name}>{side.name} <SummaryNumbers value={side} /></span>)}
             {countEditMode && <span className="summary-item summary-mode">ספירה ידנית פעילה · Esc ליציאה</span>}
           </div>}
           {cells.size === 0 && <div className="canvas-hint" aria-hidden="true"><span>＋</span><br />הלוח שלך מתחיל כאן</div>}
@@ -1901,6 +1988,7 @@ export function App() {
         onBackToEditing={() => setDuplicateGeometry(undefined)}
       />}
 
+      {partDetails && <PartDetailsDialog card={partDetails.card} containerTitle={partDetails.containerTitle} onCancel={() => setPartDetails(undefined)} onSave={savePartDetails} />}
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
       {showFolderSettings && <FolderSettingsDialog path={dataFolder?.dataDirectory ?? ""} fileName={dataFolder?.fileName ?? "eruvin-notebook-data.json"} syncStatus={folderSyncStatus} error={folderSyncError} onChoose={() => void chooseDataFolder()} onReload={() => void reloadDataFolder()} onClose={() => setShowFolderSettings(false)} />}
       {textDialog && <CanvasTextDialog value={textDialog.annotation} isNew={textDialog.isNew} onSave={saveCanvasText} onDelete={deleteCanvasText} onCancel={() => setTextDialog(undefined)} />}
@@ -1915,6 +2003,11 @@ export function App() {
           {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { setSelectedArea(contextDrawing); copySelectedArea(contextDrawing); setCellContextMenu(undefined); }}>העתק <kbd>Ctrl+C</kbd></button>}
           {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { cutSelectedArea(contextDrawing); setCellContextMenu(undefined); }}>גזור <kbd>Ctrl+X</kbd></button>}
           {hasCanvasClipboard && <button type="button" role="menuitem" onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); setCellContextMenu(undefined); }}>הדבק <kbd>Ctrl+V</kbd></button>}
+          {contextPart && <><hr />
+            <button type="button" role="menuitem" onClick={() => { setCellContextMenu(undefined); void openCardById(contextPart.explanationId, true); }}>פתח ככרטיס בפני עצמו</button>
+            <button type="button" role="menuitem" onClick={() => { setCellContextMenu(undefined); const card = cardContext.current && cardContext.titles.has(contextPart.explanationId) ? contextPart.explanationId : undefined; if (card) void loadLibrary().then((library) => { const found = library.explanations.find((item) => item.id === card); if (found) setPartDetails({ card: found, containerTitle: cardContext.current?.title ?? "" }); }); }}>פרטי הכרטיס…</button>
+            <button type="button" role="menuitem" onClick={() => { setCellContextMenu(undefined); void detachDrawing(contextPart.explanationId); }}>נתק מהכרטיס המרובה</button>
+          </>}
           {contextDrawing.length > 0 && <hr />}
           {cells.has(cellKey(cellContextMenu.cell)) && <button type="button" role="menuitem" onClick={() => { const cell = cellContextMenu.cell; setTool("select"); setSelectedArea(contextDrawing); setCountEditMode(true); setCountEditor({ cell, left: Math.min(cellContextMenu.left - (viewportRef.current?.getBoundingClientRect().left ?? 0) + 12, canvasSize.width - 290), top: Math.min(cellContextMenu.top - (viewportRef.current?.getBoundingClientRect().top ?? 0) + 12, canvasSize.height - 190) }); setCellContextMenu(undefined); }}>ספירה ידנית למשבצת…</button>}
           {cells.has(cellKey(cellContextMenu.cell)) && <button type="button" role="menuitem" onClick={() => { setSubdivisionCell(cellContextMenu.cell); setCellContextMenu(undefined); }}>חלוקת משבצת…</button>}

@@ -625,4 +625,8 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 .wall-summary .summary-numbers b { color: #243b4b; font-variant-numeric: tabular-nums; }
 .wall-summary .summary-numbers .summary-pair { font-variant-numeric: tabular-nums; }
 .wall-summary .summary-mode { color: #8a5a00; font-weight: 700; margin-inline-start: auto; }
+.wall-summary .summary-part { color: var(--accent); font-weight: 700; }
+/* D-097: a card that is one drawing of a multi-drawing card says so on its own board. */
+.part-of-banner { position: absolute; z-index: 5; top: 10px; left: 50%; display: flex; gap: 12px; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: #eef4f8; color: #33495b; border: 1px solid #cfdde7; font-size: .78rem; }
+.part-of-banner .text-button { padding: 0 2px; font-weight: 700; }
 @media (max-width: 700px) { .wall-summary { padding-inline-end: 12px !important; bottom: 74px; } }
