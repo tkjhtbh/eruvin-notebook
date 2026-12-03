@@ -295,3 +295,7 @@
 - חדש/שונה: `domain/textFont.ts` (רשימת גופנים בלבד), `domain/model.ts` (`fontId?` ב-`CanvasText`), `storage/libraryStorage.ts` ו-`storage/backupStorage.ts` (שמירה/אימות של `fontId`), `ui/CanvasTextDialog.tsx` (בחירת גופן), `ui/App.tsx` (הוסרו הגדרות הגופן מהרצועה; ציור לפי הגופן של כל כיתוב; ניקוי העמוד באייקון אשפה; מיזוג לשונית קובץ לבית), `ui/DiagramExportActions.tsx` (פריסה בשני טורים), `ui/styles.css`, `ui/App.smoke.test.tsx` (אין לשונית קובץ).
 - נבדק: typecheck נקי; 200/200; בדפדפן: חלון הכתיבה עם רשימת גופנים, חלון ייצוא בשני טורים.
 - פתוח: גופן ביצוא SVG; הדפסה/PDF; כיתוב עם גופן שונה בלוח.
+
+# 2026-12-04 — Claude (מקומי): תגיות ברירת מחדל נוספות (D-116)
+- שונה: `src/domain/tagRegistry.ts` (רשימת `DEFAULT_TAGS`).
+- נבדק: typecheck נקי; 200/200; בדפדפן: התגיות בחלון השמירה.

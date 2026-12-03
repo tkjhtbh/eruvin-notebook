@@ -9,6 +9,13 @@ export const DEFAULT_TAGS = [
   "שיתוף מבואות",
   "רשות היחיד",
   "רשות הרבים",
+  "פס",
+  "עומד מרובה",
+  "עומד מרובה מב' רוחות",
+  "עומד כפרוץ",
+  "אתי אוירא",
+  "פרצה י'",
+  "פרצה בקרן זוית",
 ] as const;
 
 export function normalizeTagId(title: string): string {
