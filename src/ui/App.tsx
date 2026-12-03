@@ -11,7 +11,7 @@ import { LibraryScreen } from "./LibraryScreen";
 import { EMPTY_HISTORY, recordAction, redo, undo, type CanvasLayerState, type CellChange, type HistoryState } from "../domain/history";
 import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftSnapshots, requestPersistentStorage, saveActiveDraft, saveDraftSnapshot, type DraftContext, type StoredDraft } from "../storage/draftStorage";
 import { addCustomTag, loadLibrary, saveExplanation, type ExplanationInput } from "../storage/libraryStorage";
-import { layoutRunLabels } from "./runLabels";
+import { layoutRunLabels, toInsideCellLabels } from "./runLabels";
 import { findRectangleOutlines } from "../domain/rectangleOutlines";
 import { buildSequenceCells } from "../domain/sequenceGeometry";
 import { ENABLE_TEXT_DIAGRAM_EXPERIMENT } from "../features/text-diagram-experiment/featureFlag";
@@ -220,9 +220,8 @@ export function App() {
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [cellSize, setCellSize] = useState(DEFAULT_CELL_SIZE);
   const [status, setStatus] = useState("לחצו על משבצת כדי להתחיל לצייר");
-  // Floating "grab" button over the drawing under the pointer (D-088 #9).
-  const [grabHover, setGrabHover] = useState<{ cell: Point; keys: Set<string>; minX: number; minY: number; maxX: number; maxY: number }>();
-  const grabHideTimerRef = useRef<number | undefined>(undefined);
+  // Ribbon "חלוקת משבצת": the next click on a drawing cell opens the subdivision dialog (note 12).
+  const [subdividePicking, setSubdividePicking] = useState(false);
   // Manual counting editor for one cell of the grabbed drawing (D-091).
   const [countEditMode, setCountEditMode] = useState(false);
   const [countEditor, setCountEditor] = useState<{ cell: Point; left: number; top: number }>();
@@ -279,14 +278,17 @@ export function App() {
         cell.regions.length === 1 && isFullRegion(cell.regions[0]!),
       );
     });
-    if (!outline) return { disconnected: false as const, total };
+    const bounds = outline ?? {
+      minX: Math.min(...connected.map((cell) => cell.x)), maxX: Math.max(...connected.map((cell) => cell.x)),
+      minY: Math.min(...connected.map((cell) => cell.y)), maxY: Math.max(...connected.map((cell) => cell.y)),
+    };
     const sides = [
-      ["צפון", horizontal.filter((run) => run.line === outline.minY)],
-      ["מזרח", vertical.filter((run) => run.line === outline.maxX)],
-      ["דרום", horizontal.filter((run) => run.line === outline.maxY)],
-      ["מערב", vertical.filter((run) => run.line === outline.minX)],
+      ["צפון", horizontal.filter((run) => run.line === bounds.minY)],
+      ["מזרח", vertical.filter((run) => run.line === bounds.maxX)],
+      ["דרום", horizontal.filter((run) => run.line === bounds.maxY)],
+      ["מערב", vertical.filter((run) => run.line === bounds.minX)],
     ] as const;
-    return { disconnected: false as const, total, sides: sides.map(([name, runs]) => ({ name, ...measure(runs) })) };
+    return { disconnected: false as const, total, isRectangle: Boolean(outline), sides: sides.map(([name, runs]) => ({ name, ...measure(runs) })) };
   }, [selectedArea]);
   const cornerKeys = useMemo(() => cornerCellKeys(cellList), [cellList]);
   const openCornerKeys = useMemo(() => openCornerCellKeys(cellList), [cellList]);
@@ -761,9 +763,9 @@ export function App() {
     for (const selectedCell of selectedArea ?? []) {
       const left = selectedCell.x * cellSize + offset.x;
       const top = selectedCell.y * cellSize + offset.y;
-      context.fillStyle = "rgba(255, 193, 7, .24)";
+      context.fillStyle = "rgba(49, 91, 120, .16)";
       context.fillRect(left + 1, top + 1, cellSize - 2, cellSize - 2);
-      context.strokeStyle = "#a66a00";
+      context.strokeStyle = "#315b78";
       context.lineWidth = 2;
       context.strokeRect(left + 2, top + 2, cellSize - 4, cellSize - 4);
     }
@@ -796,7 +798,7 @@ export function App() {
       drawRunLabel(context, `${maxX - minX + 1} × ${maxY - minY + 1}`, left + width / 2, top + Math.min(14, height / 2));
     }
 
-    for (const label of showRunNumbers ? runLabels : []) {
+    for (const label of showRunNumbers ? toInsideCellLabels(runLabels) : []) {
       const centerX = label.centerX * cellSize + offset.x;
       const centerY = label.centerY * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
@@ -1005,7 +1007,6 @@ export function App() {
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!loaded) return;
     if (event.button === 0) event.currentTarget.focus({ preventScroll: true });
-    setGrabHover(undefined);
     const point = localPoint(event);
     if (event.pointerType === "touch") { event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); }
     if (event.button === 1 || spaceRef.current) {
@@ -1017,6 +1018,15 @@ export function App() {
     }
     if (event.button !== 0) return;
     const worldPoint = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
+    if (subdividePicking) {
+      const cell = screenToWorld(point, camera);
+      if (cellsRef.current.has(cellKey(cell))) {
+        setSubdividePicking(false);
+        setSubdivisionCell(cell);
+      } else setStatus("חלוקת משבצת: לחצו על משבצת שיש בה ציור. הכלי נשאר פעיל.");
+      event.preventDefault();
+      return;
+    }
     if (tool === "select") {
       const cell = screenToWorld(point, camera);
       const selectedHit = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
@@ -1154,23 +1164,6 @@ export function App() {
         setHoveredTextId(undefined);
         event.currentTarget.style.cursor = cellsRef.current.has(cellKey(cell)) ? "grab" : "crosshair";
       } else { setHoveredTextId(undefined); event.currentTarget.style.cursor = "crosshair"; }
-      if (tool === "quick" || tool === "erase") {
-        const cell = screenToWorld(point, camera);
-        const key = cellKey(cell);
-        if (grabHover?.keys.has(key)) { window.clearTimeout(grabHideTimerRef.current); return; }
-        if (cellsRef.current.has(key)) {
-          window.clearTimeout(grabHideTimerRef.current);
-          const component = findDrawingComponent(cellsRef.current.values(), cell.x, cell.y);
-          setGrabHover({
-            cell, keys: new Set(component.map((item) => cellKey(item))),
-            minX: Math.min(...component.map((item) => item.x)), maxX: Math.max(...component.map((item) => item.x + 1)),
-            minY: Math.min(...component.map((item) => item.y)), maxY: Math.max(...component.map((item) => item.y + 1)),
-          });
-        } else if (grabHover) {
-          const near = cell.x >= grabHover.minX - 2 && cell.x < grabHover.maxX + 2 && cell.y >= grabHover.minY - 2 && cell.y < grabHover.maxY + 2;
-          if (!near) setGrabHover(undefined);
-        }
-      } else if (grabHover) setGrabHover(undefined);
       return;
     }
     if (drag.kind === "pan") {
@@ -1377,18 +1370,6 @@ export function App() {
     commitAction("איפוס ספירה ידנית", changes);
     setCountEditor(undefined);
     setStatus(`הוחזרו ${changes.length} משבצות לכלל האוטומטי.`);
-  };
-
-  /** Selects the whole drawing under the floating grab button and switches to the select tool. */
-  const grabHoveredDrawing = () => {
-    if (!grabHover) return;
-    const component = findDrawingComponent(cellsRef.current.values(), grabHover.cell.x, grabHover.cell.y);
-    setGrabHover(undefined);
-    if (!component.length) return;
-    setTool("select");
-    setSelectedArea(component);
-    canvasRef.current?.focus({ preventScroll: true });
-    setStatus(`הציור נתפס (${component.length} משבצות). גררו להזזה, או העתיקו, גזרו ומחקו. Esc מבטל.`);
   };
 
   /** Moves the selected cells (and the overlays/texts inside their frame) by whole cells, as one undo step. */
@@ -1723,7 +1704,6 @@ export function App() {
       <header className="topbar">
         <div className="brand-mark" aria-hidden="true">ע</div>
         <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><textarea rows={2} maxLength={240} className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} style={{ fontSize: `${Math.max(12, 16 - Math.max(0, (draftContext.title?.length ?? 0) - 24) * 0.08)}px` }} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
-        {!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}
         <div className={`draft-badge save-${saveState}`} role="status" aria-label={saveState === "loading" ? "טוען" : saveState === "saving" ? "שומר" : saveState === "error" ? "שגיאת שמירה" : "נשמר"} title={saveState === "error" ? status : undefined}><span /></div>
         <ToolbarIconButton icon="backup" label={`${backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"} · גיבוי אחרון: ${formatBackupDate(backupStatus.lastBackupAt)}`} className={backupStatus.shouldBackup ? "backup-due-button" : ""} onClick={() => setShowBackupDialog(true)} />
       </header>
@@ -1744,15 +1724,16 @@ export function App() {
                 <ToolbarIconButton icon="diagonal" label="משבצות אלכסוניות" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
                 <ToolbarIconButton icon="text" label="הוסף כתיבה ללוח" aria-pressed={tool === "text" && !commentMode} className={tool === "text" && !commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(false); }} />
                 <ToolbarIconButton icon="feedback" label="הוסף פתק צף לציור" aria-pressed={tool === "text" && commentMode} className={tool === "text" && commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(true); }} />
-                <ToolbarIconButton icon="copy" label="בחר ציור להעתקה או העברה" aria-pressed={tool === "select"} className={tool === "select" ? "selected" : ""} onClick={() => { setTool("select"); setStatus("לחצו על ציור כדי לבחור את כולו, או גררו מסגרת לבחירת שטח."); }} />
+                <ToolbarIconButton icon="select" label="בחר ציור להעתקה או העברה" aria-pressed={tool === "select"} className={tool === "select" ? "selected" : ""} onClick={() => { setTool("select"); setStatus("לחצו על ציור כדי לבחור את כולו, או גררו מסגרת לבחירת שטח."); }} />
+                <ToolbarIconButton icon="split" label="חלוקת משבצת — אחרי הלחיצה לחצו על משבצת בציור" aria-pressed={subdividePicking} className={subdividePicking ? "selected" : ""} onClick={() => { setSubdividePicking((on) => !on); setStatus("חלוקת משבצת: לחצו על משבצת בציור."); }} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
                 <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
               </div><span className="ribbon-group-title">היסטוריה</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="save" label="שמור בספריה" className="emphasized-icon" onClick={() => void openExplanationDialog()} />
                 <ToolbarIconButton icon="clear" label="נקה לוח" onClick={clearBoard} />
+                {!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}
                 <ToolbarIconButton icon="paste" label="הדבק ציור שהועתק — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
                 {selectedArea && <><ToolbarIconButton icon="copy" label={`העתק שטח (${selectedArea.length} משבצות)`} onClick={() => copySelectedArea()} /><ToolbarIconButton icon="cut" label="העבר שטח ללוח להדבקה במקום אחר" onClick={cutSelectedArea} /><ToolbarIconButton icon="clear" label={`מחק שטח (${selectedArea.length} משבצות)`} className="danger-icon" onClick={deleteSelectedArea} /><ToolbarIconButton icon="close" label="בטל בחירת שטח" onClick={() => setSelectedArea(undefined)} /></>}
               </div><span className="ribbon-group-title">לוח</span></div>
@@ -1764,7 +1745,7 @@ export function App() {
               <div className="ribbon-group legend-group"><div className="ribbon-group-actions"><div className="legend" aria-label="מקרא סוגי משבצות">{CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}<span><i className="legend-swatch empty" />ריק</span><span><i className="legend-swatch built-not-counted" />בנוי, לא נספר</span><span><i className="legend-swatch open-not-counted" />פרוץ, לא נספר</span></div></div><span className="ribbon-group-title">מקרא</span></div>
             </>
             <>
-              <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא ציורים</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="save" label="שמור בספריה" className="emphasized-icon" onClick={() => void openExplanationDialog()} /><DiagramExportActions cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא ציורים</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} /></div><span className="ribbon-group-title">גיבוי</span></div>
             </>
           </div> : <div className="ribbon-panel"><SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} onOpenTextExperiment={ENABLE_TEXT_DIAGRAM_EXPERIMENT ? () => setShowTextDiagramExperiment(true) : undefined} /></div>}
@@ -1785,7 +1766,6 @@ export function App() {
             onPointerMove={onPointerMove}
             onPointerUp={(event) => { onPointerMove(event); endPointer(); }}
             onPointerCancel={endPointer}
-            onPointerLeave={() => { window.clearTimeout(grabHideTimerRef.current); grabHideTimerRef.current = window.setTimeout(() => setGrabHover(undefined), 700); }}
             onContextMenu={onCanvasContextMenu}
           />
           {countEditMode && !countEditor && <div className="count-edit-banner" role="status">ספירה ידנית: לחצו על משבצת בציור הנבחר · Esc ליציאה</div>}
@@ -1812,20 +1792,11 @@ export function App() {
               <p className="count-editor-note">הקביעה גוברת על כללי הפינות וה-T רק במשבצת הזו. סימן כתום בפינת המשבצת מראה שיש בה קביעה ידנית.</p>
             </section>;
           })()}
-          {grabHover && <button
-            type="button"
-            className="grab-float-button"
-            style={{ left: `${Math.max(4, grabHover.minX * cellSize + offset.x)}px`, top: `${Math.max(4, grabHover.minY * cellSize + offset.y - 34)}px` }}
-            aria-label="תפוס את הציור — בחירה, פרטים, העתקה, גרירה ומחיקה"
-            title="תפוס את הציור"
-            onPointerEnter={() => window.clearTimeout(grabHideTimerRef.current)}
-            onClick={grabHoveredDrawing}
-          ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1V4.5a1.5 1.5 0 0 1 3 0V10m0-.5V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1.2a6 6 0 0 1-4.6-2.2L3.5 14a1.6 1.6 0 0 1 2.4-2.1L8 14" /></svg><span>תפוס</span></button>}
           <input className="canvas-scrollbar canvas-scrollbar-horizontal" type="range" min={canvasScrollRange.minX} max={canvasScrollRange.maxX} step="0.25" value={canvasScrollRange.x} aria-label="גלילה אופקית בלוח" title="גררו כדי לגלול לצדדים" onChange={(event) => setOffset((current) => ({ ...current, x: -Number(event.target.value) * cellSize }))} />
           <input className="canvas-scrollbar canvas-scrollbar-vertical" type="range" min={canvasScrollRange.minY} max={canvasScrollRange.maxY} step="0.25" value={canvasScrollRange.y} aria-label="גלילה אנכית בלוח" title="גררו כדי לגלול למעלה ולמטה" onChange={(event) => setOffset((current) => ({ ...current, y: -Number(event.target.value) * cellSize }))} />
           {drawingSummary && <div className="wall-summary" aria-label="סיכום הציור הנבחר">
             {drawingSummary.disconnected ? <span>הבחירה כוללת כמה ציורים נפרדים; בחרו ציור אחד כדי לראות את הסיכום שלו.</span> : <>
-              <strong>{drawingSummary.sides ? "סיכום החצר" : "סיכום הציור"}</strong>
+              <strong>{drawingSummary.isRectangle ? "סיכום החצר" : "סיכום הציור"}</strong>
               <span>היקף {formatRunLength(drawingSummary.total.total)}</span>
               <span className="summary-built">עומד {formatRunLength(drawingSummary.total.built)}</span>
               <span className="summary-open">פרוץ {formatRunLength(drawingSummary.total.open)}</span>
@@ -1872,8 +1843,9 @@ export function App() {
       {cellContextMenu && <>
         <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />
         <div className="cell-context-menu" role="menu" style={{ left: cellContextMenu.left, top: cellContextMenu.top }}>
-          {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { copySelectedArea(contextDrawing); setCellContextMenu(undefined); }}>{selectedArea?.some((cell) => cell.x === cellContextMenu.cell.x && cell.y === cellContextMenu.cell.y) ? "העתק בחירה" : "העתק ציור זה"}</button>}
-          <button type="button" role="menuitem" onClick={() => { setSubdivisionCell(cellContextMenu.cell); setCellContextMenu(undefined); }}>חלוקת משבצת…</button>
+          {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { setTool("select"); setSelectedArea(contextDrawing); setStatus("הציור נבחר. העתקה, גזירה ומחיקה בשורה למטה ובסרט."); setCellContextMenu(undefined); }}>בחר ציור</button>}
+          {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { copySelectedArea(contextDrawing); setCellContextMenu(undefined); }}>העתק</button>}
+          {hasCanvasClipboard && <button type="button" role="menuitem" onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); setCellContextMenu(undefined); }}>הדבק</button>}
         </div>
       </>}
       {subdivisionCell && <SubdivisionDialog

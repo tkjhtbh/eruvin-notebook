@@ -39,3 +39,18 @@ export function layoutRunLabels(horizontalRuns: CellRun[], verticalRuns: CellRun
     ...visible.vertical.map((run) => toBoardLabel(run, "vertical", run.line - minX <= maxX - run.line ? "left" : "right")),
   ];
 }
+
+/**
+ * Moves board labels from outside the run to the middle of the run's own cells (note 3).
+ * The outside label sits 0.25 cells beyond the run line on the top/left side and 1.25 on the
+ * bottom/right side, so the centre of the cell row is 0.75 cells inward from the label.
+ * Export keeps the outside labels; only the on-board canvas uses this helper.
+ */
+export function toInsideCellLabels(labels: RunLabel[]): RunLabel[] {
+  return labels.map((label) => {
+    const inward = label.side === "top" || label.side === "left" ? 0.75 : -0.75;
+    return label.direction === "horizontal"
+      ? { ...label, centerY: label.centerY + inward }
+      : { ...label, centerX: label.centerX + inward };
+  });
+}
