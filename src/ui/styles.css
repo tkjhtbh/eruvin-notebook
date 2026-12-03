@@ -125,7 +125,7 @@ html[data-otzaria-plugin="true"] .canvas-viewport { background-color: var(--surf
 .ribbon-tabs { width: 100%; height: 42px; padding: 0 16px; align-items: stretch; gap: 4px; border-bottom: 1px solid #d9e0e5; background: #f7f8f9; }
 .ribbon-tabs button { position: relative; min-width: 74px; border-radius: var(--radius); color: #536574; }
 .ribbon-tabs button.active { color: #244d69; border: 1px solid #d9e0e5; border-bottom-color: #fff; background: #fff; box-shadow: inset 0 3px 0 #447b9e; }
-.ribbon-actions { min-height: 92px; padding: 6px 15px 2px; align-items: stretch; gap: 0; overflow-x: auto; background: #fff; }
+.ribbon-actions { min-height: 61px; padding: 6px 15px 2px; align-items: stretch; gap: 0; overflow-x: auto; background: #fff; }
 .ribbon-group { min-width: 85px; display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 1px 12px 4px; border-inline-start: 1px solid #e4e8eb; }
 .ribbon-group:first-child { border-inline-start: 0; }
 .ribbon-group-actions { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; }
@@ -173,7 +173,7 @@ html[data-otzaria-plugin="true"] .canvas-viewport { background-color: var(--surf
 /* Keep the ribbon visible even when an older toolbar rule or cached stylesheet wins. */
 .workbench > .toolbar { display: block !important; height: auto !important; min-height: 134px !important; overflow: visible !important; visibility: visible !important; opacity: 1 !important; }
 .workbench > .toolbar > .ribbon-tabs { display: flex !important; width: 100% !important; height: 42px !important; visibility: visible !important; opacity: 1 !important; }
-.workbench > .toolbar > .ribbon-actions { display: flex !important; min-height: 92px !important; visibility: visible !important; opacity: 1 !important; }
+.workbench > .toolbar > .ribbon-actions { display: flex !important; min-height: 61px !important; visibility: visible !important; opacity: 1 !important; }
 .workbench > .toolbar .ribbon-group, .workbench > .toolbar .ribbon-group-actions, .workbench > .toolbar .toolbar-icon-button { visibility: visible !important; opacity: 1 !important; }
 .canvas-text-dialog textarea { min-height: 88px; resize: vertical; }
 .canvas-text-format { align-items: end; }
@@ -465,7 +465,7 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .ribbon-tabs { width: 100%; height: 42px; padding: 0 16px; display: flex; align-items: stretch; gap: 4px; border-bottom: 1px solid #d9e0e5; background: #f7f8f9; }
 .ribbon-tabs button { position: relative; min-width: 74px; border-radius: var(--radius); color: #536574; }
 .ribbon-tabs button.active { color: #244d69; border: 1px solid #d9e0e5; border-bottom-color: #fff; background: #fff; box-shadow: inset 0 3px 0 #447b9e; }
-.ribbon-actions { min-height: 92px; padding: 6px 15px 2px; display: flex; align-items: stretch; gap: 0; overflow-x: auto; background: #fff; }
+.ribbon-actions { min-height: 61px; padding: 6px 15px 2px; display: flex; align-items: stretch; gap: 0; overflow-x: auto; background: #fff; }
 .ribbon-group { min-width: 85px; display: flex; flex-direction: column; justify-content: space-between; align-items: center; padding: 1px 12px 4px; border-inline-start: 1px solid #e4e8eb; }
 .ribbon-group:first-child { border-inline-start: 0; }
 .ribbon-group-actions { flex: 1; display: flex; align-items: center; justify-content: center; gap: 5px; }
@@ -548,9 +548,9 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 /* Compact Office-style tabbed ribbon for the drawing workspace. */
 .workbench > .toolbar { min-height: 134px !important; height: auto !important; flex: 0 0 auto !important; overflow: visible !important; }
 .workbench > .toolbar > .ribbon-tabs { display: flex !important; width: 100% !important; height: 42px !important; padding: 0 16px !important; border-bottom: 1px solid #d9e0e5 !important; }
-.workbench > .toolbar > .ribbon-actions { min-height: 92px !important; height: auto !important; padding: 2px 8px !important; align-items: stretch; overflow-x: auto; overflow-y: hidden; }
-.workbench > .toolbar > .ribbon-panel { display: block; min-height: 92px; padding: 0 8px 5px; }
-.workbench > .toolbar > .ribbon-panel .sequence-composer { min-height: 92px; border-top: 0; }
+.workbench > .toolbar > .ribbon-actions { min-height: 61px !important; height: auto !important; padding: 2px 8px !important; align-items: stretch; overflow-x: auto; overflow-y: hidden; }
+.workbench > .toolbar > .ribbon-panel { display: block; min-height: 61px; padding: 0 8px 5px; }
+.workbench > .toolbar > .ribbon-panel .sequence-composer { min-height: 61px; border-top: 0; }
 .ribbon-group { min-width: unset; padding: 0 6px 2px; }
 .ribbon-group-actions { gap: 2px; }
 .ribbon-group-title { font-size: .5625rem; }
@@ -566,7 +566,7 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 
 /* D-078 workspace feedback */
 .document-title { width: min(280px, 24vw); min-height: 2.25em; max-height: 2.25em; padding: 2px 1px; overflow: hidden; resize: none; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.12; }
-.wall-summary { position: absolute; z-index: 5; left: 0; right: 0; bottom: 24px; padding-inline-start: 86px !important; padding-inline-end: 200px !important; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 12px; border-top: 1px solid #d6e0e7; background: #ffffffF5; color: #586a78; font-size: .74rem; box-shadow: 0 -4px 14px #20394b14; }
+.wall-summary { position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; padding-inline-start: 86px !important; padding-inline-end: 200px !important; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 12px; border-top: 1px solid #d6e0e7; background: #ffffffF5; color: #586a78; font-size: .74rem; box-shadow: 0 -4px 14px #20394b14; }
 .wall-summary strong { color: #243b4b; font-variant-numeric: tabular-nums; }
 .wall-summary .summary-built { color: #1f3f66; font-style: normal; font-weight: 700; }
 .wall-summary .summary-open { color: #7b858a; font-style: normal; font-weight: 700; }
@@ -601,7 +601,7 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 @media (max-width: 700px) { .document-title { width: min(145px, 36vw); } .wall-summary { gap: 4px 9px; margin-inline: 7px; font-size: .68rem; } }
 
 /* Legend stacks one entry above the other to save ribbon width (note 5). */
-.ribbon-actions .legend { flex-direction: column; align-items: flex-start; gap: 3px; }
+.ribbon-actions .legend { display: grid; grid-template-columns: repeat(2, auto); grid-template-rows: repeat(3, auto); grid-auto-flow: column; justify-content: start; align-items: center; gap: 2px 16px; }
 
 /* Round 3 status bar (notes 6, 7, 13) */
 .wall-summary .summary-item { white-space: nowrap; }
@@ -629,3 +629,10 @@ button.part-badge:hover { background: #dde9f2; }
 .multi-part-open span { display: grid; gap: 2px; }
 .multi-part-open small { color: #5f6f7c; }
 .merge-list { margin: 0; padding-inline-start: 20px; }
+
+/* Note 1: the south label sits above the bottom summary strip and stands out. */
+.compass-south { bottom: 44px; padding: 3px 9px; border: 1px solid #c6d3dc; background: #fff; color: #243b4b; font-weight: 700; font-size: .78rem; }
+/* Note 7: Word-like quick access (save, undo, redo) beside the tabs. */
+.ribbon-tabs .quick-access { display: flex; align-items: center; gap: 2px; margin-inline-end: 8px; padding-inline-end: 10px; border-inline-end: 1px solid #d9e0e5; }
+.ribbon-tabs .quick-access .toolbar-icon-button { width: 30px; min-width: 30px; height: 30px; flex-basis: 30px; padding: 0; }
+.ribbon-tabs .quick-access .toolbar-icon-button svg { width: 17px; height: 17px; }

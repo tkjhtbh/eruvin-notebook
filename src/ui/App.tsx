@@ -228,7 +228,22 @@ export function App() {
   const [tool, setTool] = useState<Tool>("quick");
   const [commentMode, setCommentMode] = useState(false);
   const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
-  const [activeRibbonTab, setActiveRibbonTab] = useState<"home" | "draw" | "view" | "file" | "description">("home");
+  const [activeRibbonTab, setActiveRibbonTab] = useState<"home" | "view" | "file" | "description">("home");
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+  // Note 2: full-screen board. Some hosts refuse it; then we only say so.
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      setStatus("מסך מלא אינו זמין בחלון הזה.");
+    }
+  };
   const [showRunNumbers, setShowRunNumbers] = useState(true);
   const [showTextDiagramExperiment, setShowTextDiagramExperiment] = useState(false);
   const [showRecentDrafts, setShowRecentDrafts] = useState(false);
@@ -730,7 +745,9 @@ export function App() {
       if (annotation.isComment && tool !== "text" && hoveredNoteId !== annotation.id) {
         // Note 4: a floating note stays folded into a small icon until its drawing or the icon is hovered.
         const size = commentIconSize(cellSize);
-        context.fillStyle = "#fff4bd"; context.strokeStyle = "#c9a63a"; context.lineWidth = 1.2;
+        // Note 4: stronger outline and shadow so the folded note is easy to spot.
+        context.shadowColor = "rgba(38, 53, 68, .35)"; context.shadowBlur = 4;
+        context.fillStyle = "#fff4bd"; context.strokeStyle = "#8a6d12"; context.lineWidth = 1.6;
         context.beginPath(); context.roundRect(x, y, size, size, 3); context.fill(); context.stroke();
         context.beginPath(); context.moveTo(x + size * .22, y + size * .36); context.lineTo(x + size * .78, y + size * .36); context.moveTo(x + size * .22, y + size * .6); context.lineTo(x + size * .62, y + size * .6); context.strokeStyle = "#8a6d12"; context.stroke();
         context.restore();
@@ -1867,7 +1884,12 @@ export function App() {
       <section className="workbench" aria-label="לוח העבודה">
         <div className="toolbar">
           <div className="ribbon-tabs" role="tablist" aria-label="כלי הלוח">
-            {([["home", "בית"], ["draw", "ציור"], ["view", "תצוגה"], ["file", "קובץ"], ["description", "ציור לפי תיאור"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={activeRibbonTab === id} className={activeRibbonTab === id ? "active" : ""} onClick={() => setActiveRibbonTab(id)}>{label}</button>)}
+            <div className="quick-access" role="toolbar" aria-label="גישה מהירה">
+              <ToolbarIconButton icon="save" label="שמור בספריה" onClick={() => void openExplanationDialog()} />
+              <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
+              <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
+            </div>
+            {([["home", "בית"], ["view", "תצוגה"], ["file", "קובץ"], ["description", "ציור לפי תיאור"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={activeRibbonTab === id} className={activeRibbonTab === id ? "active" : ""} onClick={() => setActiveRibbonTab(id)}>{label}</button>)}
             <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} onRecent={() => void openRecentDrawings()} />
           </div>
           {activeRibbonTab !== "description" ? <div className="ribbon-actions" role="toolbar" aria-label="פקודות הלוח">
@@ -1887,13 +1909,6 @@ export function App() {
                 <ToolbarIconButton icon="reset" label={`החזר את הנבחר לספירה האוטומטית${selectedOverrides ? ` (${selectedOverrides})` : ""}`} disabled={!selectedOverrides} onClick={clearCountOverrides} />
               </div><span className="ribbon-group-title">ספירה</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
-                <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
-              </div><span className="ribbon-group-title">היסטוריה</span></div>
-              {legendGroup}
-            </>}
-            {activeRibbonTab === "draw" && <>
-              <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="quick" label="ציור והחלפה מהירה (עומד / פרוץ)" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="courtyard" label="חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
@@ -1904,20 +1919,17 @@ export function App() {
                 <ToolbarIconButton icon="text" label="כתיבה על הלוח" aria-pressed={tool === "text" && !commentMode} className={tool === "text" && !commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(false); }} />
                 <ToolbarIconButton icon="feedback" label="הערה צפה — מוצגת כשמעבירים את העכבר על הציור" aria-pressed={tool === "text" && commentMode} className={tool === "text" && commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(true); }} />
               </div><span className="ribbon-group-title">הוספה</span></div>
-              <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
-                <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
-              </div><span className="ribbon-group-title">היסטוריה</span></div>
               {legendGroup}
             </>}
             {activeRibbonTab === "view" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="zoomOut" label="הקטן משבצות" disabled={cellSize <= MIN_CELL_SIZE} onClick={() => adjustZoom(-1)} /><output className="zoom-output" aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output><ToolbarIconButton icon="zoomIn" label="הגדל משבצות" disabled={cellSize >= MAX_CELL_SIZE} onClick={() => adjustZoom(1)} /><ToolbarIconButton icon="reset" label="איפוס גודל תצוגה" onClick={resetZoom} /></div><span className="ribbon-group-title">זום</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="fullscreen" label={isFullscreen ? "צא ממסך מלא" : "מסך מלא — הלוח על כל המסך"} aria-pressed={isFullscreen} className={isFullscreen ? "selected" : ""} onClick={() => void toggleFullscreen()} /></div><span className="ribbon-group-title">מסך</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="numbers" label={showRunNumbers ? "הסתר מספרי רצפים" : "הצג מספרי רצפים"} aria-pressed={showRunNumbers} className={showRunNumbers ? "selected" : ""} onClick={() => setShowRunNumbers((visible) => !visible)} /><ToolbarIconButton icon="resize" label="שינוי גודל הציור" disabled={cells.size === 0} onClick={openResizeDialog} /></div><span className="ribbon-group-title">ציור</span></div>
               {legendGroup}
 
             </>}
             {activeRibbonTab === "file" && <>
-              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} /><ToolbarIconButton icon="save" label="שמור בספריה" className="emphasized-icon" onClick={() => void openExplanationDialog()} /><ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void openRecentDrawings()} /></div><span className="ribbon-group-title">ציור</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} /><ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void openRecentDrawings()} /></div><span className="ribbon-group-title">ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions parts={boardExportParts} cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} />{!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}</div><span className="ribbon-group-title">נתונים</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="clear" label="נקה לוח" className="danger-icon" onClick={clearBoard} /></div><span className="ribbon-group-title">לוח</span></div>
