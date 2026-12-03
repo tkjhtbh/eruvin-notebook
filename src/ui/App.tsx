@@ -584,7 +584,8 @@ export function App() {
       if (showLibrary) return;
       const target = event.target;
       if (isTextEntryTarget(target)) return;
-      const key = event.key.toLowerCase();
+      // Letter shortcuts use the physical key (event.code), so Ctrl+Z works on a Hebrew layout too, where event.key is "ז".
+      const key = event.code.startsWith("Key") ? event.code.slice(3).toLowerCase() : event.key.toLowerCase();
       if ((event.ctrlKey || event.metaKey) && key === "c" && selectedArea) { event.preventDefault(); copySelectedArea(); return; }
       if ((event.ctrlKey || event.metaKey) && key === "x" && selectedArea) { event.preventDefault(); cutSelectedArea(); return; }
       if ((event.ctrlKey || event.metaKey) && key === "v" && hasCanvasClipboard) { event.preventDefault(); setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); return; }
