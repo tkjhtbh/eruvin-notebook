@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fullCell, type DiagramExplanation, type DiagramGeometry } from "./model";
+import { exportEntries, multiCardExplanationText } from "./multiExport";
 import { composeParts, containersOf, layoutSideBySide, matchDrawingsToParts, placeGeometry, planMerge, resolvePartCollisions, splitBoardIntoDrawings } from "./multiDrawing";
 
 const geometry = (id: string, cells: Array<[number, number]>): DiagramGeometry => ({ id, geometryVersion: 1, fingerprint: id, createdAt: "", cells: cells.map(([x, y]) => fullCell(x, y, "built")) });
@@ -85,5 +86,23 @@ describe("merging cards", () => {
   it("lays drawings out right to left without touching", () => {
     const positions = layoutSideBySide([geometry("a", [[0, 0], [1, 0], [2, 0]]), geometry("b", [[0, 0]])]);
     expect(positions).toEqual([{ x: -3, y: 0 }, { x: -7, y: 0 }]);
+  });
+});
+
+describe("export of multi-drawing cards (D-100)", () => {
+  const geometries = [geometry("g1", [[0, 0]]), geometry("g2", [[0, 0], [1, 0]]), geometry("gm", [[0, 0], [3, 0], [4, 0]])];
+  const explanations = [
+    card("p1", "g1", { title: "מבוי", content: "הסבר המבוי" }),
+    card("p2", "g2", { title: "לחי", content: "" }),
+    card("m", "gm", { title: "מבוי עם לחי", content: "הכלל", kind: "multi", parts: [{ explanationId: "p1", x: 0, y: 0 }, { explanationId: "p2", x: 3, y: 0 }] }),
+  ];
+
+  it("Word text holds the card's explanation and then each drawing's", () => {
+    expect(multiCardExplanationText(explanations[2]!, explanations)).toBe("הכלל\n1. מבוי: הסבר המבוי\n2. לחי");
+  });
+
+  it("exports a multi-drawing card as one drawing by default, or each drawing separately, without doubles", () => {
+    expect(exportEntries(new Set(["m"]), explanations, geometries, false).map((entry) => [entry.title, entry.geometry.id])).toEqual([["מבוי עם לחי", "gm"]]);
+    expect(exportEntries(new Set(["m", "p1"]), explanations, geometries, true).map((entry) => entry.title)).toEqual(["מבוי", "לחי"]);
   });
 });

@@ -12,7 +12,7 @@ import { EMPTY_HISTORY, recordAction, redo, undo, type CanvasLayerState, type Ce
 import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftSnapshots, requestPersistentStorage, saveActiveDraft, saveDraftSnapshot, type DraftContext, type StoredDraft } from "../storage/draftStorage";
 import { addCustomTag, detachPart, loadLibrary, updateExplanationDetails, type ExplanationInput } from "../storage/libraryStorage";
 import { describeBoardDrawings, effectiveSaveMode, placedPartsOf, saveBoard, type SaveBoardResult } from "../storage/boardSave";
-import { composeParts, containersOf, isMultiCard, matchDrawingsToParts, resolvePartCollisions, splitBoardIntoDrawings, type PlacedPart } from "../domain/multiDrawing";
+import { automaticPartTitle, composeParts, containersOf, isMultiCard, matchDrawingsToParts, resolvePartCollisions, splitBoardIntoDrawings, type PlacedPart } from "../domain/multiDrawing";
 import { PartDetailsDialog } from "./PartDetailsDialog";
 import type { BoardSaveChoice } from "./ExplanationDialog";
 import { layoutRunLabels, toInsideCellLabels } from "./runLabels";
@@ -1835,6 +1835,16 @@ export function App() {
     const first = selectedArea?.[0];
     return first ? partByCell.get(cellKey(first)) : undefined;
   })();
+  // "כל ציור בנפרד" in the board's export window (D-100): every separate drawing, named like its own card.
+  const boardExportParts = activeRibbonTab !== "file" ? undefined : (() => {
+    const drawings = splitBoardIntoDrawings({ cells: cellList, overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] });
+    if (drawings.length < 2) return undefined;
+    return drawings.map((drawing, index) => {
+      const first = drawing.cells[0];
+      const part = first ? partByCell.get(cellKey(first)) : undefined;
+      return { title: part?.title || automaticPartTitle(draftContext.title ?? "", index), cells: drawing.cells, overlayCells: drawing.overlayCells, annotations: drawing.annotations, geometryVersion: drawing.overlayCells.length || drawing.annotations.length ? 2 : 1 };
+    });
+  })();
   const contextPart = cellContextMenu ? partByCell.get(cellKey(cellContextMenu.cell)) : undefined;
   const legendGroup = <div className="ribbon-group legend-group"><div className="ribbon-group-actions"><div className="legend" aria-label="מקרא סוגי משבצות">{CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}<span><i className="legend-swatch empty" />ריק</span><span><i className="legend-swatch built-not-counted" />בנוי, לא נספר</span><span><i className="legend-swatch open-not-counted" />פרוץ, לא נספר</span></div></div><span className="ribbon-group-title">מקרא</span></div>
   if (showLibrary) return <LibraryScreen
@@ -1908,7 +1918,7 @@ export function App() {
             </>}
             {activeRibbonTab === "file" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} /><ToolbarIconButton icon="save" label="שמור בספריה" className="emphasized-icon" onClick={() => void openExplanationDialog()} /><ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void openRecentDrawings()} /></div><span className="ribbon-group-title">ציור</span></div>
-              <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions parts={boardExportParts} cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} />{!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}</div><span className="ribbon-group-title">נתונים</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="clear" label="נקה לוח" className="danger-icon" onClick={clearBoard} /></div><span className="ribbon-group-title">לוח</span></div>
             </>}

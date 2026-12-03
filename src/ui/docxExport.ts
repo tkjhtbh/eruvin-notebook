@@ -39,7 +39,7 @@ export async function createDiagramTableDocx(rows: DiagramTableRow[], includeDet
     const image = new Paragraph({ alignment: AlignmentType.CENTER, children: [new ImageRun({ data, transformation: { width, height }, type: "png" })] });
     const diagramContents = [text(row.title || "ציור ללא שם", true), image];
     return includeDetails
-      ? new TableRow({ cantSplit: true, children: [cell(diagramContents, 3900), cell([text(row.source || "לא צוין")], 2200), cell([text(row.explanation || "לא צוין")], 3900)] })
+      ? new TableRow({ cantSplit: true, children: [cell(diagramContents, 3900), cell([text(row.source || "לא צוין")], 2200), cell((row.explanation || "לא צוין").split("\n").map((line) => text(line)), 3900)] })
       : new TableRow({ cantSplit: true, children: [cell(diagramContents, 10000)] });
   }));
 

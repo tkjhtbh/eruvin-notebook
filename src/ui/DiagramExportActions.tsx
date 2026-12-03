@@ -7,7 +7,20 @@ import type { CanvasText, CellRecord, OverlayCell } from "../domain/model";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 import { FeedbackButton } from "./FeedbackButton";
 
+/** One drawing of a multi-drawing card, for "כל ציור בנפרד" (D-100). */
+export interface ExportPart {
+  title: string;
+  source?: string;
+  cells: CellRecord[];
+  overlayCells?: OverlayCell[];
+  annotations?: CanvasText[];
+  geometryId?: string;
+  geometryVersion?: number;
+}
+
 interface Props {
+  /** When set (two or more), the dialog offers "כל ציור בנפרד". */
+  parts?: ExportPart[];
   cells: CellRecord[];
   title?: string;
   source?: string;
@@ -70,7 +83,9 @@ function downloadPng(blob: Blob, title?: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function ExportDialog({ cells, title, source, geometryId, geometryVersion, overlayCells = [], annotations = [], onClose }: Props & { onClose: () => void }) {
+function ExportDialog({ cells, title, source, geometryId, geometryVersion, overlayCells = [], annotations = [], parts = [], onClose }: Props & { onClose: () => void }) {
+  const canSplit = parts.length >= 2;
+  const [separately, setSeparately] = useState(false);
   const [style, setStyle] = useState<SvgStyle>("monochrome");
   const [diagramMode, setDiagramMode] = useState<DiagramMode>("cells");
   const [figureSize, setFigureSize] = useState<ExportFigureSize>("inline");
@@ -84,13 +99,23 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
     cells, overlayCells, annotations, style, diagramMode, figureSize, showDimensions, geometryId, geometryVersion,
     ...(includeCaption ? { caption: { title, source } } : {}),
   }), [scene, cells, overlayCells, annotations, style, diagramMode, figureSize, showDimensions, geometryId, geometryVersion, includeCaption, title, source]);
-  const [previewUrl, setPreviewUrl] = useState("");
+  const partSvgs = useMemo(() => !separately ? [] : parts.map((part) => ({
+    title: part.title,
+    svg: renderVectorSceneToSvg(buildVectorScene({ cells: part.cells }, { overlayCells: part.overlayCells ?? [], annotations: part.annotations ?? [] }), {
+      cells: part.cells, overlayCells: part.overlayCells ?? [], annotations: part.annotations ?? [], style, diagramMode, figureSize, showDimensions,
+      geometryId: part.geometryId, geometryVersion: part.geometryVersion,
+      ...(includeCaption ? { caption: { title: part.title, source: part.source ?? source } } : {}),
+    }),
+  })), [separately, parts, style, diagramMode, figureSize, showDimensions, includeCaption, source]);
+  // Everything that is exported: the whole drawing, or each drawing of a multi-drawing card.
+  const outputs = useMemo(() => separately && partSvgs.length ? partSvgs : [{ title: title ?? "", svg }], [separately, partSvgs, title, svg]);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
 
   useEffect(() => {
-    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [svg]);
+    const urls = outputs.map((output) => URL.createObjectURL(new Blob([output.svg], { type: "image/svg+xml;charset=utf-8" })));
+    setPreviewUrls(urls);
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+  }, [outputs]);
 
   const copyToWord = async () => {
     setBusy(true);
@@ -114,24 +139,25 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
     setBusy(true);
     setStatus("מכין קובץ PNG…");
     try {
-      const png = await svgToPng(svg, pngBackground);
-      downloadPng(png, title);
-      setStatus(`קובץ PNG הורד עם ${pngBackground === "white" ? "רקע לבן" : "רקע שקוף"}.`);
+      for (const output of outputs) downloadPng(await svgToPng(output.svg, pngBackground), output.title);
+      setStatus(`${outputs.length > 1 ? `${outputs.length} קובצי PNG הורדו` : "קובץ PNG הורד"} עם ${pngBackground === "white" ? "רקע לבן" : "רקע שקוף"}.`);
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "שמירת PNG נכשלה.");
     } finally { setBusy(false); }
   };
 
   const saveSvg = () => {
-    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }));
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = makeSvgFilename(title);
-    anchor.hidden = true;
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    for (const output of outputs) {
+      const url = URL.createObjectURL(new Blob([output.svg], { type: "image/svg+xml;charset=utf-8" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = makeSvgFilename(output.title);
+      anchor.hidden = true;
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
   };
 
   const copySvg = async () => {
@@ -156,7 +182,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
     }
     try {
       printWindow.document.open();
-      printWindow.document.write(buildPdfPrintHtml(svg, title));
+      printWindow.document.write(buildPdfPrintHtml(outputs.map((output) => output.svg), title));
       printWindow.document.close();
       setStatus("נפתח חלון הדפסה עם התרשים. כדי לשמור קובץ, בחרו „שמירה כ-PDF”.");
     } catch {
@@ -167,7 +193,11 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
 
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-export-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-export-title">
     <div className="dialog-heading"><div><p className="eyebrow">ייצוא תרשים</p><h2 id="diagram-export-title">{title || "ציור מהלוח"}</h2></div><div className="dialog-heading-actions"><FeedbackButton variant="dialog" label="הערה על חלון הייצוא" context={{ location: "חלון ייצוא של ציור", targetId: geometryId, targetLabel: title || "ציור מהלוח", details: `סגנון: ${style === "monochrome" ? "שחור־לבן" : "צבעוני"}; תצוגה: ${diagramMode === "cells" ? "משבצות" : "קווים"}; מספרים: ${showDimensions ? "מוצגים" : "מוסתרים"}; כותרת ומקור: ${includeCaption ? "כלולים" : "לא כלולים"}` }} /><button type="button" className="icon-button" aria-label="סגור חלון ייצוא" onClick={onClose}>×</button></div></div>
-    <div className={`diagram-export-preview ${pngBackground === "transparent" ? "transparent-preview" : ""}`}>{previewUrl && <img src={previewUrl} alt="תצוגה מקדימה של התרשים לייצוא" />}</div>
+    <div className={`diagram-export-preview ${pngBackground === "transparent" ? "transparent-preview" : ""} ${previewUrls.length > 1 ? "multi-preview" : ""}`}>{previewUrls.map((url, index) => <img key={url} src={url} alt={previewUrls.length > 1 ? `תצוגה מקדימה: ${outputs[index]?.title ?? ""}` : "תצוגה מקדימה של התרשים לייצוא"} />)}</div>
+    {canSplit && <fieldset className="export-style-options"><legend>כרטיס מרובה ציורים</legend>
+      <label><input type="radio" name="export-split" checked={!separately} onChange={() => setSeparately(false)} /> כל הציורים יחד, כמו בלוח</label>
+      <label><input type="radio" name="export-split" checked={separately} onChange={() => setSeparately(true)} /> כל ציור בנפרד ({parts.length} קבצים)</label>
+    </fieldset>}
     <fieldset className="export-style-options"><legend>סגנון התרשים</legend>
       <label><input type="radio" name="export-style" checked={style === "monochrome"} onChange={() => setStyle("monochrome")} /> שחור־לבן לדפוס</label>
       <label><input type="radio" name="export-style" checked={style === "color"} onChange={() => setStyle("color")} /> צבעוני ללימוד</label>
@@ -189,7 +219,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
     </fieldset>
     <p className="diagram-export-note">SVG נשאר חד בשינוי גודל ומתאים ליישומים שתומכים בגרפיקה וקטורית. PNG מוכן באיכות 300 DPI לפי הגודל הטבעי שנבחר. להפקת PDF לחצו „ייצוא PDF”, ובחלון ההדפסה בחרו „שמירה כ-PDF”. „העתק ל-Word” מעתיק PNG; „העתק SVG” מעתיק את הגרסה הווקטורית.</p>
     {status && <p className="diagram-export-status" role="status" aria-live="polite">{status}</p>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void copySvg()} disabled={busy}>{busy ? "מכין…" : "העתק SVG"}</button><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="primary-button" onClick={savePdf} disabled={busy}>ייצוא PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="secondary-button" onClick={() => void copyToWord()} disabled={busy}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void copySvg()} disabled={busy || outputs.length > 1} title={outputs.length > 1 ? "העתקה ללוח אפשרית לציור אחד בכל פעם" : undefined}>{busy ? "מכין…" : "העתק SVG"}</button><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="primary-button" onClick={savePdf} disabled={busy}>ייצוא PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="secondary-button" onClick={() => void copyToWord()} disabled={busy || outputs.length > 1} title={outputs.length > 1 ? "העתקה ללוח אפשרית לציור אחד בכל פעם" : undefined}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>
   </section></div>;
 }
 

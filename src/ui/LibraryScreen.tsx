@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import type { DiagramCollection, DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { containersOf, isMultiCard } from "../domain/multiDrawing";
+import { exportEntries, partCards } from "../domain/multiExport";
 import { assignExplanationToCollection, deleteCollection, deleteExplanation, dissolveMultiCard, loadLibrary, mergeIntoMultiCard, moveExplanationInCollection, saveCollection, updateExplanationDetails, type ExplanationDetailsInput, type LibraryData } from "../storage/libraryStorage";
 import { CollectionDialog } from "./CollectionDialog";
 import { DiagramPreview } from "./DiagramPreview";
@@ -96,35 +97,15 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
   const activeCollectionIndex = Math.min(collectionIndex, Math.max(0, collectionItems.length - 1));
   const activeCollectionItem = collectionItems[activeCollectionIndex];
   // Keep checkbox selection cheap; the SVG rendering is deferred until the user opens export.
-  const exportRows = useMemo<DiagramTableRow[]>(() => !showBatchExport ? [] : data.explanations
-    .filter((explanation) => selectedForExport.has(explanation.id))
-    .flatMap((explanation) => {
-      const geometry = data.geometries.find((item) => item.id === explanation.geometryId);
-      if (!geometry) return [];
-      const cells = geometry.cells;
-      return [{
-        title: explanation.title,
-        source: explanation.source,
-        explanation: explanation.content,
-        svg: renderVectorSceneToSvg(buildVectorScene({ cells }, { overlayCells: geometry.overlayCells, annotations: geometry.annotations }), {
-          cells,
-          overlayCells: geometry.overlayCells,
-          annotations: geometry.annotations,
-          title: explanation.title,
-          geometryId: geometry.id,
-          geometryVersion: geometry.geometryVersion,
-        }),
-          outlineSvg: renderVectorSceneToSvg(buildVectorScene({ cells }, { overlayCells: geometry.overlayCells, annotations: geometry.annotations }), {
-            cells,
-            overlayCells: geometry.overlayCells,
-            annotations: geometry.annotations,
-            title: explanation.title,
-            geometryId: geometry.id,
-            geometryVersion: geometry.geometryVersion,
-            diagramMode: "lines",
-          }),
-      }];
-    }), [data, selectedForExport, showBatchExport]);
+  const buildExportRows = useCallback((separately: boolean): DiagramTableRow[] => exportEntries(selectedForExport, data.explanations, data.geometries, separately).map(({ title, source, explanation, geometry }) => {
+    const cells = geometry.cells;
+    const render = (diagramMode?: "lines") => renderVectorSceneToSvg(buildVectorScene({ cells }, { overlayCells: geometry.overlayCells, annotations: geometry.annotations }), {
+      cells, overlayCells: geometry.overlayCells, annotations: geometry.annotations, title, geometryId: geometry.id, geometryVersion: geometry.geometryVersion,
+      ...(diagramMode ? { diagramMode } : {}),
+    });
+    return { title, source, explanation, svg: render(), outlineSvg: render("lines") };
+  }), [data, selectedForExport]);
+  const selectionHasMulti = data.explanations.some((item) => selectedForExport.has(item.id) && isMultiCard(item));
 
   const toggleExplanation = (id: string) => setExpandedExplanations((current) => {
     const next = new Set(current);
@@ -229,7 +210,7 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
         </div>
       </section>
       {showCollectionDialog && <CollectionDialog key={editingCollection?.id ?? "new-collection"} collection={editingCollection} onCancel={() => { setShowCollectionDialog(false); setEditingCollection(undefined); }} onSave={saveCollectionFromDialog} />}
-      {showBatchExport && exportRows.length > 0 && <BatchExportDialog rows={exportRows} onClose={() => setShowBatchExport(false)} />}
+      {showBatchExport && selectedForExport.size > 0 && <BatchExportDialog buildRows={buildExportRows} hasMulti={selectionHasMulti} onClose={() => setShowBatchExport(false)} />}
       {showMerge && <MergeDialog titles={data.explanations.filter((item) => selectedForExport.has(item.id)).map((item) => item.title)} onCancel={() => setShowMerge(false)} onMerge={mergeSelected} />}
       {viewing && <DiagramViewDialog key={viewing.explanation.id} geometry={viewing.geometry} explanation={viewing.explanation} personalNote={data.notes.find((note) => note.explanationId === viewing.explanation.id)?.content} explanations={data.explanations} geometries={data.geometries} onClose={() => setViewing(undefined)} onEdit={() => onOpen(viewing.geometry, viewing.explanation)} onUpdateDetails={updateViewingDetails} onViewCard={viewCard} onDissolve={() => void dissolve(viewing.explanation)} />}
     </main>
@@ -300,7 +281,7 @@ function DiagramViewDialog({ geometry, explanation, personalNote, explanations, 
       {details.content && <div className="diagram-view-text"><strong>הסבר</strong><p>{details.content}</p></div>}
       {details.personalNote && <div className="diagram-view-text private-view-note"><strong>הערה אישית — פרטית</strong><p>{details.personalNote}</p></div>}
     </>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void closeDialog()}>סגור</button><button type="button" className="secondary-button" onClick={() => setEditingDetails((value) => !value)}>{editingDetails ? "הצג פרטים" : "ערוך פרטים"}</button><DiagramExportActions cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void saveDetails().then(onEdit).catch(() => undefined); }} />{isMultiCard(explanation) && <button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}</div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void closeDialog()}>סגור</button><button type="button" className="secondary-button" onClick={() => setEditingDetails((value) => !value)}>{editingDetails ? "הצג פרטים" : "ערוך פרטים"}</button><DiagramExportActions parts={isMultiCard(explanation) ? partCards(explanation, explanations).flatMap((card) => { const cardGeometry = geometries.find((item) => item.id === card.geometryId); return cardGeometry ? [{ title: card.title, source: card.source, cells: cardGeometry.cells, overlayCells: cardGeometry.overlayCells, annotations: cardGeometry.annotations, geometryId: cardGeometry.id, geometryVersion: cardGeometry.geometryVersion }] : []; }) : undefined} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void saveDetails().then(onEdit).catch(() => undefined); }} />{isMultiCard(explanation) && <button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}</div>
   </section></div>;
 }
 

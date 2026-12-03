@@ -201,3 +201,13 @@
 - שונה: `LibraryScreen.tsx` (בלי קישורים והשוואה), `libraryStorage.ts` (בלי `createDiagramLink`/`deleteDiagramLink`), `styles.css`, `multiCards.test.ts`.
 - נבדק: tsc נקי; 186/186 (חדשה: קישורים מגיבוי schema 2 נשמרים בייבוא ובגיבוי הבא, ומחיקת כרטיס מנקה קישור שמפנה אליו); build עבר; `git diff --check` נקי.
 - נבדק בדפדפן: בחלון התצוגה של כרטיס אין יותר „ציורים מקושרים”.
+
+# 2026-12-03 — Claude (סשן ענן): שלב 6 — ייצוא ואוצריא (D-100)
+- חדש: `src/domain/multiExport.ts` (`exportEntries`, `multiCardExplanationText`, `partCards`) עם בדיקות.
+- שונה: `DiagramExportActions.tsx` (`parts`, „כל ציור בנפרד”), `BatchExportDialog.tsx` (`buildRows`), `docxExport.ts` (פסקה לכל שורה בהסבר), `pdfExport.ts` (כמה ציורים, עמוד לכל אחד), `LibraryScreen.tsx`, `App.tsx`, `styles.css`, `public/manifest.json` (0.1.7).
+- נבדק: tsc נקי; 188/188; build עבר; build:otzaria עבר; `git diff --check` נקי.
+- נבדק בדפדפן (Playwright, שרת בדיקה 5176, נתונים זמניים):
+  - בחלון הייצוא של כרטיס מרובה הופיעה תמונה אחת ב„יחד” ושתיים ב„בנפרד”. „שמור SVG” הוריד שני קבצים.
+  - ייצוא Word „יחד” נפתח ונקרא: שורה „מבוי עם לחי” עם ההסבר „1. מבוי: הסבר המבוי” ו„2. לחי” בפסקאות נפרדות.
+  - ייצוא Word „בנפרד” נפתח ונקרא: שתי שורות, „מבוי” עם ההסבר שלו ו„לחי”.
+- לא נבדק: PDF בחלון הדפסה (חלון קופץ), שמות קובצי ההורדה, אריזה ובדיקה בתוך אוצריא.
