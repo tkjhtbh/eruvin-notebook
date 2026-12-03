@@ -97,7 +97,9 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
   const [pngBackground, setPngBackground] = useState<PngBackground>("white");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const scene = useMemo(() => buildVectorScene({ cells }, { overlayCells, annotations, strokes }), [cells, overlayCells, annotations, strokes]);
+  const [includeStrokes, setIncludeStrokes] = useState(true);
+  const exportedStrokes = includeStrokes ? strokes : [];
+  const scene = useMemo(() => buildVectorScene({ cells }, { overlayCells, annotations, strokes: exportedStrokes }), [cells, overlayCells, annotations, exportedStrokes]);
   const svg = useMemo(() => renderVectorSceneToSvg(scene, {
     cells, overlayCells, annotations, style, diagramMode, figureSize, showDimensions, geometryId, geometryVersion,
     ...(includeCaption ? { caption: { title, source } } : {}),
@@ -215,7 +217,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
       <label><input type="radio" name="figure-size" checked={figureSize === "page"} onChange={() => setFigureSize("page")} /> גדול (עד 160 מ״מ)</label>
     </fieldset>
     <label className="export-caption-option"><input type="checkbox" checked={showDimensions} onChange={(event) => setShowDimensions(event.target.checked)} /> להציג מספרי אורך מחוץ לקווים</label>
-    <label className="export-caption-option"><input type="checkbox" checked={includeCaption} onChange={(event) => setIncludeCaption(event.target.checked)} /> לכלול שם ומקור מתחת לתרשים</label>
+    <label className="export-caption-option"><input type="checkbox" checked={includeCaption} onChange={(event) => setIncludeCaption(event.target.checked)} /> לכלול שם ומקור מתחת לתרשים</label>{strokes.length > 0 && <label className="export-caption-option"><input type="checkbox" checked={includeStrokes} onChange={(event) => setIncludeStrokes(event.target.checked)} /> לכלול ציור חופשי</label>}
     <fieldset className="export-style-options"><legend>רקע לקובץ PNG</legend>
       <label><input type="radio" name="export-background" checked={pngBackground === "white"} onChange={() => setPngBackground("white")} /> לבן (מומלץ ל-Word ולהדפסה)</label>
       <label><input type="radio" name="export-background" checked={pngBackground === "transparent"} onChange={() => setPngBackground("transparent")} /> שקוף</label>

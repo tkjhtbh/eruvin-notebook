@@ -99,7 +99,7 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
   // Keep checkbox selection cheap; the SVG rendering is deferred until the user opens export.
   const buildExportRows = useCallback((separately: boolean): DiagramTableRow[] => exportEntries(selectedForExport, data.explanations, data.geometries, separately).map(({ title, source, explanation, geometry }) => {
     const cells = geometry.cells;
-    const render = (diagramMode?: "lines") => renderVectorSceneToSvg(buildVectorScene({ cells }, { overlayCells: geometry.overlayCells, annotations: geometry.annotations }), {
+    const render = (diagramMode?: "lines") => renderVectorSceneToSvg(buildVectorScene({ cells }, { overlayCells: geometry.overlayCells, annotations: geometry.annotations, strokes: geometry.strokes }), {
       cells, overlayCells: geometry.overlayCells, annotations: geometry.annotations, title, geometryId: geometry.id, geometryVersion: geometry.geometryVersion,
       ...(diagramMode ? { diagramMode } : {}),
     });

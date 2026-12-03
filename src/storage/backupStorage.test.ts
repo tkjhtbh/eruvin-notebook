@@ -26,10 +26,10 @@ function validBackup(): LibraryBackup {
 describe("notebook backup validation", () => {
   it("accepts free strokes in a draft and refuses broken ones (D-101)", () => {
     const good = validBackup();
-    good.drafts[0].strokes = [{ id: "s1", kind: "marker", color: "#1565c0", width: 8, points: [{ x: 0.5, y: 1.25 }, { x: 2, y: 3 }] }];
-    expect(validateNotebookBackup(good).drafts[0].strokes?.[0].id).toBe("s1");
+    good.drafts![0].strokes =[{ id: "s1", kind: "marker", color: "#1565c0", width: 8, points: [{ x: 0.5, y: 1.25 }, { x: 2, y: 3 }] }];
+    expect(validateNotebookBackup(good).drafts![0].strokes?.[0].id).toBe("s1");
     const bad = validBackup();
-    bad.drafts[0].strokes = [{ id: "s2", kind: "crayon", color: "#000000", width: 2, points: [{ x: 0, y: 0 }] }] as never;
+    bad.drafts![0].strokes =[{ id: "s2", kind: "crayon", color: "#000000", width: 2, points: [{ x: 0, y: 0 }] }] as never;
     expect(() => validateNotebookBackup(bad)).toThrow();
   });
 

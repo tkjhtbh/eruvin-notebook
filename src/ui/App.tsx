@@ -1680,7 +1680,7 @@ export function App() {
     setStatus("הכיתוב הוסר מהלוח");
   };
 
-  const boardLayers = () => ({ cells: [...cellsRef.current.values()], overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] });
+  const boardLayers = () => ({ cells: [...cellsRef.current.values()], overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [], strokes: draftContext.strokes ?? [] });
 
   const savedMessage = (result: Extract<SaveBoardResult, { kind: "saved" }>, fallback: string) => {
     const moved = result.movedInContainers.length ? ` ציור הוזז הצידה ב„${result.movedInContainers[0]!.containerTitle}” כי נגע בציור אחר.` : "";
@@ -1816,7 +1816,7 @@ export function App() {
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     // An existing ordinary card keeps its form until the user changes it in the save window (D-096).
-    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id, title: explanation.title, explanation: explanation.content, overlayCells: geometry.overlayCells ?? [], annotations: geometry.annotations ?? [], saveMode: "single" } : { overlayCells: geometry.overlayCells ?? [], annotations: geometry.annotations ?? [] });
+    setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id, title: explanation.title, explanation: explanation.content, overlayCells: geometry.overlayCells ?? [], strokes: geometry.strokes ?? [], annotations: geometry.annotations ?? [], saveMode: "single" } : { overlayCells: geometry.overlayCells ?? [], strokes: geometry.strokes ?? [], annotations: geometry.annotations ?? [] });
     setShowCanvasExplanation(false);
     setShowLibrary(false);
     setShowExplanationDialog(false);
@@ -1843,7 +1843,7 @@ export function App() {
       historyRef.current = EMPTY_HISTORY;
       setHistory(EMPTY_HISTORY);
       const geometryId = library.explanations.find((item) => item.id === container.id)?.geometryId ?? combined.id;
-      setDraftContext({ explanationId: container.id, baseGeometryId: geometryId, title: container.title, explanation: container.content, overlayCells: board.overlayCells, annotations: board.annotations, saveMode: "multi" });
+      setDraftContext({ explanationId: container.id, baseGeometryId: geometryId, title: container.title, explanation: container.content, overlayCells: board.overlayCells, annotations: board.annotations, strokes: board.strokes, saveMode: "multi" });
       setShowCanvasExplanation(false);
       setShowLibrary(false);
       setShowExplanationDialog(false);

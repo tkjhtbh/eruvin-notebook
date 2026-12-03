@@ -1,3 +1,4 @@
+import type { FreeStroke } from "../domain/freeStrokes";
 import { canonicalizeGeometry, fingerprintGeometry } from "../domain/geometry";
 import type { CanvasText, CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramPart, DiagramSourceReference, DiagramTag, OverlayCell, PersonalNote } from "../domain/model";
 import { automaticPartTitle, composeParts, containersOf, isMultiCard, planMerge, resolvePartCollisions, type BoardLayers, type PlacedPart } from "../domain/multiDrawing";
@@ -55,7 +56,7 @@ function transactionResult(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-function normalizeDiagramData(cells: CellRecord[], extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[] }) {
+function normalizeDiagramData(cells: CellRecord[], extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[]; strokes?: FreeStroke[] }) {
   const coordinates = [
     ...cells.flatMap((cell) => [{ x: cell.x, y: cell.y }, { x: cell.x + 1, y: cell.y + 1 }]),
     ...(extras.overlayCells ?? []).map(({ x, y }) => ({ x, y })),
@@ -70,16 +71,20 @@ function normalizeDiagramData(cells: CellRecord[], extras: { overlayCells?: Over
   const normalizedCells = canonicalCells.map((cell) => ({ ...cell, x: cell.x + minCellX - minX, y: cell.y + minCellY - minY }));
   const normalizedOverlays = (extras.overlayCells ?? []).map((item) => ({ ...item, x: Number((item.x - minX).toFixed(6)), y: Number((item.y - minY).toFixed(6)) }));
   const normalizedAnnotations = (extras.annotations ?? []).map((item) => ({ ...item, x: Number((item.x - minX).toFixed(6)), y: Number((item.y - minY).toFixed(6)) }));
-  return { cells: normalizedCells, overlayCells: normalizedOverlays, annotations: normalizedAnnotations };
+  // Strokes are translated like the rest, but they do not move the origin: drawingOrigin ignores them.
+  const normalizedStrokes = (extras.strokes ?? []).map((stroke) => ({ ...stroke, points: stroke.points.map((point) => ({ x: Number((point.x - minX).toFixed(6)), y: Number((point.y - minY).toFixed(6)) })) }));
+  return { cells: normalizedCells, overlayCells: normalizedOverlays, annotations: normalizedAnnotations, strokes: normalizedStrokes };
 }
 
-async function fingerprintDiagram(cells: CellRecord[], version: number, extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[] }): Promise<string | undefined> {
+async function fingerprintDiagram(cells: CellRecord[], version: number, extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[]; strokes?: FreeStroke[] }): Promise<string | undefined> {
   if (version === 1) return fingerprintGeometry(cells, version);
   const normalized = normalizeDiagramData(cells, extras);
   if (!normalized) return undefined;
   const normalizedOverlays = normalized.overlayCells.map(({ id: _id, x, y, angle, typeId }) => ({ x, y, angle: Number(angle.toFixed(6)), typeId })).sort((a, b) => a.y - b.y || a.x - b.x || a.angle - b.angle || a.typeId.localeCompare(b.typeId));
   const normalizedAnnotations = normalized.annotations.map(({ id: _id, x, y, text, fontSize, bold, italic, underline, color, isComment }) => ({ x, y, text, fontSize, bold, italic, underline, color, ...(isComment ? { isComment: true } : {}) })).sort((a, b) => a.y - b.y || a.x - b.x || a.text.localeCompare(b.text));
-  const serialized = JSON.stringify({ v: version, cells: normalized.cells, overlayCells: normalizedOverlays, annotations: normalizedAnnotations });
+  // Strokes enter the fingerprint only when present, so drawings without strokes keep their old fingerprints.
+  const normalizedStrokes = normalized.strokes.length ? normalized.strokes.map(({ kind, color, width, points }) => ({ kind, color, width, points })) : undefined;
+  const serialized = JSON.stringify({ v: version, cells: normalized.cells, overlayCells: normalizedOverlays, annotations: normalizedAnnotations, strokes: normalizedStrokes });
   const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(serialized));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
@@ -241,9 +246,9 @@ export async function moveExplanationInCollection(explanationId: string, directi
 export async function saveExplanation(
   cells: CellRecord[], input: ExplanationInput, currentExplanationId?: string, baseGeometryId?: string,
   duplicateAction?: "attach",
-  extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[] } = {},
+  extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[]; strokes?: FreeStroke[] } = {},
 ): Promise<SaveExplanationResult> {
-  const hasExtras = Boolean(extras.overlayCells?.length || extras.annotations?.length);
+  const hasExtras = Boolean(extras.overlayCells?.length || extras.annotations?.length || extras.strokes?.length);
   const geometryVersion = hasExtras ? 2 : 1;
   const fingerprint = await fingerprintDiagram(cells, geometryVersion, extras);
   if (!fingerprint) throw new Error("צריך לצייר לפחות משבצת אחת, משבצת אלכסונית או כתיבה לפני שמירה לספרייה.");
@@ -271,6 +276,7 @@ export async function saveExplanation(
         id: crypto.randomUUID(), geometryVersion, fingerprint, cells: canonical,
         ...(extras.overlayCells?.length ? { overlayCells: (normalized?.overlayCells ?? extras.overlayCells).map((item) => ({ ...item, id: crypto.randomUUID() })) } : {}),
         ...(extras.annotations?.length ? { annotations: normalized?.annotations ?? extras.annotations } : {}),
+        ...(extras.strokes?.length ? { strokes: normalized?.strokes ?? extras.strokes } : {}),
         createdAt: new Date().toISOString(),
       };
       geometryStore.put(targetGeometry);
@@ -365,12 +371,13 @@ interface PreparedGeometry {
   cells: CellRecord[];
   overlayCells?: OverlayCell[];
   annotations?: CanvasText[];
+  strokes?: FreeStroke[];
 }
 
 /** Computes everything a geometry record needs. Async (hashing), so it runs before any transaction opens. */
 async function prepareGeometry(layers: BoardLayers): Promise<PreparedGeometry | undefined> {
-  const extras = { overlayCells: layers.overlayCells, annotations: layers.annotations };
-  const hasExtras = Boolean(extras.overlayCells.length || extras.annotations.length);
+  const extras = { overlayCells: layers.overlayCells, annotations: layers.annotations, strokes: layers.strokes ?? [] };
+  const hasExtras = Boolean(extras.overlayCells.length || extras.annotations.length || extras.strokes.length);
   const geometryVersion = hasExtras ? 2 : 1;
   const fingerprint = await fingerprintDiagram(layers.cells, geometryVersion, extras);
   if (!fingerprint) return undefined;
@@ -380,6 +387,7 @@ async function prepareGeometry(layers: BoardLayers): Promise<PreparedGeometry | 
     cells: normalized?.cells ?? canonicalizeGeometry(layers.cells, geometryVersion).cells,
     ...(extras.overlayCells.length ? { overlayCells: (normalized?.overlayCells ?? extras.overlayCells).map((item) => ({ ...item, id: crypto.randomUUID() })) } : {}),
     ...(extras.annotations.length ? { annotations: normalized?.annotations ?? extras.annotations } : {}),
+    ...(extras.strokes.length ? { strokes: normalized?.strokes ?? extras.strokes } : {}),
   };
 }
 
@@ -483,6 +491,7 @@ export async function saveMultiCard(input: ExplanationInput, partInputs: readonl
     cells: partInputs.flatMap((part) => part.layers.cells),
     overlayCells: partInputs.flatMap((part) => part.layers.overlayCells),
     annotations: partInputs.flatMap((part) => part.layers.annotations),
+    strokes: partInputs.flatMap((part) => part.layers.strokes ?? []),
   });
   if (!combined) throw new Error("צריך לצייר לפחות ציור אחד לפני שמירה לספרייה.");
   const database = await openNotebookDatabase();

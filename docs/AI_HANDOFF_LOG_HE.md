@@ -234,3 +234,11 @@
 - חדש: `src/domain/freeStrokeExport.test.ts`.
 - נבדק: typecheck נקי; 196/196; בדפדפן: צבע וביטול, ביטול ציור.
 - פתוח: ייצוא בפועל לקובץ וצפייה; קווים בייצוא „בנפרד”; קווים בספרייה (לא מתוכנן כרגע); מובייל; אוצריא.
+
+# 2026-12-03 — Claude (מקומי): קווים חופשיים משויכים לציור שהם נוגעים בו (D-104)
+- ענף: `claude/free-drawing`. לא נדחף.
+- שונה: `freeStrokes.ts` (`strokeTouchesCells`, `strokesTouchingCells`), `model.ts` (`strokes` בגאומטריה ובטיוטה), `multiDrawing.ts` (שיוך לפי מגע, העברה בהרכבה), `libraryStorage.ts` (נרמול, טביעת אצבע, שמירה), `boardSave.ts`, `backupStorage.ts` (אימות קווים בגיבוי), `App.tsx` (שכבת קווים בהיסטוריה ובשמירה), `DiagramExportActions.tsx` (תיבת "לכלול ציור חופשי"), `LibraryScreen.tsx`.
+- חדש: `src/domain/freeStrokeAttach.test.ts`, `src/storage/freeStrokeSave.test.ts`.
+- תוקן: כפילות import ב-`model.ts`; טיפוסים ב-`backupStorage.test.ts` (typecheck נכשל לפני כן).
+- נבדק: typecheck נקי; 200/200 בדיקות. בדפדפן (eruvin-test): צויר קו מעל שלוש משבצות.
+- פתוח: שמירה לספרייה ופתיחה מחדש של כרטיס עם קו; תיבת הייצוא; קובץ היצוא; קו שנוגע בשני ציורים (כרגע בשניהם). בקונסול הופיעה שגיאת 403 בטעינת משאב, לא נבדקה.

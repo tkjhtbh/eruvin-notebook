@@ -100,3 +100,37 @@ export function sanitizeFreeStrokes(value: unknown): FreeStroke[] | undefined {
   }
   return result;
 }
+
+/** Screen pixels per cell at the default zoom (the board's default cell size). */
+export const STROKE_CELL_PX = 32;
+const SAMPLE_STEP = 0.1;
+
+/**
+ * True when the stroke's line comes within `tolerance` board units of a cell in
+ * `cellKeys` ("x,y"). A touch counts: the default tolerance is half the stroke's width.
+ */
+export function strokeTouchesCells(stroke: FreeStroke, cellKeys: ReadonlySet<string>, tolerance = stroke.width / 2 / STROKE_CELL_PX): boolean {
+  const points = stroke.points;
+  const samples: FreeStrokePoint[] = [points[0]];
+  for (let index = 1; index < points.length; index += 1) {
+    const a = points[index - 1];
+    const b = points[index];
+    const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / SAMPLE_STEP));
+    for (let step = 1; step <= steps; step += 1) {
+      samples.push({ x: a.x + ((b.x - a.x) * step) / steps, y: a.y + ((b.y - a.y) * step) / steps });
+    }
+  }
+  for (const sample of samples) {
+    for (let x = Math.floor(sample.x - tolerance); x <= Math.floor(sample.x + tolerance); x += 1) {
+      for (let y = Math.floor(sample.y - tolerance); y <= Math.floor(sample.y + tolerance); y += 1) {
+        if (cellKeys.has(`${x},${y}`)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The strokes that touch at least one of the given cells. */
+export function strokesTouchingCells(strokes: readonly FreeStroke[], cellKeys: ReadonlySet<string>): FreeStroke[] {
+  return strokes.filter((stroke) => strokeTouchesCells(stroke, cellKeys));
+}

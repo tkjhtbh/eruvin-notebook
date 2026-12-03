@@ -69,6 +69,8 @@ export interface DiagramGeometry {
   cells: CellRecord[];
   overlayCells?: OverlayCell[];
   annotations?: CanvasText[];
+  /** Free strokes that touch this drawing (D-104). Decoration only: never counted. */
+  strokes?: FreeStroke[];
   createdAt: string;
 }
 

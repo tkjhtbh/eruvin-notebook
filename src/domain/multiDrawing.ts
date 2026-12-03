@@ -1,5 +1,6 @@
 import { componentIndexByCell } from "./dimensionLabels";
 import type { CanvasText, CellRecord, DiagramExplanation, DiagramGeometry, DiagramPart, OverlayCell } from "./model";
+import { strokesTouchingCells, type FreeStroke } from "./freeStrokes";
 
 /**
  * Multi-drawing cards (D-094/D-095): pure helpers. A board may hold several
@@ -12,6 +13,8 @@ export interface BoardLayers {
   cells: CellRecord[];
   overlayCells: OverlayCell[];
   annotations: CanvasText[];
+  /** Free strokes on the board (D-104). A stroke belongs to every drawing whose cells it touches. */
+  strokes?: FreeStroke[];
 }
 
 export interface BoardDrawing extends BoardLayers {
@@ -95,7 +98,10 @@ export function splitBoardIntoDrawings(layers: BoardLayers): BoardDrawing[] {
   for (const item of layers.annotations) owner(item.x, item.y).annotations.push(item);
   return drawings
     .sort((left, right) => left.box.minY - right.box.minY || right.box.maxX - left.box.maxX)
-    .map(({ cells, overlayCells, annotations }) => finishDrawing({ cells, overlayCells, annotations }));
+    .map(({ cells, overlayCells, annotations }) => finishDrawing({
+      cells, overlayCells, annotations,
+      strokes: strokesTouchingCells(layers.strokes ?? [], new Set(cells.map((cell) => `${cell.x},${cell.y}`))),
+    }));
 }
 
 function finishDrawing(layers: BoardLayers): BoardDrawing {
@@ -118,6 +124,7 @@ export function placeGeometry(geometry: DiagramGeometry, x: number, y: number, i
     cells: geometry.cells.map((cell) => ({ ...cell, x: Math.round(cell.x + x), y: Math.round(cell.y + y) })),
     overlayCells: (geometry.overlayCells ?? []).map((item) => ({ ...item, id: id(item.id), x: round6(item.x + x), y: round6(item.y + y) })),
     annotations: (geometry.annotations ?? []).map((item) => ({ ...item, id: id(item.id), x: round6(item.x + x), y: round6(item.y + y) })),
+    strokes: (geometry.strokes ?? []).map((stroke) => ({ ...stroke, id: id(stroke.id), points: stroke.points.map((point) => ({ x: round6(point.x + x), y: round6(point.y + y) })) })),
   };
 }
 
@@ -131,7 +138,7 @@ export interface ComposedBoard extends BoardLayers {
  * part's id so two parts that share a geometry never clash.
  */
 export function composeParts(parts: readonly PlacedPart[]): ComposedBoard {
-  const result: ComposedBoard = { cells: [], overlayCells: [], annotations: [], cellOwner: new Map() };
+  const result: ComposedBoard = { cells: [], overlayCells: [], annotations: [], strokes: [], cellOwner: new Map() };
   for (const part of parts) {
     const placed = placeGeometry(part.geometry, part.x, part.y, `${part.explanationId}:`);
     for (const cell of placed.cells) {
@@ -142,6 +149,7 @@ export function composeParts(parts: readonly PlacedPart[]): ComposedBoard {
     }
     result.overlayCells.push(...placed.overlayCells);
     result.annotations.push(...placed.annotations);
+    result.strokes?.push(...(placed.strokes ?? []));
   }
   return result;
 }

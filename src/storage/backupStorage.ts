@@ -73,6 +73,7 @@ const isSourceReference = (value: unknown): boolean => isObject(value)
   && (value.bookPath === undefined || isString(value.bookPath));
 
 function validExtras(row: Record<string, unknown>, typeIds: Set<string>): boolean {
+  if (row.strokes !== undefined && sanitizeFreeStrokes(row.strokes) === undefined) return false;
   const overlays = row.overlayCells;
   const annotations = row.annotations;
   const validOverlays = overlays === undefined || Array.isArray(overlays) && overlays.every((item) => isObject(item) && isString(item.id) && Number.isFinite(item.x) && Number.isFinite(item.y) && Number.isFinite(item.angle) && isString(item.typeId) && typeIds.has(item.typeId));
