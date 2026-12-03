@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "diagonal" | "text" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers" | "folder" | "feedback" | "edit" | "copy" | "cut" | "paste" | "select" | "split" | "fullscreen" | "pen" | "marker";
+export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "diagonal" | "text" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers" | "folder" | "feedback" | "edit" | "copy" | "cut" | "paste" | "select" | "split" | "fullscreen" | "pen" | "marker" | "clearPage";
 
 const paths: Record<ToolbarIcon, ReactNode> = {
   new: <><path d="M12 5v14M5 12h14" /></>,
@@ -17,6 +17,7 @@ const paths: Record<ToolbarIcon, ReactNode> = {
   text: <><path d="M4 6V4h16v2M12 4v16M8 20h8" /><path d="M8 12h8" /></>,
   resize: <><path d="M8 4H4v4M16 4h4v4M4 16v4h4M20 16v4h-4" /><path d="m4 4 5 5m11-5-5 5M4 20l5-5m11 5-5-5" /></>,
   clear: <><path d="M4 7h16M10 11v7m4-7v7M6 7l1 14h10l1-14M9 7V4h6v3" /></>,
+  clearPage: <><path d="M6 3h9l4 4v14H6z" /><path d="M9.5 11.5l5 5m0-5-5 5" /></>,
   zoomIn: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5M10.5 7.5v6M7.5 10.5h6" /></>,
   zoomOut: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 5 5M7.5 10.5h6" /></>,
   reset: <><path d="M4 8V3m0 0h5M4 3l4 4a8 8 0 1 1-2 8" /></>,

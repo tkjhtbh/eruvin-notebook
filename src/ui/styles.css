@@ -692,3 +692,8 @@ button.part-badge:hover { background: #dde9f2; }
 .app-shell.is-fullscreen .workbench > .toolbar > .ribbon-actions { min-height: 0 !important; }
 .app-shell.is-fullscreen .ribbon-actions > .ribbon-group:not(.draw-tools-group) { display: none; }
 .app-shell.is-fullscreen .workbench > .canvas-viewport { margin: 0 8px 8px; }
+
+/* Text font setting (D-113). */
+.canvas-note-popover, .canvas-note-popover textarea { font-family: var(--board-text-font, Arial, sans-serif); }
+.text-font-setting { display: flex; align-items: center; gap: 6px; font-size: .75rem; color: #536574; }
+.text-font-setting select { min-width: 150px; padding: 4px 6px; border: 1px solid #c8d3dc; border-radius: 6px; background: #fff; color: #263544; font-size: .75rem; }

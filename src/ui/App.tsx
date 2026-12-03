@@ -33,6 +33,7 @@ import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "
 import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
 import { drawFreeStroke } from "./freeStrokeCanvas";
+import { TEXT_FONT_OPTIONS, loadTextFontId, saveTextFontId, textFontFamily } from "../domain/textFont";
 import { FREE_STROKE_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
 import { SubdivisionDialog } from "./SubdivisionDialog";
 import { SequenceComposer } from "./SequenceComposer";
@@ -167,10 +168,11 @@ function findCanvasTextAtPoint(
   point: Point,
   cellSize: number,
   offset: Point,
+  fontFamily = "Arial, sans-serif",
 ): CanvasText | undefined {
   for (const annotation of [...annotations].reverse()) {
     context.save();
-    context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px Arial, sans-serif`;
+    context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px ${fontFamily}`;
     const lineWidths = annotation.text.split("\n").map((line) => context.measureText(line).width);
     context.restore();
     if (canvasTextHitTest(annotation, point, lineWidths, cellSize, offset)) return annotation;
@@ -236,6 +238,13 @@ export function App() {
   const [liveStroke, setLiveStroke] = useState<FreeStroke>();
   // Freehand follows the mouse; straight keeps only the start and end points (D-105).
   const [freeShape, setFreeShape] = useState<"freehand" | "straight">("freehand");
+  // Board and floating-note text font (D-113): a display setting kept on this computer.
+  const [textFontId, setTextFontId] = useState(loadTextFontId);
+  const boardTextFont = textFontFamily(textFontId);
+  useEffect(() => {
+    document.documentElement.style.setProperty("--board-text-font", boardTextFont);
+    saveTextFontId(textFontId);
+  }, [boardTextFont, textFontId]);
   const [selectedStrokeId, setSelectedStrokeId] = useState<string>();
   const [strokeMove, setStrokeMove] = useState<{ id: string; dx: number; dy: number }>();
   // Every free-stroke change is one undo step (D-103): the strokes before and after are recorded.
@@ -767,7 +776,7 @@ export function App() {
       const x = annotation.x * cellSize + offset.x;
       const y = annotation.y * cellSize + offset.y;
       context.save();
-      context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px Arial, sans-serif`;
+      context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px ${boardTextFont}`;
       context.fillStyle = annotation.color; context.textAlign = "left"; context.textBaseline = "top";
       const lines = annotation.text.split("\n");
       const lineHeight = annotation.fontSize * cellSize / DEFAULT_CELL_SIZE * 1.25;
@@ -862,7 +871,7 @@ export function App() {
       drawFreeStroke(context, stroke, cellSize, offset, strokeMove?.id === stroke.id ? strokeMove : undefined, stroke.id === selectedStrokeId);
     }
     if (liveStroke) drawFreeStroke(context, liveStroke, cellSize, offset);
-  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
+  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool, boardTextFont]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -1164,7 +1173,7 @@ export function App() {
     }
     if (tool === "text") {
       const context = event.currentTarget.getContext("2d");
-      const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset) : undefined;
+      const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset, boardTextFont) : undefined;
       if (existing) {
         dragRef.current = { kind: "textMove", annotation: existing, currentAnnotation: existing, startWorld: worldPoint, startPoint: point, moved: false, layersBefore: { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] } };
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -1260,7 +1269,7 @@ export function App() {
       }
       if (tool === "text") {
         const context = event.currentTarget.getContext("2d");
-        const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset) : undefined;
+        const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset, boardTextFont) : undefined;
         setHoveredTextId(existing?.id); event.currentTarget.style.cursor = existing ? "pointer" : "text";
       } else if (tool === "select") {
         const cell = screenToWorld(point, camera);
@@ -1960,8 +1969,7 @@ export function App() {
                 <ToolbarIconButton icon="copy" label="העתק (Ctrl+C)" disabled={!selectedArea} onClick={() => copySelectedArea()} />
                 <ToolbarIconButton icon="cut" label="גזור (Ctrl+X)" disabled={!selectedArea} onClick={() => cutSelectedArea()} />
                 <ToolbarIconButton icon="paste" label="הדבק (Ctrl+V) — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
-                <ToolbarIconButton icon="clear" label="מחק את הנבחר (Delete)" className="danger-icon" disabled={!selectedArea} onClick={() => deleteSelectedArea()} />
-                <ToolbarIconButton icon="clear" label="נקה את כל העמוד (מוחק את הלוח והקווים, אפשר לבטל)" className="danger-icon" onClick={clearBoard} />
+                <ToolbarIconButton icon="clearPage" label="נקה את כל העמוד (מוחק את הלוח והקווים, אפשר לבטל)" className="danger-icon" onClick={clearBoard} />
               </div><span className="ribbon-group-title">לוח העריכה</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="numbers" label="ספירה ידנית — קביעה למשבצת אם תיספר, כשהכלל האוטומטי לא מתאים" aria-pressed={countEditMode} className={countEditMode ? "selected" : ""} disabled={!selectedArea} onClick={() => { setTool("select"); setCountEditor(undefined); setCountEditMode((on) => !on); }} />
@@ -1991,10 +1999,10 @@ export function App() {
                 {FREE_STROKE_WIDTHS.map((width) => <button key={width} type="button" className={`free-width-button${freeStyle.width === width ? " selected" : ""}`} title={`עובי ${width} פיקסלים`} aria-label={`עובי ${width} פיקסלים`} aria-pressed={freeStyle.width === width} onClick={() => restyleSelected({ width })}><i style={{ height: width }} /><span>{width}</span></button>)}
               </div><span className="ribbon-group-title">עובי</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
-                <button type="button" className="free-option danger" disabled={!selectedStrokeId} aria-label="מחק את הציור החופשי הנבחר" title="מחק את הציור החופשי הנבחר (Delete)" onClick={() => { const id = selectedStrokeId; if (!id) return; changeStrokes("ציור חופשי", (current) => current.filter((item) => item.id !== id)); setSelectedStrokeId(undefined); }}><FreeOptionIcon name="erase" /><span>מחק</span></button>
               </div><span className="ribbon-group-title">עריכה</span></div>
             </>}
             {activeRibbonTab === "file" && <>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><label className="text-font-setting">גופן <select aria-label="גופן לכיתוב על הלוח ולהערה צפה" value={textFontId} onChange={(event) => setTextFontId(event.target.value)}>{TEXT_FONT_OPTIONS.map((option) => <option key={option.id} value={option.id} style={{ fontFamily: option.family }}>{option.label}</option>)}</select></label></div><span className="ribbon-group-title">הגדרות</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} /><ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void openRecentDrawings()} /></div><span className="ribbon-group-title">ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions parts={boardExportParts} cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} strokes={draftContext.strokes} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} />{!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}</div><span className="ribbon-group-title">נתונים</span></div>
