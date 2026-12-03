@@ -1,3 +1,4 @@
+import type { FreeStroke } from "../domain/freeStrokes";
 import { useEffect, useMemo, useState } from "react";
 import { buildVectorScene } from "../domain/vectorScene";
 import { paintPngBackground, pngDimensionsForViewBox, setPng300DpiMetadata, type PngBackground } from "../domain/pngExport";
@@ -14,6 +15,7 @@ export interface ExportPart {
   cells: CellRecord[];
   overlayCells?: OverlayCell[];
   annotations?: CanvasText[];
+  strokes?: FreeStroke[];
   geometryId?: string;
   geometryVersion?: number;
 }
@@ -28,6 +30,7 @@ interface Props {
   geometryVersion?: number;
   overlayCells?: OverlayCell[];
   annotations?: CanvasText[];
+  strokes?: FreeStroke[];
 }
 
 function viewBoxSize(svg: string): { width: number; height: number } {
@@ -83,7 +86,7 @@ function downloadPng(blob: Blob, title?: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function ExportDialog({ cells, title, source, geometryId, geometryVersion, overlayCells = [], annotations = [], parts = [], onClose }: Props & { onClose: () => void }) {
+function ExportDialog({ cells, title, source, geometryId, geometryVersion, overlayCells = [], annotations = [], strokes = [], parts = [], onClose }: Props & { onClose: () => void }) {
   const canSplit = parts.length >= 2;
   const [separately, setSeparately] = useState(false);
   const [style, setStyle] = useState<SvgStyle>("monochrome");
@@ -94,7 +97,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
   const [pngBackground, setPngBackground] = useState<PngBackground>("white");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const scene = useMemo(() => buildVectorScene({ cells }, { overlayCells, annotations }), [cells, overlayCells, annotations]);
+  const scene = useMemo(() => buildVectorScene({ cells }, { overlayCells, annotations, strokes }), [cells, overlayCells, annotations, strokes]);
   const svg = useMemo(() => renderVectorSceneToSvg(scene, {
     cells, overlayCells, annotations, style, diagramMode, figureSize, showDimensions, geometryId, geometryVersion,
     ...(includeCaption ? { caption: { title, source } } : {}),

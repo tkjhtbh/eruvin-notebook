@@ -2,6 +2,10 @@ import type { CellTypeId } from "./cellTypes";
 import { dimensionLabels } from "./dimensionLabels";
 import { compareFractions, normalizeFraction } from "./geometry";
 import type { CanvasText, CellRecord, DiagramGeometry, Fraction, OverlayCell } from "./model";
+import type { FreeStroke } from "./freeStrokes";
+
+/** Screen pixels per cell at the default zoom: free-stroke widths are converted with it (D-103). */
+const STROKE_CELL_PX = 32;
 
 export interface VectorPoint { x: Fraction; y: Fraction; }
 export interface VectorPolygonPrimitive {
@@ -29,12 +33,14 @@ export interface VectorLabelPrimitive {
   side?: "top" | "bottom" | "left" | "right";
 }
 export interface VectorTextPrimitive { kind: "text"; id: string; position: VectorPoint; text: string; fontSize: number; bold: boolean; italic: boolean; underline: boolean; color: string; isComment?: boolean }
+/** A free stroke: decoration above the figure. It widens the bounds but is never counted or read (D-103). */
+export interface VectorStrokePrimitive { kind: "stroke"; id: string; points: Array<{ x: number; y: number }>; color: string; width: number; opacity: number }
 export interface VectorScene {
   sceneVersion: number;
   bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
-  primitives: Array<VectorPolygonPrimitive | VectorLinePrimitive | VectorLabelPrimitive | VectorTextPrimitive>;
+  primitives: Array<VectorPolygonPrimitive | VectorLinePrimitive | VectorLabelPrimitive | VectorTextPrimitive | VectorStrokePrimitive>;
 }
-export interface VectorSceneOptions { overlayCells?: OverlayCell[]; annotations?: CanvasText[] }
+export interface VectorSceneOptions { overlayCells?: OverlayCell[]; annotations?: CanvasText[]; strokes?: FreeStroke[] }
 
 type Edge = { axis: "h" | "v"; fixed: Fraction; start: Fraction; end: Fraction; typeId: string };
 type EdgeGroup = { axis: "h" | "v"; fixed: Fraction; edges: Edge[]; points: Fraction[] };
@@ -178,9 +184,16 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     return { kind: "label", id: `${direction}:${run.line}:${run.start}:${run.typeId}`, position, text: String(Number(run.length.toFixed(2))), role: "dimension", direction, side };
   });
 
+  const strokes: VectorStrokePrimitive[] = (options.strokes ?? []).map((stroke) => ({
+    kind: "stroke", id: stroke.id, points: stroke.points, color: stroke.color, width: stroke.width / STROKE_CELL_PX,
+    opacity: stroke.kind === "marker" ? 0.4 : 1,
+  }));
+  for (const stroke of strokes) for (const point of stroke.points) {
+    minX = Math.min(minX, point.x); minY = Math.min(minY, point.y); maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);
+  }
   return {
     sceneVersion: 1,
     bounds: { minX, minY, maxX, maxY },
-    primitives: [...polygons, ...lines, ...overlayLines, ...labels, ...texts],
+    primitives: [...polygons, ...lines, ...overlayLines, ...labels, ...texts, ...strokes],
   };
 }

@@ -238,7 +238,19 @@ export function App() {
   const [liveStroke, setLiveStroke] = useState<FreeStroke>();
   const [selectedStrokeId, setSelectedStrokeId] = useState<string>();
   const [strokeMove, setStrokeMove] = useState<{ id: string; dx: number; dy: number }>();
-  const updateStrokes = (update: (current: FreeStroke[]) => FreeStroke[]) => setDraftContext((current) => ({ ...current, strokes: update(current.strokes ?? []) }));
+  // Every free-stroke change is one undo step (D-103): the strokes before and after are recorded.
+  const changeStrokes = (label: string, update: (current: FreeStroke[]) => FreeStroke[]) => {
+    const before = draftContext.strokes ?? [];
+    const after = update(before);
+    const layers = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    commitAction(label, [], { before: { ...layers, strokes: before }, after: { ...layers, strokes: after } });
+    setDraftContext((current) => ({ ...current, strokes: after }));
+  };
+  /** Changes the kind, color or width of the new-stroke style and of the selected stroke. */
+  const restyleSelected = (patch: Partial<{ kind: FreeStrokeKind; color: string; width: number }>) => {
+    setFreeStyle((style) => ({ ...style, ...patch }));
+    if (selectedStrokeId) { const id = selectedStrokeId; changeStrokes("ציור חופשי", (current) => current.map((item) => item.id === id ? { ...item, ...patch } : item)); }
+  };
   const [isFullscreen, setIsFullscreen] = useState(false);
   useEffect(() => {
     const onChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -341,8 +353,8 @@ export function App() {
       return;
     }
     const result = direction === "undo"
-      ? undo(historyRef.current, cellsRef.current, { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] })
-      : redo(historyRef.current, cellsRef.current, { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] });
+      ? undo(historyRef.current, cellsRef.current, { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [], strokes: draftContext.strokes ?? [] })
+      : redo(historyRef.current, cellsRef.current, { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [], strokes: draftContext.strokes ?? [] });
     historyRef.current = result.history;
     setHistory(result.history);
     updateCells(result.cells);
@@ -595,7 +607,7 @@ export function App() {
       if ((event.key === "Delete" || event.key === "Backspace") && selectedStrokeId && !selectedArea) {
         event.preventDefault();
         const id = selectedStrokeId;
-        updateStrokes((current) => current.filter((item) => item.id !== id));
+        changeStrokes("ציור חופשי", (current) => current.filter((item) => item.id !== id));
         setSelectedStrokeId(undefined); setStatus("הציור החופשי נמחק.");
         return;
       }
@@ -648,7 +660,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, copySelectedArea, countEditMode, countEditor, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, selectedStrokeId, showLibrary, tool]);
+  }, [applyHistory, copySelectedArea, countEditMode, countEditor, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, selectedStrokeId, showLibrary, tool, changeStrokes]);
 
   useEffect(() => {
     if (selectedArea) return;
@@ -1070,6 +1082,7 @@ export function App() {
       const hitStroke = findStrokeAt(draftContext.strokes ?? [], worldPoint, 12 / cellSize);
       if (hitStroke) {
         setSelectedStrokeId(hitStroke.id); setSelectedArea(undefined);
+        setFreeStyle({ kind: hitStroke.kind, color: hitStroke.color, width: hitStroke.width });
         setStatus("הציור החופשי נבחר. גררו כדי להזיז, Delete כדי למחוק.");
         dragRef.current = { kind: "strokeMove", id: hitStroke.id, startWorld: worldPoint, dx: 0, dy: 0 };
         event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
@@ -1345,12 +1358,12 @@ export function App() {
     else if (drag?.kind === "stroke") {
       const { stroke } = drag;
       if ((draftContext.strokes ?? []).length >= FREE_STROKE_MAX_COUNT) setStatus("הלוח מלא בציורים חופשיים. מחקו קווים כדי להמשיך.");
-      else { updateStrokes((current) => [...current, stroke]); setSelectedStrokeId(stroke.id); }
+      else { changeStrokes("ציור חופשי", (current) => [...current, stroke]); setSelectedStrokeId(stroke.id); }
       setLiveStroke(undefined);
     }
     else if (drag?.kind === "strokeMove") {
       const { id, dx, dy } = drag;
-      if (dx !== 0 || dy !== 0) updateStrokes((current) => current.map((item) => item.id === id ? translateStroke(item, dx, dy) : item));
+      if (dx !== 0 || dy !== 0) changeStrokes("ציור חופשי", (current) => current.map((item) => item.id === id ? translateStroke(item, dx, dy) : item));
       setStrokeMove(undefined);
     }
     else if (drag?.kind === "selection") {
@@ -1985,13 +1998,13 @@ export function App() {
                 <ToolbarIconButton icon="feedback" label="הערה צפה — מוצגת כשמעבירים את העכבר על הציור" aria-pressed={tool === "text" && commentMode} className={tool === "text" && commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(true); }} />
               </div><span className="ribbon-group-title">הוספה</span></div>
               {(tool === "free" || selectedStrokeId) && <div className="ribbon-group free-style-group"><div className="ribbon-group-actions">
-                {tool === "free" && <>
-                  <ToolbarIconButton icon="pen" label="עט — קו דק ומלא" aria-pressed={freeStyle.kind === "pen"} className={freeStyle.kind === "pen" ? "selected" : ""} onClick={() => setFreeStyle((style) => ({ ...style, kind: "pen" }))} />
-                  <ToolbarIconButton icon="marker" label="טוש — קו שקוף למחצה" aria-pressed={freeStyle.kind === "marker"} className={freeStyle.kind === "marker" ? "selected" : ""} onClick={() => setFreeStyle((style) => ({ ...style, kind: "marker" }))} />
-                  {FREE_STROKE_COLORS.map((color) => <button key={color} type="button" className={`free-color-swatch${freeStyle.color === color ? " selected" : ""}`} style={{ background: color }} aria-label={`צבע ${color}`} aria-pressed={freeStyle.color === color} onClick={() => setFreeStyle((style) => ({ ...style, color }))} />)}
-                  {FREE_STROKE_WIDTHS.map((width) => <button key={width} type="button" className={`free-width-button${freeStyle.width === width ? " selected" : ""}`} aria-label={`עובי ${width} פיקסלים`} aria-pressed={freeStyle.width === width} onClick={() => setFreeStyle((style) => ({ ...style, width }))}><i style={{ height: width }} /></button>)}
+                {(tool === "free" || selectedStrokeId) && <>
+                  <ToolbarIconButton icon="pen" label="עט — קו דק ומלא" aria-pressed={freeStyle.kind === "pen"} className={freeStyle.kind === "pen" ? "selected" : ""} onClick={() => restyleSelected({ kind: "pen" })} />
+                  <ToolbarIconButton icon="marker" label="טוש — קו שקוף למחצה" aria-pressed={freeStyle.kind === "marker"} className={freeStyle.kind === "marker" ? "selected" : ""} onClick={() => restyleSelected({ kind: "marker" })} />
+                  {FREE_STROKE_COLORS.map((color) => <button key={color} type="button" className={`free-color-swatch${freeStyle.color === color ? " selected" : ""}`} style={{ background: color }} aria-label={`צבע ${color}`} aria-pressed={freeStyle.color === color} onClick={() => restyleSelected({ color })} />)}
+                  {FREE_STROKE_WIDTHS.map((width) => <button key={width} type="button" className={`free-width-button${freeStyle.width === width ? " selected" : ""}`} aria-label={`עובי ${width} פיקסלים`} aria-pressed={freeStyle.width === width} onClick={() => restyleSelected({ width })}><i style={{ height: width }} /></button>)}
                 </>}
-                {selectedStrokeId && <ToolbarIconButton icon="clear" label="מחק את הציור החופשי הנבחר" className="danger-icon" onClick={() => { const id = selectedStrokeId; updateStrokes((current) => current.filter((item) => item.id !== id)); setSelectedStrokeId(undefined); }} />}
+                {selectedStrokeId && <ToolbarIconButton icon="clear" label="מחק את הציור החופשי הנבחר" className="danger-icon" onClick={() => { const id = selectedStrokeId; changeStrokes("ציור חופשי", (current) => current.filter((item) => item.id !== id)); setSelectedStrokeId(undefined); }} />}
               </div><span className="ribbon-group-title">ציור חופשי</span></div>}
               {legendGroup}
             </>}
@@ -2004,7 +2017,7 @@ export function App() {
             </>}
             {activeRibbonTab === "file" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} /><ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void openRecentDrawings()} /></div><span className="ribbon-group-title">ציור</span></div>
-              <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions parts={boardExportParts} cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions parts={boardExportParts} cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} strokes={draftContext.strokes} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} />{!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}</div><span className="ribbon-group-title">נתונים</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="clear" label="נקה לוח" className="danger-icon" onClick={clearBoard} /></div><span className="ribbon-group-title">לוח</span></div>
             </>}

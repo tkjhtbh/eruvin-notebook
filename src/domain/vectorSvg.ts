@@ -240,6 +240,12 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const overlayLineMarkup = diagonalCenterlinesMarkup(options.overlayCells ?? []);
   const labels = sceneLabels;
   const annotations = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "text" }> => item.kind === "text");
+  // Free strokes are drawn last, above the figure and its notes, and carry no meaning (D-103).
+  const strokeMarkup = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "stroke" }> => item.kind === "stroke").map((item) => {
+    const common = `fill="none" stroke="${escapeXml(item.color)}" stroke-width="${formatNumber(item.width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"`;
+    if (item.points.length === 1) return `<circle cx="${formatNumber(item.points[0].x)}" cy="${formatNumber(item.points[0].y)}" r="${formatNumber(item.width / 2)}" fill="${escapeXml(item.color)}" fill-opacity="${item.opacity}"/>`;
+    return `<polyline id="free-stroke-${escapeXml(item.id)}" points="${item.points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(" ")}" ${common}/>`;
+  }).join("");
   const captionMarkup = captions.map((line, index) => {
     const y = maxY + 0.32 + index * 0.38;
     return `<text x="${formatNumber(viewMinX + viewWidth - 0.08)}" y="${formatNumber(y)}" text-anchor="end" dominant-baseline="central" font-family="Arial, sans-serif" font-size="0.22" fill="#222222" direction="rtl" unicode-bidi="isolate">${escapeXml(line)}</text>`;
@@ -255,7 +261,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map((label) => labelMarkup(label, diagramMode)).join("")}${annotations.map(textMarkup).join("")}</g>${captionMarkup}`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${labels.map((label) => labelMarkup(label, diagramMode)).join("")}${annotations.map(textMarkup).join("")}${strokeMarkup}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }

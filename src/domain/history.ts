@@ -1,6 +1,8 @@
+import type { FreeStroke } from "./freeStrokes";
 import type { CanvasText, CellRecord, OverlayCell } from "./model";
 
-export interface CanvasLayerState { overlayCells: OverlayCell[]; annotations: CanvasText[] }
+/** Free strokes are optional here: actions on cells and notes leave them unchanged (D-103). */
+export interface CanvasLayerState { overlayCells: OverlayCell[]; annotations: CanvasText[]; strokes?: FreeStroke[] }
 
 export interface CellChange {
   key: string;
