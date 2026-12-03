@@ -1,4 +1,5 @@
 import type { CanvasText, CellRecord, OverlayCell } from "../domain/model";
+import type { FreeStroke } from "../domain/freeStrokes";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { markNotebookChanged } from "./backupReminder";
 
@@ -10,6 +11,11 @@ const DATABASE_NAME = "eruvin-notebook";
  * not understand. The "links" store stays only so old backups keep their data.
  */
 export const DATABASE_VERSION = 7;
+/**
+ * Draft schema 2 (D-101): drafts may carry `strokes`. The field is optional, so a
+ * schema 1 draft is read as having no strokes; nothing is rewritten on upgrade.
+ */
+export const DRAFT_SCHEMA_VERSION = 2;
 const DRAFTS_STORE = "drafts";
 const FEEDBACK_STORE = "feedbackNotes";
 const ACTIVE_DRAFT_ID = "active-board";
@@ -28,9 +34,10 @@ export interface StoredDraft {
   explanation?: string;
   /** How the board saves to the library (D-096). Absent = automatic. */
   saveMode?: "multi" | "single";
+  strokes?: FreeStroke[];
 }
 
-export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[]; saveMode?: "multi" | "single" }
+export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[]; saveMode?: "multi" | "single"; strokes?: FreeStroke[] }
 
 function legacySource(value: unknown): string {
   if (typeof value === "string") return value;
@@ -114,7 +121,7 @@ export async function saveActiveDraft(cells: CellRecord[], context: DraftContext
       const transaction = database.transaction(DRAFTS_STORE, "readwrite");
       transaction.objectStore(DRAFTS_STORE).put({
         id: ACTIVE_DRAFT_ID,
-        schemaVersion: 1,
+        schemaVersion: DRAFT_SCHEMA_VERSION,
         cells,
         updatedAt: new Date().toISOString(),
         ...context,
@@ -131,7 +138,7 @@ export async function saveActiveDraft(cells: CellRecord[], context: DraftContext
 
 export async function saveDraftSnapshot(cells: CellRecord[], context: DraftContext = {}): Promise<StoredDraft> {
   const database = await openNotebookDatabase();
-  const draft: StoredDraft = { id: `draft-${crypto.randomUUID()}`, schemaVersion: 1, cells, updatedAt: new Date().toISOString(), ...context };
+  const draft: StoredDraft = { id: `draft-${crypto.randomUUID()}`, schemaVersion: DRAFT_SCHEMA_VERSION, cells, updatedAt: new Date().toISOString(), ...context };
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = database.transaction(DRAFTS_STORE, "readwrite");

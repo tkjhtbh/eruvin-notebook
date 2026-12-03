@@ -1,10 +1,12 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "diagonal" | "text" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers" | "folder" | "feedback" | "edit" | "copy" | "cut" | "paste" | "select" | "split" | "fullscreen";
+export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "diagonal" | "text" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers" | "folder" | "feedback" | "edit" | "copy" | "cut" | "paste" | "select" | "split" | "fullscreen" | "pen" | "marker";
 
 const paths: Record<ToolbarIcon, ReactNode> = {
   new: <><path d="M12 5v14M5 12h14" /></>,
   save: <><path d="M4 4h14l2 2v14H4z" /><path d="M8 4v6h8V4M8 20v-6h8v6" /></>,
+  pen: <><path d="M4 20l4-1 11-11-3-3L5 16z" /><path d="M14 6l3 3" /></>,
+  marker: <><path d="M4 20h16" /><path d="M7 16l9-9 3 3-9 9H7z" /></>,
   fullscreen: <><path d="M4 9V4h5" /><path d="M20 9V4h-5" /><path d="M4 15v5h5" /><path d="M20 15v5h-5" /></>,
   undo: <><path d="m15 4 5 5-5 5" /><path d="M20 9h-9a7 7 0 0 0 0 14h2" /></>,
   redo: <><path d="M9 4 4 9l5 5" /><path d="M4 9h9a7 7 0 0 1 0 14h-2" /></>,

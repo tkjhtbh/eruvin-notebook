@@ -636,3 +636,10 @@ button.part-badge:hover { background: #dde9f2; }
 .ribbon-tabs .quick-access { display: flex; align-items: center; gap: 2px; margin-inline-end: 8px; padding-inline-end: 10px; border-inline-end: 1px solid #d9e0e5; }
 .ribbon-tabs .quick-access .toolbar-icon-button { width: 30px; min-width: 30px; height: 30px; flex-basis: 30px; padding: 0; }
 .ribbon-tabs .quick-access .toolbar-icon-button svg { width: 17px; height: 17px; }
+
+/* Free drawing style controls (note 3, D-101). */
+.free-color-swatch { width: 18px; height: 18px; padding: 0; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px #c9d3da; cursor: pointer; }
+.free-color-swatch.selected { box-shadow: 0 0 0 2px #315b78; }
+.free-width-button { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; cursor: pointer; }
+.free-width-button i { display: block; width: 20px; border-radius: 4px; background: #263544; }
+.free-width-button.selected { background: #eaf2f7; border-color: #d0e0eb; }

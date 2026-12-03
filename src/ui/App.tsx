@@ -32,6 +32,8 @@ import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
+import { drawFreeStroke } from "./freeStrokeCanvas";
+import { FREE_STROKE_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
 import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 import { SubdivisionDialog } from "./SubdivisionDialog";
 import { SequenceComposer } from "./SequenceComposer";
@@ -45,8 +47,10 @@ import { isOtzariaHost, loadOtzariaBackup, saveOtzariaBackup } from "../otzaria/
 
 const LazyTextDiagramPanel = lazy(() => import("../features/text-diagram-experiment/TextDiagramPanel").then((module) => ({ default: module.TextDiagramPanel })));
 
-type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text" | "paste" | "select";
+type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text" | "paste" | "select" | "free";
 type Drag =
+  | { kind: "stroke"; stroke: FreeStroke }
+  | { kind: "strokeMove"; id: string; startWorld: { x: number; y: number }; dx: number; dy: number }
   | { kind: "paint"; target: CellValue; lastCell: Point; startCell: Point; startPoint: Point; lastPoint: Point; direction?: DragDirection; changes: Map<string, CellChange> }
   | { kind: "courtyard"; startCell: Point; currentCell: Point }
   | { kind: "diagonal"; start: Point; current: Point; typeId: string }
@@ -229,6 +233,12 @@ export function App() {
   const [commentMode, setCommentMode] = useState(false);
   const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
   const [activeRibbonTab, setActiveRibbonTab] = useState<"home" | "view" | "file" | "description">("home");
+  // Free drawing (note 3, D-101): style for new strokes, the stroke being drawn, the selected stroke and a move in progress.
+  const [freeStyle, setFreeStyle] = useState<{ kind: FreeStrokeKind; color: string; width: number }>({ kind: "pen", color: FREE_STROKE_COLORS[0], width: FREE_STROKE_WIDTHS[0] });
+  const [liveStroke, setLiveStroke] = useState<FreeStroke>();
+  const [selectedStrokeId, setSelectedStrokeId] = useState<string>();
+  const [strokeMove, setStrokeMove] = useState<{ id: string; dx: number; dy: number }>();
+  const updateStrokes = (update: (current: FreeStroke[]) => FreeStroke[]) => setDraftContext((current) => ({ ...current, strokes: update(current.strokes ?? []) }));
   const [isFullscreen, setIsFullscreen] = useState(false);
   useEffect(() => {
     const onChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -395,7 +405,7 @@ export function App() {
       let draft = await loadActiveDraft();
       if (isOtzariaHost()) {
         try {
-          const localBackup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode });
+          const localBackup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode, strokes: draft?.strokes });
           const localDrafts = localBackup.drafts ?? [];
           const activeDraftIndex = localDrafts.findIndex((item) => item.id === "active-board");
           if (activeDraftIndex >= 0 && draft) localDrafts[activeDraftIndex] = { ...localDrafts[activeDraftIndex]!, updatedAt: draft.updatedAt };
@@ -439,7 +449,7 @@ export function App() {
             draft = await loadActiveDraft();
             setFolderSyncStatus("הנתונים נטענו מתיקיית המחברת.");
           } else {
-            const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode });
+            const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode, strokes: draft?.strokes });
             const saved = await writeSharedFolderBackup(backup, shared.revision);
             folderRevisionRef.current = saved.revision;
             setFolderSyncStatus("הנתונים נשמרו בתיקיית המחברת.");
@@ -454,7 +464,7 @@ export function App() {
       if (!active) return;
       const restored = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(restored);
-      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
+      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], strokes: draft?.strokes ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
       if (draft?.explanationId) void loadLibrary().then((library) => {
         const saved = library.explanations.find((item) => item.id === draft.explanationId);
         if (saved) setDraftContext((current) => ({ ...current, title: current.title || saved.title, explanation: current.explanation || saved.content }));
@@ -491,7 +501,7 @@ export function App() {
       folderWriteTimerRef.current = window.setTimeout(() => {
         void (async () => {
           const draft = await loadActiveDraft();
-          const backup = await createNotebookBackup(draft?.cells ?? [...cellsRef.current.values()], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode });
+          const backup = await createNotebookBackup(draft?.cells ?? [...cellsRef.current.values()], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode, strokes: draft?.strokes });
           if (isOtzariaHost()) await saveOtzariaBackup(backup);
           else {
             const saved = await writeSharedFolderBackup(backup, folderRevisionRef.current);
@@ -582,6 +592,14 @@ export function App() {
         setStatus(`נבחרו כל ${cellsRef.current.size} המשבצות בלוח.`);
         return;
       }
+      if ((event.key === "Delete" || event.key === "Backspace") && selectedStrokeId && !selectedArea) {
+        event.preventDefault();
+        const id = selectedStrokeId;
+        updateStrokes((current) => current.filter((item) => item.id !== id));
+        setSelectedStrokeId(undefined); setStatus("הציור החופשי נמחק.");
+        return;
+      }
+      if (event.key === "Escape" && selectedStrokeId) { setSelectedStrokeId(undefined); return; }
       if ((event.key === "Delete" || event.key === "Backspace") && selectedArea) {
         event.preventDefault();
         deleteSelectedArea();
@@ -630,7 +648,7 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, copySelectedArea, countEditMode, countEditor, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, showLibrary, tool]);
+  }, [applyHistory, copySelectedArea, countEditMode, countEditor, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, selectedStrokeId, showLibrary, tool]);
 
   useEffect(() => {
     if (selectedArea) return;
@@ -827,7 +845,12 @@ export function App() {
       drawDimensionLine(context, left, top - edge, right, top - edge, `רוחב ${outline.width}`, (left + right) / 2, top - edge);
       drawDimensionLine(context, left - edge, top, left - edge, bottom, `אורך ${outline.height}`, left - edge, (top + bottom) / 2);
     }
-  }, [canvasSize, cellSize, cells, cornerKeys, openCornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
+    // Free strokes sit above the cells and the notes (note 3, D-101).
+    for (const stroke of draftContext.strokes ?? []) {
+      drawFreeStroke(context, stroke, cellSize, offset, strokeMove?.id === stroke.id ? strokeMove : undefined, stroke.id === selectedStrokeId);
+    }
+    if (liveStroke) drawFreeStroke(context, liveStroke, cellSize, offset);
+  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -890,7 +913,7 @@ export function App() {
     updateCells(next);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
-    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], strokes: draft?.strokes ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
     setStatus("הגיבוי נטען לדפדפן הזה");
   };
 
@@ -901,7 +924,7 @@ export function App() {
     folderRevisionRef.current = revision;
     const draft = await loadActiveDraft();
     updateCells(new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell])));
-    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], strokes: draft?.strokes ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setSelectedArea(undefined);
@@ -1036,6 +1059,22 @@ export function App() {
       } else setStatus("חלוקת משבצת: לחצו על משבצת שיש בה ציור. הכלי נשאר פעיל.");
       event.preventDefault();
       return;
+    }
+    if (tool === "free") {
+      const stroke: FreeStroke = { id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, points: [worldPoint] };
+      setLiveStroke(stroke);
+      dragRef.current = { kind: "stroke", stroke };
+      event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
+    }
+    if (tool === "select") {
+      const hitStroke = findStrokeAt(draftContext.strokes ?? [], worldPoint, 12 / cellSize);
+      if (hitStroke) {
+        setSelectedStrokeId(hitStroke.id); setSelectedArea(undefined);
+        setStatus("הציור החופשי נבחר. גררו כדי להזיז, Delete כדי למחוק.");
+        dragRef.current = { kind: "strokeMove", id: hitStroke.id, startWorld: worldPoint, dx: 0, dy: 0 };
+        event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
+      }
+      setSelectedStrokeId(undefined);
     }
     if (tool === "select") {
       const cell = screenToWorld(point, camera);
@@ -1180,6 +1219,20 @@ export function App() {
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
     const point = localPoint(event);
+    if (drag?.kind === "stroke" || drag?.kind === "strokeMove") {
+      const world = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
+      if (drag.kind === "stroke") {
+        if (drag.stroke.points.length >= FREE_STROKE_MAX_POINTS) return;
+        const stroke = { ...drag.stroke, points: [...drag.stroke.points, world] };
+        dragRef.current = { kind: "stroke", stroke };
+        setLiveStroke(stroke);
+      } else {
+        const dx = world.x - drag.startWorld.x; const dy = world.y - drag.startWorld.y;
+        dragRef.current = { ...drag, dx, dy };
+        setStrokeMove({ id: drag.id, dx, dy });
+      }
+      return;
+    }
     if (!drag) {
       if (tool !== "text") {
         const owner = noteOwnership.drawingByCell.get(cellKey(screenToWorld(point, camera)));
@@ -1289,6 +1342,17 @@ export function App() {
   const endPointer = () => {
     const drag = dragRef.current;
     if (drag?.kind === "pan") setStatus("הלוח הוזז");
+    else if (drag?.kind === "stroke") {
+      const { stroke } = drag;
+      if ((draftContext.strokes ?? []).length >= FREE_STROKE_MAX_COUNT) setStatus("הלוח מלא בציורים חופשיים. מחקו קווים כדי להמשיך.");
+      else { updateStrokes((current) => [...current, stroke]); setSelectedStrokeId(stroke.id); }
+      setLiveStroke(undefined);
+    }
+    else if (drag?.kind === "strokeMove") {
+      const { id, dx, dy } = drag;
+      if (dx !== 0 || dy !== 0) updateStrokes((current) => current.map((item) => item.id === id ? translateStroke(item, dx, dy) : item));
+      setStrokeMove(undefined);
+    }
     else if (drag?.kind === "selection") {
       const minX = Math.min(drag.startCell.x, drag.currentCell.x); const maxX = Math.max(drag.startCell.x, drag.currentCell.x);
       const minY = Math.min(drag.startCell.y, drag.currentCell.y); const maxY = Math.max(drag.startCell.y, drag.currentCell.y);
@@ -1825,7 +1889,7 @@ export function App() {
       const restored = await activateDraftSnapshot(draft.id);
       const next = new Map(restored.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(next);
-      setDraftContext({ explanationId: restored.explanationId, baseGeometryId: restored.baseGeometryId, title: restored.title ?? "", explanation: restored.explanation ?? "", overlayCells: restored.overlayCells ?? [], annotations: restored.annotations ?? [], saveMode: restored.saveMode });
+      setDraftContext({ explanationId: restored.explanationId, baseGeometryId: restored.baseGeometryId, title: restored.title ?? "", explanation: restored.explanation ?? "", overlayCells: restored.overlayCells ?? [], strokes: restored.strokes ?? [], annotations: restored.annotations ?? [], saveMode: restored.saveMode });
       historyRef.current = EMPTY_HISTORY;
       setHistory(EMPTY_HISTORY);
       setSelectedArea(undefined);
@@ -1913,12 +1977,22 @@ export function App() {
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="courtyard" label="חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
                 <ToolbarIconButton icon="diagonal" label="קו אלכסוני — מתחיל מנקודת רשת, בזוויות של 45°" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
+                <ToolbarIconButton icon="pen" label="ציור חופשי — עט או טוש מעל הלוח, לא קשור למשבצות" aria-pressed={tool === "free"} className={tool === "free" ? "selected" : ""} onClick={() => { setTool("free"); setSelectedArea(undefined); setStatus("ציור חופשי: גררו על הלוח כדי לצייר."); }} />
                 <ToolbarIconButton icon="split" label="חלוקת משבצת — אחרי הלחיצה לחצו על משבצת בציור" aria-pressed={subdividePicking} className={subdividePicking ? "selected" : ""} onClick={() => { setSubdividePicking((on) => !on); setStatus("חלוקת משבצת: לחצו על משבצת בציור."); }} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="text" label="כתיבה על הלוח" aria-pressed={tool === "text" && !commentMode} className={tool === "text" && !commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(false); }} />
                 <ToolbarIconButton icon="feedback" label="הערה צפה — מוצגת כשמעבירים את העכבר על הציור" aria-pressed={tool === "text" && commentMode} className={tool === "text" && commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(true); }} />
               </div><span className="ribbon-group-title">הוספה</span></div>
+              {(tool === "free" || selectedStrokeId) && <div className="ribbon-group free-style-group"><div className="ribbon-group-actions">
+                {tool === "free" && <>
+                  <ToolbarIconButton icon="pen" label="עט — קו דק ומלא" aria-pressed={freeStyle.kind === "pen"} className={freeStyle.kind === "pen" ? "selected" : ""} onClick={() => setFreeStyle((style) => ({ ...style, kind: "pen" }))} />
+                  <ToolbarIconButton icon="marker" label="טוש — קו שקוף למחצה" aria-pressed={freeStyle.kind === "marker"} className={freeStyle.kind === "marker" ? "selected" : ""} onClick={() => setFreeStyle((style) => ({ ...style, kind: "marker" }))} />
+                  {FREE_STROKE_COLORS.map((color) => <button key={color} type="button" className={`free-color-swatch${freeStyle.color === color ? " selected" : ""}`} style={{ background: color }} aria-label={`צבע ${color}`} aria-pressed={freeStyle.color === color} onClick={() => setFreeStyle((style) => ({ ...style, color }))} />)}
+                  {FREE_STROKE_WIDTHS.map((width) => <button key={width} type="button" className={`free-width-button${freeStyle.width === width ? " selected" : ""}`} aria-label={`עובי ${width} פיקסלים`} aria-pressed={freeStyle.width === width} onClick={() => setFreeStyle((style) => ({ ...style, width }))}><i style={{ height: width }} /></button>)}
+                </>}
+                {selectedStrokeId && <ToolbarIconButton icon="clear" label="מחק את הציור החופשי הנבחר" className="danger-icon" onClick={() => { const id = selectedStrokeId; updateStrokes((current) => current.filter((item) => item.id !== id)); setSelectedStrokeId(undefined); }} />}
+              </div><span className="ribbon-group-title">ציור חופשי</span></div>}
               {legendGroup}
             </>}
             {activeRibbonTab === "view" && <>

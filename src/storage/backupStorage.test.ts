@@ -24,6 +24,15 @@ function validBackup(): LibraryBackup {
 }
 
 describe("notebook backup validation", () => {
+  it("accepts free strokes in a draft and refuses broken ones (D-101)", () => {
+    const good = validBackup();
+    good.drafts[0].strokes = [{ id: "s1", kind: "marker", color: "#1565c0", width: 8, points: [{ x: 0.5, y: 1.25 }, { x: 2, y: 3 }] }];
+    expect(validateNotebookBackup(good).drafts[0].strokes?.[0].id).toBe("s1");
+    const bad = validBackup();
+    bad.drafts[0].strokes = [{ id: "s2", kind: "crayon", color: "#000000", width: 2, points: [{ x: 0, y: 0 }] }] as never;
+    expect(() => validateNotebookBackup(bad)).toThrow();
+  });
+
   it("accepts a complete backup and retains private notes and active draft", () => {
     const parsed = validateNotebookBackup(validBackup());
     expect(parsed.explanations).toHaveLength(2);
@@ -70,11 +79,11 @@ describe("notebook backup validation", () => {
   it("still loads schema 1 and 2 files (no multi-drawing fields) and rejects unknown newer files", () => {
     for (const schemaVersion of [1, 2]) {
       const parsed = validateNotebookBackup({ ...validBackup(), schemaVersion });
-      expect(parsed.schemaVersion).toBe(3);
+      expect(parsed.schemaVersion).toBe(4);
       expect(parsed.explanations.every((item) => item.kind === undefined && item.parts === undefined)).toBe(true);
       expect(parsed.links).toHaveLength(1);
     }
-    expect(() => validateNotebookBackup({ ...validBackup(), schemaVersion: 4 })).toThrow("גרסתו אינה נתמכת");
+    expect(() => validateNotebookBackup({ ...validBackup(), schemaVersion: 5 })).toThrow("גרסתו אינה נתמכת");
   });
 
   it("accepts a multi-drawing card and rejects parts on an ordinary card", () => {

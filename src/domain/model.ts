@@ -1,3 +1,4 @@
+import type { FreeStroke } from "./freeStrokes";
 import type { CellTypeDefinition, CellTypeId } from "./cellTypes";
 
 export interface Fraction {
@@ -175,6 +176,8 @@ export interface DiagramDraft {
   cells: CellRecord[];
   overlayCells?: OverlayCell[];
   annotations?: CanvasText[];
+  /** Free pen/marker strokes on the board (schema 4, D-101). Absent = none. */
+  strokes?: FreeStroke[];
   updatedAt: string;
   /** How the board saves to the library (schema 3, D-096). Absent = automatic. */
   saveMode?: "multi" | "single";

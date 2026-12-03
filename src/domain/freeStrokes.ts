@@ -1,0 +1,102 @@
+/**
+ * Free drawing (note 3 of round 4): pen and marker strokes that float above the
+ * cells and the notes. A stroke is not tied to the grid: its points are in board
+ * units (cells, fractional allowed), and its width is in screen pixels.
+ * Strokes belong to the board draft only; they are not part of geometry, and
+ * they never change cell counts or run lengths.
+ */
+
+export type FreeStrokeKind = "pen" | "marker";
+
+export interface FreeStrokePoint {
+  x: number;
+  y: number;
+}
+
+export interface FreeStroke {
+  id: string;
+  kind: FreeStrokeKind;
+  color: string;
+  /** Line width in screen pixels. */
+  width: number;
+  points: FreeStrokePoint[];
+}
+
+export const FREE_STROKE_COLORS = ["#263544", "#c62828", "#1565c0", "#2e7d32", "#f9a825"] as const;
+export const FREE_STROKE_WIDTHS = [2, 4, 8] as const;
+export const FREE_STROKE_KINDS: readonly FreeStrokeKind[] = ["pen", "marker"];
+/** Limits shared by drawing and import: a backup the app writes must always be restorable. */
+export const FREE_STROKE_MAX_POINTS = 20000;
+export const FREE_STROKE_MAX_COUNT = 5000;
+const MAX_POINTS_PER_STROKE = FREE_STROKE_MAX_POINTS;
+const MAX_STROKES = FREE_STROKE_MAX_COUNT;
+
+export function strokeAlpha(kind: FreeStrokeKind): number {
+  return kind === "marker" ? 0.4 : 1;
+}
+
+export function strokeBounds(stroke: FreeStroke): { minX: number; minY: number; maxX: number; maxY: number } {
+  const xs = stroke.points.map((point) => point.x);
+  const ys = stroke.points.map((point) => point.y);
+  return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) };
+}
+
+export function translateStroke(stroke: FreeStroke, dx: number, dy: number): FreeStroke {
+  if (dx === 0 && dy === 0) return stroke;
+  return { ...stroke, points: stroke.points.map((point) => ({ x: point.x + dx, y: point.y + dy })) };
+}
+
+function distanceToSegment(point: FreeStrokePoint, a: FreeStrokePoint, b: FreeStrokePoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lengthSquared = dx * dx + dy * dy;
+  const t = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / lengthSquared));
+  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
+}
+
+/** True when the point is within `tolerance` board units of the stroke's line. */
+export function strokeHit(stroke: FreeStroke, point: FreeStrokePoint, tolerance: number): boolean {
+  const { points } = stroke;
+  if (points.length === 0) return false;
+  if (points.length === 1) return Math.hypot(point.x - points[0].x, point.y - points[0].y) <= tolerance;
+  for (let index = 1; index < points.length; index += 1) {
+    if (distanceToSegment(point, points[index - 1], points[index]) <= tolerance) return true;
+  }
+  return false;
+}
+
+/** The top-most stroke under the point (the last one drawn). */
+export function findStrokeAt(strokes: readonly FreeStroke[], point: FreeStrokePoint, tolerance: number): FreeStroke | undefined {
+  for (let index = strokes.length - 1; index >= 0; index -= 1) {
+    if (strokeHit(strokes[index], point, tolerance)) return strokes[index];
+  }
+  return undefined;
+}
+
+/**
+ * Checks strokes read from storage or a backup file. Returns undefined when the
+ * value is not a valid list, so the caller can refuse the file instead of
+ * drawing garbage. Missing or invalid optional fields fail the whole list.
+ */
+export function sanitizeFreeStrokes(value: unknown): FreeStroke[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_STROKES) return undefined;
+  const result: FreeStroke[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") return undefined;
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== "string" || row.id.length === 0 || row.id.length > 100) return undefined;
+    if (!FREE_STROKE_KINDS.includes(row.kind as FreeStrokeKind)) return undefined;
+    if (typeof row.color !== "string" || !/^#[0-9a-fA-F]{6}$/.test(row.color)) return undefined;
+    if (typeof row.width !== "number" || !Number.isFinite(row.width) || row.width < 1 || row.width > 40) return undefined;
+    if (!Array.isArray(row.points) || row.points.length === 0 || row.points.length > MAX_POINTS_PER_STROKE) return undefined;
+    const points: FreeStrokePoint[] = [];
+    for (const point of row.points) {
+      if (!point || typeof point !== "object") return undefined;
+      const { x, y } = point as Record<string, unknown>;
+      if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return undefined;
+      points.push({ x, y });
+    }
+    result.push({ id: row.id, kind: row.kind as FreeStrokeKind, color: row.color, width: row.width, points });
+  }
+  return result;
+}

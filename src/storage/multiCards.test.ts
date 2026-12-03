@@ -152,7 +152,7 @@ describe("backup round trip", () => {
   it("exports schema 3 with the parts and restores them into an empty notebook", async () => {
     const saved = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 1), ...row(3, 0, 1)]));
     const backup = await createNotebookBackup([], {});
-    expect(backup.schemaVersion).toBe(3);
+    expect(backup.schemaVersion).toBe(4);
     const json = JSON.parse(JSON.stringify(backup)) as LibraryBackup;
     globalThis.indexedDB = new IDBFactory();
     (window as unknown as { indexedDB: IDBFactory }).indexedDB = globalThis.indexedDB;
@@ -231,7 +231,7 @@ describe("old links (D-099)", () => {
     (window as unknown as { indexedDB: IDBFactory }).indexedDB = globalThis.indexedDB;
     await importNotebookBackup(backup);
     const again = await createNotebookBackup([], {});
-    expect(again.schemaVersion).toBe(3);
+    expect(again.schemaVersion).toBe(4);
     expect(again.links.map((link) => link.condition)).toEqual(["אם כך אז כך"]);
     // Deleting a linked card still removes its old link, so the next backup stays valid.
     await deleteExplanation(a.explanation.id);
