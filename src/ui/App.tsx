@@ -1975,20 +1975,6 @@ export function App() {
           {activeRibbonTab !== "description" ? <div className="ribbon-actions" role="toolbar" aria-label="פקודות הלוח">
             {activeRibbonTab === "home" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="paste" label="הדבק (Ctrl+V) — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
-                <ToolbarIconButton icon="cut" label="גזור (Ctrl+X)" disabled={!selectedArea} onClick={() => cutSelectedArea()} />
-                <ToolbarIconButton icon="copy" label="העתק (Ctrl+C)" disabled={!selectedArea} onClick={() => copySelectedArea()} />
-                <ToolbarIconButton icon="clear" label="מחק את הנבחר (Delete)" className="danger-icon" disabled={!selectedArea} onClick={() => deleteSelectedArea()} />
-              </div><span className="ribbon-group-title">לוח העריכה</span></div>
-              <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="select" label="בחירה — לחיצה בוחרת ציור שלם, גרירת מסגרת בוחרת את כל הציורים שבה" aria-pressed={tool === "select"} className={tool === "select" ? "selected" : ""} onClick={() => { setTool("select"); setStatus("לחצו על ציור כדי לבחור את כולו, או גררו מסגרת לבחירת כל הציורים שבתוכה."); }} />
-                <ToolbarIconButton icon="close" label="בטל בחירה (Esc)" disabled={!selectedArea} onClick={() => { setSelectedArea(undefined); setCountEditMode(false); setCountEditor(undefined); }} />
-              </div><span className="ribbon-group-title">בחירה</span></div>
-              <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="numbers" label="ספירה ידנית — קביעה למשבצת אם תיספר, כשהכלל האוטומטי לא מתאים" aria-pressed={countEditMode} className={countEditMode ? "selected" : ""} disabled={!selectedArea} onClick={() => { setTool("select"); setCountEditor(undefined); setCountEditMode((on) => !on); }} />
-                <ToolbarIconButton icon="reset" label={`החזר את הנבחר לספירה האוטומטית${selectedOverrides ? ` (${selectedOverrides})` : ""}`} disabled={!selectedOverrides} onClick={clearCountOverrides} />
-              </div><span className="ribbon-group-title">ספירה</span></div>
-              <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="quick" label="ציור והחלפה מהירה (עומד / פרוץ)" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="courtyard" label="חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
@@ -1999,6 +1985,20 @@ export function App() {
                 <ToolbarIconButton icon="text" label="כתיבה על הלוח" aria-pressed={tool === "text" && !commentMode} className={tool === "text" && !commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(false); }} />
                 <ToolbarIconButton icon="feedback" label="הערה צפה — מוצגת כשמעבירים את העכבר על הציור" aria-pressed={tool === "text" && commentMode} className={tool === "text" && commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(true); }} />
               </div><span className="ribbon-group-title">הוספה</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions">
+                <ToolbarIconButton icon="select" label="בחירה — לחיצה בוחרת ציור שלם, גרירת מסגרת בוחרת את כל הציורים שבה" aria-pressed={tool === "select"} className={tool === "select" ? "selected" : ""} onClick={() => { setTool("select"); setStatus("לחצו על ציור כדי לבחור את כולו, או גררו מסגרת לבחירת כל הציורים שבתוכה."); }} />
+                <ToolbarIconButton icon="close" label="בטל בחירה (Esc)" disabled={!selectedArea} onClick={() => { setSelectedArea(undefined); setCountEditMode(false); setCountEditor(undefined); }} />
+              </div><span className="ribbon-group-title">בחירה</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions">
+                <ToolbarIconButton icon="paste" label="הדבק (Ctrl+V) — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
+                <ToolbarIconButton icon="cut" label="גזור (Ctrl+X)" disabled={!selectedArea} onClick={() => cutSelectedArea()} />
+                <ToolbarIconButton icon="copy" label="העתק (Ctrl+C)" disabled={!selectedArea} onClick={() => copySelectedArea()} />
+                <ToolbarIconButton icon="clear" label="מחק את הנבחר (Delete)" className="danger-icon" disabled={!selectedArea} onClick={() => deleteSelectedArea()} />
+              </div><span className="ribbon-group-title">לוח העריכה</span></div>
+              <div className="ribbon-group"><div className="ribbon-group-actions">
+                <ToolbarIconButton icon="numbers" label="ספירה ידנית — קביעה למשבצת אם תיספר, כשהכלל האוטומטי לא מתאים" aria-pressed={countEditMode} className={countEditMode ? "selected" : ""} disabled={!selectedArea} onClick={() => { setTool("select"); setCountEditor(undefined); setCountEditMode((on) => !on); }} />
+                <ToolbarIconButton icon="reset" label={`החזר את הנבחר לספירה האוטומטית${selectedOverrides ? ` (${selectedOverrides})` : ""}`} disabled={!selectedOverrides} onClick={clearCountOverrides} />
+              </div><span className="ribbon-group-title">ספירה</span></div>
               {legendGroup}
             </>}
             {activeRibbonTab === "view" && <>

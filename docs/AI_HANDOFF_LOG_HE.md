@@ -254,3 +254,8 @@
 - שונה: `App.tsx` (קבוצות הכרטיסייה, `FreeOptionIcon`, `snapStraightEnd`), `freeStrokes.ts` (חמישה עוביים), `styles.css` (סגנון `.free-option`, `.free-width-button`).
 - נבדק: typecheck נקי; 200/200; בדפדפן: עיצוב הכרטיסייה.
 - פתוח: Shift בגרירה לא נבדק בדפדפן; מסך רחב לא נבדק.
+
+# 2026-12-03 — Claude (מקומי): סדר קבוצות בכרטיסיית בית (D-107)
+- ענף: `claude/free-drawing`. לא נדחף.
+- שונה: `App.tsx` (הזזת הקבוצות בכרטיסיית בית בלבד).
+- נבדק: typecheck נקי; 200/200; בדפדפן הסדר.
