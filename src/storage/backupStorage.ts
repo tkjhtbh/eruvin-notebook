@@ -11,8 +11,13 @@ const ACTIVE_DRAFT_ID = "active-board";
  * no-op). Older app versions reject version 2, instead of silently dropping
  * the overrides.
  */
-const BACKUP_SCHEMA_VERSION = 2;
-const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2]);
+/**
+ * 3 (D-095): cards may carry `kind: "multi"` and `parts` (multi-drawing cards).
+ * Versions 1 and 2 have no such fields and load unchanged. Older app versions
+ * reject version 3 instead of silently dropping the parts lists.
+ */
+export const BACKUP_SCHEMA_VERSION = 3;
+const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2, 3]);
 const STORE_NAMES = ["drafts", "geometries", "explanations", "collections", "customTags", "personalNotes", "links"] as const;
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
@@ -90,6 +95,13 @@ function validCell(value: unknown, typeIds: Set<string>): value is CellRecord {
   });
 }
 
+/** `kind`/`parts` of a multi-drawing card (schema 3); absent on every older card. */
+function validMultiFields(row: Record<string, unknown>): boolean {
+  if (row.kind !== undefined && row.kind !== "card" && row.kind !== "multi") return false;
+  if (row.parts === undefined) return true;
+  return row.kind === "multi" && Array.isArray(row.parts) && row.parts.every((part) => isObject(part) && isString(part.explanationId) && Number.isFinite(part.x) && Number.isFinite(part.y));
+}
+
 function requireRows<T>(value: unknown, name: string, isRow: (row: unknown) => row is T): T[] {
   if (!Array.isArray(value) || !value.every(isRow)) throw new Error(`קובץ הגיבוי פגום: ${name}.`);
   return value;
@@ -102,7 +114,7 @@ export function validateNotebookBackup(value: unknown): LibraryBackup {
   const cellTypes = requireRows(value.cellTypes, "סוגי משבצות", (row): row is LibraryBackup["cellTypes"][number] => isObject(row) && isString(row.id) && isString(row.label) && isString(row.color) && Number.isInteger(row.order) && (row.pattern === "solid" || row.pattern === "dots"));
   const typeIds = new Set(cellTypes.map((type) => type.id));
   const geometries = requireRows(value.geometries, "ציורים", (row): row is DiagramGeometry => isObject(row) && isString(row.id) && Number.isInteger(row.geometryVersion) && isString(row.fingerprint) && isString(row.createdAt) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && validExtras(row, typeIds));
-  const explanations = requireRows(value.explanations, "הסברים", (row): row is DiagramExplanation => isObject(row) && isString(row.id) && isString(row.geometryId) && isString(row.title) && isString(row.source) && (row.sourceReference === undefined || isSourceReference(row.sourceReference)) && isStringArray(row.tags) && isString(row.content) && (row.visibility === "private" || row.visibility === "shared") && isString(row.createdAt) && isString(row.updatedAt) && (row.collectionId === undefined || isString(row.collectionId)) && (row.collectionOrder === undefined || Number.isInteger(row.collectionOrder)));
+  const explanations = requireRows(value.explanations, "הסברים", (row): row is DiagramExplanation => isObject(row) && isString(row.id) && isString(row.geometryId) && isString(row.title) && isString(row.source) && (row.sourceReference === undefined || isSourceReference(row.sourceReference)) && isStringArray(row.tags) && isString(row.content) && (row.visibility === "private" || row.visibility === "shared") && isString(row.createdAt) && isString(row.updatedAt) && (row.collectionId === undefined || isString(row.collectionId)) && (row.collectionOrder === undefined || Number.isInteger(row.collectionOrder)) && validMultiFields(row));
   const collections = requireRows(value.collections, "אוספים", (row): row is DiagramCollection => isObject(row) && isString(row.id) && isString(row.title) && (row.source === undefined || isString(row.source)) && (row.description === undefined || isString(row.description)) && isString(row.createdAt) && isString(row.updatedAt));
   const customTags = requireRows(value.customTags, "תגיות אישיות", (row): row is DiagramTag => isObject(row) && isString(row.id) && isString(row.title) && isString(row.createdAt));
   const personalNotes = requireRows(value.personalNotes, "הערות אישיות", (row): row is PersonalNote => isObject(row) && isString(row.id) && isString(row.explanationId) && isString(row.content) && isString(row.createdAt) && isString(row.updatedAt));
@@ -117,6 +129,11 @@ export function validateNotebookBackup(value: unknown): LibraryBackup {
   const collectionIds = new Set(collections.map((row) => row.id));
   if (explanations.some((row) => !geometryIds.has(row.geometryId) || (row.collectionId && !collectionIds.has(row.collectionId)))) throw new Error("קובץ הגיבוי פגום: הסבר מפנה לציור או לאוסף חסר.");
   if (personalNotes.some((row) => !explanationIds.has(row.explanationId))) throw new Error("קובץ הגיבוי פגום: הערה מפנה להסבר חסר.");
+  const multiIds = new Set(explanations.filter((row) => row.kind === "multi").map((row) => row.id));
+  if (explanations.some((row) => {
+    const partIds = (row.parts ?? []).map((part) => part.explanationId);
+    return new Set(partIds).size !== partIds.length || partIds.some((id) => id === row.id || !explanationIds.has(id) || multiIds.has(id));
+  })) throw new Error("קובץ הגיבוי פגום: כרטיס מרובה ציורים מפנה לכרטיס חסר, לעצמו או לכרטיס מרובה ציורים אחר.");
   if (links.some((row) => !explanationIds.has(row.fromExplanationId) || !explanationIds.has(row.toExplanationId) || row.fromExplanationId === row.toExplanationId || !row.condition.trim())) throw new Error("קובץ הגיבוי פגום: קישור מפנה להסבר חסר, לעצמו או ללא תנאי.");
   if (drafts.some((row) => (row.explanationId && !explanationIds.has(row.explanationId)) || (row.baseGeometryId && !geometryIds.has(row.baseGeometryId)))) throw new Error("קובץ הגיבוי פגום: הטיוטה מפנה לנתון חסר.");
   unique(links, "קישורים");

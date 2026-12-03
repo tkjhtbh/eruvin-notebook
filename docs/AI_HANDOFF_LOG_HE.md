@@ -159,3 +159,10 @@
 - 2026-12-03 — Claude: נכתב תכנון להערה 9 (כרטיס עם כמה ציורים) ב-`docs/MULTI_DRAWING_CARDS_PLAN_HE.md`. עדיין לא נכתב קוד; 4 החלטות פתוחות ממתינות למשתמש (סעיף 7).
 - 2026-12-03 — Claude: המשתמש ענה על 4 ההחלטות (D-094). התכנון עודכן למודל „משפחה ובנות”. השלב הבא: שלב 1, מודל ואחסון.
 - 2026-12-03 — המשתמש: אין להשתמש במילה „משפחה” בממשק. הוראה זו נוספה בסעיף 0 של התכנון. שלב 1 והלאה עוברים לסשן בענן.
+
+# 2026-12-03 — Claude (סשן ענן): כרטיס מרובה ציורים, שלב 1 — מודל ואחסון (D-095)
+- ענף: `claude/multi-drawing-cards` (נוצר מ-`experiment/text-diagram-import`). אין מיזוג לענף הראשי; הסשן המקומי ימזג.
+- חדש: `src/domain/multiDrawing.ts` (פיצול לוח לציורים, הצבה, התאמה לפי משבצות משותפות, הזזה בחפיפה, תכנון מיזוג) ובדיקותיו; `src/storage/multiCards.test.ts`.
+- שונה: `model.ts` (`kind`, `parts`, `DiagramPart`), `libraryStorage.ts`, `draftStorage.ts` (DB 7), `backupStorage.ts` (schema 3), `localFolderData.ts` (תיעוד), `countOverride.test.ts` (schema 3 כבר אינו „לא מוכר”), `backupStorage.test.ts`, `package.json` (`fake-indexeddb` לבדיקות).
+- נבדק: `npx tsc -b` נקי; `npx vitest run` 180/180; `npx vite build` עבר; `git diff --check` נקי. הבדיקות כוללות שדרוג DB 6→7, שמירה חוזרת, עריכת חלק לבד, מיזוג, ניתוק, פירוק, מחיקה, גיבוי schema 3 וטעינת schema 1/2.
+- לא נבדק: בדפדפן (אין עדיין ממשק לשלב הזה).

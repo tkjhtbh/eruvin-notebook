@@ -71,9 +71,25 @@ export interface DiagramGeometry {
   createdAt: string;
 }
 
+/** One drawing of a multi-drawing card: an ordinary card and its place on the shared board (D-095). */
+export interface DiagramPart {
+  explanationId: string;
+  /** Board position of the part geometry's origin (its normalized 0,0). */
+  x: number;
+  y: number;
+}
+
 export interface DiagramExplanation {
   id: string;
+  /**
+   * For a multi-drawing card: the combined drawing of all its parts, kept up to
+   * date for previews, export, duplicate checks and older app versions.
+   */
   geometryId: string;
+  /** "multi" = a card that holds several drawings (backup schema 3). Absent = an ordinary card. */
+  kind?: "card" | "multi";
+  /** Only on a multi-drawing card: its drawings, each an ordinary card. */
+  parts?: DiagramPart[];
   title: string;
   source: string;
   sourceReference?: DiagramSourceReference;
@@ -123,6 +139,10 @@ export interface DiagramTag {
   createdAt: string;
 }
 
+/**
+ * Legacy "linked drawings" (D-030), removed from the app by D-094. Old data is
+ * still read and written in backups so nothing the user wrote is lost silently.
+ */
 export interface DiagramLink {
   id: string;
   fromExplanationId: string;

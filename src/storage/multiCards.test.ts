@@ -1,0 +1,173 @@
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it } from "vitest";
+import { fullCell, type CellRecord, type LibraryBackup } from "../domain/model";
+import { splitBoardIntoDrawings } from "../domain/multiDrawing";
+import { createNotebookBackup, importNotebookBackup, validateNotebookBackup } from "./backupStorage";
+import { DATABASE_VERSION, openNotebookDatabase } from "./draftStorage";
+import { deleteExplanation, detachPart, dissolveMultiCard, loadLibrary, mergeIntoMultiCard, saveExplanation, saveMultiCard, type ExplanationInput, type MultiPartInput } from "./libraryStorage";
+
+const input = (title: string): ExplanationInput => ({ title, source: "עירובין ב", tags: [], content: `הסבר ${title}`, personalNote: "" });
+const row = (y: number, from: number, to: number): CellRecord[] => Array.from({ length: to - from + 1 }, (_, index) => fullCell(from + index, y, "built"));
+
+function boardParts(cells: CellRecord[], ids: Array<string | undefined> = []): MultiPartInput[] {
+  return splitBoardIntoDrawings({ cells, overlayCells: [], annotations: [] }).map((drawing, index) => ({
+    explanationId: ids[index], layers: drawing, origin: drawing.origin,
+  }));
+}
+
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+  (window as unknown as { indexedDB: IDBFactory }).indexedDB = globalThis.indexedDB;
+});
+
+describe("database version", () => {
+  it("opens as version 7 and upgrades a version 6 database without losing cards", async () => {
+    const old = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open("eruvin-notebook", 6);
+      request.onupgradeneeded = () => {
+        for (const name of ["drafts", "geometries", "explanations", "personalNotes", "collections", "customTags", "links", "feedbackNotes"]) request.result.createObjectStore(name, { keyPath: "id" });
+        request.transaction!.objectStore("geometries").put({ id: "g", geometryVersion: 1, fingerprint: "f", cells: [fullCell(0, 0, "built")], createdAt: "" });
+        request.transaction!.objectStore("explanations").put({ id: "e", geometryId: "g", title: "ישן", source: "", tags: [], content: "", visibility: "private", createdAt: "", updatedAt: "" });
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    old.close();
+    expect(DATABASE_VERSION).toBe(7);
+    const database = await openNotebookDatabase();
+    expect(database.version).toBe(7);
+    database.close();
+    const library = await loadLibrary();
+    expect(library.explanations.map((item) => item.title)).toEqual(["ישן"]);
+    expect(library.explanations[0]!.kind).toBeUndefined();
+  });
+});
+
+describe("saving a board as a multi-drawing card", () => {
+  it("creates one card per drawing plus the multi-drawing card, with automatic names", async () => {
+    const cells = [...row(0, 0, 2), ...row(5, 0, 1)];
+    const parts = boardParts(cells);
+    parts[1]!.title = "המבוי";
+    const saved = await saveMultiCard(input("חצר ומבוי"), parts);
+    const library = await loadLibrary();
+    expect(library.explanations).toHaveLength(3);
+    expect(saved.container.kind).toBe("multi");
+    expect(saved.container.parts?.map((part) => [part.x, part.y])).toEqual([[0, 0], [0, 5]]);
+    expect(saved.parts.map((part) => part.title)).toEqual(["חצר ומבוי — ציור 1", "המבוי"]);
+    expect(saved.parts[0]!.source).toBe("עירובין ב");
+    expect(library.geometries.find((item) => item.id === saved.container.geometryId)?.cells).toHaveLength(5);
+  });
+
+  it("updates the same part cards when the board is saved again, and keeps removed drawings in the library", async () => {
+    const first = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 2), ...row(5, 0, 1)]));
+    const [a, b] = first.parts;
+    // The first drawing grows by one cell; the second is erased from the board.
+    const again = await saveMultiCard(input("כרטיס"), boardParts(row(0, 0, 3), [a!.id]), first.container.id);
+    expect(again.parts.map((part) => part.id)).toEqual([a!.id]);
+    const library = await loadLibrary();
+    expect(library.explanations.find((item) => item.id === a!.id)?.geometryId).not.toBe(a!.geometryId);
+    expect(library.explanations.some((item) => item.id === b!.id)).toBe(true);
+    expect(library.explanations.find((item) => item.id === first.container.id)?.parts).toHaveLength(1);
+    // The old combined drawing and the old drawing of "a" are not left behind.
+    expect(library.geometries.some((item) => item.id === first.container.geometryId)).toBe(false);
+    expect(library.geometries.some((item) => item.id === a!.geometryId)).toBe(false);
+  });
+
+  it("brings the multi-drawing card up to date when a part is edited alone, moving it aside if it touches another part", async () => {
+    const first = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 2), ...row(0, 5, 6)]));
+    const right = first.parts.find((part) => first.container.parts!.find((item) => item.explanationId === part.id)!.x === 5)!;
+    const left = first.parts.find((part) => part.id !== right.id)!;
+    // Edited alone, the left drawing grows to 5 cells: placed back it would touch the right drawing.
+    const result = await saveExplanation(row(0, 0, 4), { ...input(left.title) }, left.id);
+    expect(result.kind).toBe("saved");
+    if (result.kind !== "saved") return;
+    expect(result.movedInContainers?.map((item) => item.containerId)).toEqual([first.container.id]);
+    const library = await loadLibrary();
+    const container = library.explanations.find((item) => item.id === first.container.id)!;
+    const combined = library.geometries.find((item) => item.id === container.geometryId)!;
+    expect(combined.cells).toHaveLength(7);
+    expect(splitBoardIntoDrawings({ cells: combined.cells, overlayCells: [], annotations: [] })).toHaveLength(2);
+  });
+
+  it("refuses to overwrite a multi-drawing card as an ordinary card", async () => {
+    const first = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 1), ...row(4, 0, 1)]));
+    await expect(saveExplanation(row(0, 0, 1), input("כרטיס"), first.container.id)).rejects.toThrow("כרטיס מרובה ציורים");
+  });
+});
+
+describe("merge, detach, dissolve and delete", () => {
+  async function twoCards() {
+    const a = await saveExplanation(row(0, 0, 2), input("א"));
+    const b = await saveExplanation(row(0, 0, 0), input("ב"));
+    if (a.kind !== "saved" || b.kind !== "saved") throw new Error("setup failed");
+    return [a.explanation, b.explanation] as const;
+  }
+
+  it("merges cards into a new multi-drawing card without copying them", async () => {
+    const [a, b] = await twoCards();
+    const merged = await mergeIntoMultiCard([a.id, b.id], { title: "יחד" });
+    const library = await loadLibrary();
+    expect(library.explanations).toHaveLength(3);
+    expect(merged.parts?.map((part) => part.explanationId)).toEqual([a.id, b.id]);
+    const combined = library.geometries.find((item) => item.id === merged.geometryId)!;
+    expect(splitBoardIntoDrawings({ cells: combined.cells, overlayCells: [], annotations: [] })).toHaveLength(2);
+    await expect(mergeIntoMultiCard([a.id], { title: "לבד" })).rejects.toThrow("לפחות שני");
+  });
+
+  it("detaches a part, and a card left with no parts becomes an ordinary card", async () => {
+    const [a, b] = await twoCards();
+    const merged = await mergeIntoMultiCard([a.id, b.id], { title: "יחד" });
+    await detachPart(merged.id, a.id);
+    let container = (await loadLibrary()).explanations.find((item) => item.id === merged.id)!;
+    expect(container.parts?.map((part) => part.explanationId)).toEqual([b.id]);
+    expect((await loadLibrary()).geometries.find((item) => item.id === container.geometryId)?.cells).toHaveLength(1);
+    await detachPart(merged.id, b.id);
+    container = (await loadLibrary()).explanations.find((item) => item.id === merged.id)!;
+    expect(container.kind).toBeUndefined();
+    expect(container.parts).toBeUndefined();
+    expect((await loadLibrary()).explanations).toHaveLength(3);
+  });
+
+  it("dissolving deletes only the multi-drawing card", async () => {
+    const [a, b] = await twoCards();
+    const merged = await mergeIntoMultiCard([a.id, b.id], { title: "יחד" });
+    await dissolveMultiCard(merged.id);
+    const library = await loadLibrary();
+    expect(library.explanations.map((item) => item.title).sort()).toEqual(["א", "ב"]);
+    expect(library.geometries.some((item) => item.id === merged.geometryId)).toBe(false);
+  });
+
+  it("deleting a part card removes it from every multi-drawing card", async () => {
+    const [a, b] = await twoCards();
+    const merged = await mergeIntoMultiCard([a.id, b.id], { title: "יחד" });
+    await deleteExplanation(a.id);
+    const container = (await loadLibrary()).explanations.find((item) => item.id === merged.id)!;
+    expect(container.parts?.map((part) => part.explanationId)).toEqual([b.id]);
+  });
+});
+
+describe("backup round trip", () => {
+  it("exports schema 3 with the parts and restores them into an empty notebook", async () => {
+    const saved = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 1), ...row(3, 0, 1)]));
+    const backup = await createNotebookBackup([], {});
+    expect(backup.schemaVersion).toBe(3);
+    const json = JSON.parse(JSON.stringify(backup)) as LibraryBackup;
+    globalThis.indexedDB = new IDBFactory();
+    (window as unknown as { indexedDB: IDBFactory }).indexedDB = globalThis.indexedDB;
+    await importNotebookBackup(json);
+    const container = (await loadLibrary()).explanations.find((item) => item.id === saved.container.id)!;
+    expect(container.kind).toBe("multi");
+    expect(container.parts).toEqual(saved.container.parts);
+  });
+
+  it("rejects a multi-drawing card that points at a missing card or at itself", async () => {
+    const saved = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 1), ...row(3, 0, 1)]));
+    const backup = JSON.parse(JSON.stringify(await createNotebookBackup([], {}))) as LibraryBackup;
+    const container = backup.explanations.find((item) => item.id === saved.container.id)!;
+    container.parts![0]!.explanationId = "missing";
+    expect(() => validateNotebookBackup(backup)).toThrow("כרטיס מרובה ציורים");
+    container.parts![0]!.explanationId = container.id;
+    expect(() => validateNotebookBackup(backup)).toThrow("כרטיס מרובה ציורים");
+  });
+});

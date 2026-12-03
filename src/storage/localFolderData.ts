@@ -1,5 +1,13 @@
 import type { LibraryBackup } from "../domain/model";
 
+/**
+ * The data-folder file (eruvin-notebook-data.json) is a full notebook backup in
+ * the same format as a manual backup, so it follows `BACKUP_SCHEMA_VERSION`
+ * (3 since D-095: multi-drawing cards). Files written as schema 1 or 2 load
+ * unchanged and are rewritten as schema 3 on the next save. A file this app
+ * cannot read is never overwritten: loading it fails first and the folder sync
+ * stays off.
+ */
 export interface LocalDataFolder { dataDirectory: string; fileName: string }
 export interface SharedFolderBackup { exists: boolean; revision: string | null; backup: LibraryBackup | null }
 

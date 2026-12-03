@@ -3,7 +3,13 @@ import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { markNotebookChanged } from "./backupReminder";
 
 const DATABASE_NAME = "eruvin-notebook";
-export const DATABASE_VERSION = 6;
+/**
+ * 7 (D-095): cards may be multi-drawing cards (`kind: "multi"`, `parts`). The
+ * fields are optional on the existing "explanations" store, so the upgrade
+ * creates nothing new; the bump stops an older app from opening data it would
+ * not understand. The "links" store stays only so old backups keep their data.
+ */
+export const DATABASE_VERSION = 7;
 const DRAFTS_STORE = "drafts";
 const FEEDBACK_STORE = "feedbackNotes";
 const ACTIVE_DRAFT_ID = "active-board";

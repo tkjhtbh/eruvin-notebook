@@ -66,4 +66,24 @@ describe("notebook backup validation", () => {
     backup.geometries[0].cells[0].regions[0].xStart.d = 0;
     expect(() => validateNotebookBackup(backup)).toThrow("קובץ הגיבוי פגום: ציורים");
   });
+
+  it("still loads schema 1 and 2 files (no multi-drawing fields) and rejects unknown newer files", () => {
+    for (const schemaVersion of [1, 2]) {
+      const parsed = validateNotebookBackup({ ...validBackup(), schemaVersion });
+      expect(parsed.schemaVersion).toBe(3);
+      expect(parsed.explanations.every((item) => item.kind === undefined && item.parts === undefined)).toBe(true);
+      expect(parsed.links).toHaveLength(1);
+    }
+    expect(() => validateNotebookBackup({ ...validBackup(), schemaVersion: 4 })).toThrow("גרסתו אינה נתמכת");
+  });
+
+  it("accepts a multi-drawing card and rejects parts on an ordinary card", () => {
+    const backup = validBackup();
+    backup.schemaVersion = 3;
+    backup.explanations.push({ ...backup.explanations[1]!, id: "multi-1", kind: "multi", parts: [{ explanationId: "explanation-1", x: 0, y: 0 }, { explanationId: "explanation-2", x: -5, y: 0 }] });
+    expect(validateNotebookBackup(backup).explanations[2]!.parts).toHaveLength(2);
+    const broken = validBackup();
+    broken.explanations[0]!.parts = [{ explanationId: "explanation-2", x: 0, y: 0 }];
+    expect(() => validateNotebookBackup(broken)).toThrow("קובץ הגיבוי פגום: הסברים");
+  });
 });
