@@ -26,9 +26,11 @@ export interface StoredDraft {
   baseGeometryId?: string;
   title?: string;
   explanation?: string;
+  /** How the board saves to the library (D-096). Absent = automatic. */
+  saveMode?: "multi" | "single";
 }
 
-export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[] }
+export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[]; saveMode?: "multi" | "single" }
 
 function legacySource(value: unknown): string {
   if (typeof value === "string") return value;

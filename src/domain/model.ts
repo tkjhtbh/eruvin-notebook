@@ -176,6 +176,8 @@ export interface DiagramDraft {
   overlayCells?: OverlayCell[];
   annotations?: CanvasText[];
   updatedAt: string;
+  /** How the board saves to the library (schema 3, D-096). Absent = automatic. */
+  saveMode?: "multi" | "single";
 }
 
 export interface LibraryBackup {

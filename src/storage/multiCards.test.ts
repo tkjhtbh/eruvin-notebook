@@ -5,6 +5,7 @@ import { fullCell, type CellRecord, type LibraryBackup } from "../domain/model";
 import { splitBoardIntoDrawings } from "../domain/multiDrawing";
 import { createNotebookBackup, importNotebookBackup, validateNotebookBackup } from "./backupStorage";
 import { DATABASE_VERSION, openNotebookDatabase } from "./draftStorage";
+import { describeBoardDrawings, saveBoard } from "./boardSave";
 import { deleteExplanation, detachPart, dissolveMultiCard, loadLibrary, mergeIntoMultiCard, saveExplanation, saveMultiCard, type ExplanationInput, type MultiPartInput } from "./libraryStorage";
 
 const input = (title: string): ExplanationInput => ({ title, source: "עירובין ב", tags: [], content: `הסבר ${title}`, personalNote: "" });
@@ -169,5 +170,51 @@ describe("backup round trip", () => {
     expect(() => validateNotebookBackup(backup)).toThrow("כרטיס מרובה ציורים");
     container.parts![0]!.explanationId = container.id;
     expect(() => validateNotebookBackup(backup)).toThrow("כרטיס מרובה ציורים");
+  });
+});
+
+describe("saving the board (D-096)", () => {
+  const layers = (cells: CellRecord[]) => ({ cells, overlayCells: [], annotations: [] });
+
+  it("saves a board with two drawings as a multi-drawing card by default", async () => {
+    const result = await saveBoard({ layers: layers([...row(0, 0, 2), ...row(4, 0, 0)]), input: input("לוח") });
+    expect(result.kind === "saved" && result.mode).toBe("multi");
+    expect((await loadLibrary()).explanations).toHaveLength(3);
+  });
+
+  it("keeps today's behaviour with the switch „כרטיס אחד לכל הלוח”", async () => {
+    const result = await saveBoard({ layers: layers([...row(0, 0, 2), ...row(4, 0, 0)]), input: input("לוח"), mode: "single" });
+    expect(result.kind === "saved" && result.mode).toBe("single");
+    const library = await loadLibrary();
+    expect(library.explanations).toHaveLength(1);
+    expect(library.explanations[0]!.kind).toBeUndefined();
+  });
+
+  it("saves one drawing as an ordinary card", async () => {
+    const result = await saveBoard({ layers: layers(row(0, 0, 2)), input: input("לוח") });
+    expect(result.kind === "saved" && result.mode).toBe("single");
+  });
+
+  it("names drawings from the save window, reuses parts on the next save and adds new drawings as new parts", async () => {
+    const first = await saveBoard({ layers: layers([...row(0, 0, 2), ...row(4, 0, 0)]), input: input("לוח"), partDetails: [{ title: "עליון", content: "א" }, { title: "", content: "" }] });
+    if (first.kind !== "saved") throw new Error("not saved");
+    let library = await loadLibrary();
+    const board = [...row(0, 0, 2), ...row(4, 0, 0), ...row(8, 3, 5)];
+    const described = describeBoardDrawings(layers(board), first.explanation.id, library);
+    expect(described.map((item) => item.title)).toEqual(["עליון", "לוח — ציור 2", ""]);
+    const second = await saveBoard({ layers: layers(board), input: input("לוח"), explanationId: first.explanation.id, baseGeometryId: first.geometry.id });
+    expect(second.kind === "saved" && second.partCount).toBe(3);
+    library = await loadLibrary();
+    expect(library.explanations).toHaveLength(4);
+    expect(library.explanations.find((item) => item.id === first.explanation.id)?.parts).toHaveLength(3);
+  });
+
+  it("turns a multi-drawing card into one ordinary card on request; its drawings stay in the library", async () => {
+    const first = await saveBoard({ layers: layers([...row(0, 0, 2), ...row(4, 0, 0)]), input: input("לוח") });
+    if (first.kind !== "saved") throw new Error("not saved");
+    await saveBoard({ layers: layers([...row(0, 0, 2), ...row(4, 0, 0)]), input: input("לוח"), explanationId: first.explanation.id, baseGeometryId: first.geometry.id, mode: "single" });
+    const library = await loadLibrary();
+    expect(library.explanations).toHaveLength(3);
+    expect(library.explanations.find((item) => item.id === first.explanation.id)?.kind).toBeUndefined();
   });
 });

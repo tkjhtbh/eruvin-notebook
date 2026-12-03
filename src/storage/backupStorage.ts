@@ -35,7 +35,7 @@ function transactionResult(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-export async function createNotebookBackup(cells: CellRecord[], context: { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[] }): Promise<LibraryBackup> {
+export async function createNotebookBackup(cells: CellRecord[], context: { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[]; saveMode?: "multi" | "single" }): Promise<LibraryBackup> {
   const database = await openNotebookDatabase();
   try {
     const transaction = database.transaction(STORE_NAMES, "readonly");
@@ -119,7 +119,7 @@ export function validateNotebookBackup(value: unknown): LibraryBackup {
   const customTags = requireRows(value.customTags, "תגיות אישיות", (row): row is DiagramTag => isObject(row) && isString(row.id) && isString(row.title) && isString(row.createdAt));
   const personalNotes = requireRows(value.personalNotes, "הערות אישיות", (row): row is PersonalNote => isObject(row) && isString(row.id) && isString(row.explanationId) && isString(row.content) && isString(row.createdAt) && isString(row.updatedAt));
   const links = requireRows(value.links, "קישורים", (row): row is DiagramLink => isObject(row) && isString(row.id) && isString(row.fromExplanationId) && isString(row.toExplanationId) && isString(row.condition) && isString(row.createdAt));
-  const drafts = requireRows(value.drafts ?? [], "טיוטות", (row): row is DiagramDraft => isObject(row) && isString(row.id) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && isString(row.updatedAt) && (row.explanationId === undefined || isString(row.explanationId)) && (row.baseGeometryId === undefined || isString(row.baseGeometryId)) && (row.title === undefined || isString(row.title)) && (row.explanation === undefined || isString(row.explanation)) && validExtras(row, typeIds));
+  const drafts = requireRows(value.drafts ?? [], "טיוטות", (row): row is DiagramDraft => isObject(row) && isString(row.id) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && isString(row.updatedAt) && (row.explanationId === undefined || isString(row.explanationId)) && (row.baseGeometryId === undefined || isString(row.baseGeometryId)) && (row.title === undefined || isString(row.title)) && (row.explanation === undefined || isString(row.explanation)) && (row.saveMode === undefined || row.saveMode === "multi" || row.saveMode === "single") && validExtras(row, typeIds));
   const unique = <T extends { id: string }>(rows: T[], label: string) => {
     if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error(`קובץ הגיבוי פגום: מזהים כפולים ב${label}.`);
   };
@@ -162,7 +162,7 @@ export async function importNotebookBackup(input: unknown): Promise<LibraryBacku
     for (const row of backup.customTags) transaction.objectStore("customTags").put(row);
     for (const row of backup.personalNotes) transaction.objectStore("personalNotes").put(row);
     for (const row of backup.links) transaction.objectStore("links").put(row);
-    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations } satisfies StoredDraft);
+    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations, ...(row.saveMode ? { saveMode: row.saveMode } : {}) } satisfies StoredDraft);
     await transactionResult(transaction);
     return backup;
   } finally { database.close(); }
@@ -181,7 +181,7 @@ export async function replaceNotebookWithBackup(input: unknown): Promise<Library
     for (const row of backup.customTags) transaction.objectStore("customTags").put(row);
     for (const row of backup.personalNotes) transaction.objectStore("personalNotes").put(row);
     for (const row of backup.links) transaction.objectStore("links").put(row);
-    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations } satisfies StoredDraft);
+    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations, ...(row.saveMode ? { saveMode: row.saveMode } : {}) } satisfies StoredDraft);
     await transactionResult(transaction);
     markNotebookChanged();
     return backup;

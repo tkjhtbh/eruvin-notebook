@@ -372,6 +372,16 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .form-wide { grid-column: 1 / -1; }
 .tag-picker { min-width: 0; margin: 0; padding: 11px; border: 1px solid #e2e7eb; border-radius: var(--radius); }
 .tag-picker legend { padding: 0 5px; color: #556573; font-size: 0.75rem; }
+/* Multi-drawing cards (D-096): the drawings on the board in the save window. */
+.board-drawings-field { min-width: 0; margin: 0; padding: 11px; border: 1px solid #e2e7eb; border-radius: var(--radius); }
+.board-drawings-field legend { padding: 0 5px; color: #556573; font-size: 0.75rem; }
+.board-save-switch { display: flex !important; flex-direction: row; align-items: center; gap: 8px; font-weight: 600; }
+.board-save-switch input { width: auto; min-height: 0; margin: 0; }
+.board-drawings-list { display: grid; gap: 10px; max-height: 320px; margin: 8px 0 0; padding: 0; overflow-y: auto; list-style: none; }
+.board-drawings-list li { display: grid; grid-template-columns: 96px 1fr; gap: 10px; align-items: start; }
+.board-drawings-list .diagram-preview { width: 96px; height: 66px; }
+.board-drawings-list li > div { display: grid; gap: 6px; }
+.board-drawing-new { justify-self: start; padding: 1px 8px; border-radius: 999px; background: #e8f0f6; color: var(--accent); font-size: 0.75rem; }
 .tag-options { display: flex; flex-wrap: wrap; gap: 7px; }
 .explanation-dialog .tag-option { display: inline-flex; align-items: center; gap: 6px; padding: 5px 8px; border: 1px solid #e2e7eb; border-radius: var(--radius); background: #f9fbfc; }
 .explanation-dialog .tag-option input { width: auto; margin: 0; accent-color: #315b78; }

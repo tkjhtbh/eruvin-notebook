@@ -668,3 +668,18 @@ export async function dissolveMultiCard(containerId: string): Promise<void> {
   if (!isMultiCard(container)) throw new Error("הכרטיס אינו כרטיס מרובה ציורים.");
   await deleteExplanation(containerId);
 }
+
+/** Turns a multi-drawing card into an ordinary card (keeps its combined drawing and texts; its parts stay in the library). */
+export async function makeOrdinaryCard(containerId: string): Promise<void> {
+  const database = await openNotebookDatabase();
+  try {
+    const transaction = database.transaction(EXPLANATIONS, "readwrite");
+    const store = transaction.objectStore(EXPLANATIONS);
+    const container = await requestResult(store.get(containerId) as IDBRequest<DiagramExplanation | undefined>);
+    if (container && isMultiCard(container)) {
+      const { kind: _kind, parts: _parts, ...ordinary } = container;
+      store.put({ ...ordinary, updatedAt: new Date().toISOString() });
+    }
+    await transactionResult(transaction);
+  } finally { database.close(); }
+}

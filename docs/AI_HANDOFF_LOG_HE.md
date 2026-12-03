@@ -166,3 +166,10 @@
 - שונה: `model.ts` (`kind`, `parts`, `DiagramPart`), `libraryStorage.ts`, `draftStorage.ts` (DB 7), `backupStorage.ts` (schema 3), `localFolderData.ts` (תיעוד), `countOverride.test.ts` (schema 3 כבר אינו „לא מוכר”), `backupStorage.test.ts`, `package.json` (`fake-indexeddb` לבדיקות).
 - נבדק: `npx tsc -b` נקי; `npx vitest run` 180/180; `npx vite build` עבר; `git diff --check` נקי. הבדיקות כוללות שדרוג DB 6→7, שמירה חוזרת, עריכת חלק לבד, מיזוג, ניתוק, פירוק, מחיקה, גיבוי schema 3 וטעינת schema 1/2.
 - לא נבדק: בדפדפן (אין עדיין ממשק לשלב הזה).
+
+# 2026-12-03 — Claude (סשן ענן): שלב 2 — שמירה מהלוח (D-096)
+- חדש: `src/storage/boardSave.ts` (`saveBoard`, `describeBoardDrawings`, `effectiveSaveMode`). השמירה הידנית והשמירה האוטומטית ב-`App.tsx` עוברות דרכו.
+- שונה: `ExplanationDialog.tsx` (רשימת הציורים והמתג), `App.tsx` (`saveToLibrary`, `autoSaveNamedDrawing`, `openMultiCard`), `draftStorage.ts`/`model.ts`/`backupStorage.ts` (`saveMode` בטיוטה), `styles.css`.
+- נבדק: tsc נקי; 185/185 בדיקות (5 חדשות לשמירת הלוח); build עבר; `git diff --check` נקי.
+- נבדק בדפדפן (Playwright, שרת בדיקה 5176 עם תיקיית נתונים זמנית, לא נתוני המשתמש): לוח עם קיר של 3 משבצות ומשבצת נפרדת → החלון הציג „כרטיס מרובה ציורים חדש” ו„הציורים שעל הלוח (2)” עם תמונות. אחרי שמירה הספריה הציגה 3 כרטיסים: הכרטיס הכולל, „הקיר” ו„חצר ומבוי — ציור 2”.
+- לא נבדק בדפדפן: שמירה חוזרת של כרטיס קיים ומתג „כרטיס אחד לכל הלוח” (נבדקו בבדיקות אוטומטיות בלבד).
