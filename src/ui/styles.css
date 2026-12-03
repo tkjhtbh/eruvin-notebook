@@ -630,8 +630,8 @@ button.part-badge:hover { background: #dde9f2; }
 .multi-part-open small { color: #5f6f7c; }
 .merge-list { margin: 0; padding-inline-start: 20px; }
 
-/* Note 1: the south label sits above the bottom summary strip and stands out. */
-.compass-south { bottom: 44px; padding: 3px 9px; border: 1px solid #c6d3dc; background: #fff; color: #243b4b; font-weight: 700; font-size: .78rem; }
+/* South label: same look as the other compass labels, raised slightly (D-109). */
+.compass-south { bottom: 16px; }
 /* Note 7: Word-like quick access (save, undo, redo) beside the tabs. */
 .ribbon-tabs .quick-access { display: flex; align-items: center; gap: 2px; margin-inline-end: 8px; padding-inline-end: 10px; border-inline-end: 1px solid #d9e0e5; }
 .ribbon-tabs .quick-access .toolbar-icon-button { width: 30px; min-width: 30px; height: 30px; flex-basis: 30px; padding: 0; }
@@ -675,3 +675,10 @@ button.part-badge:hover { background: #dde9f2; }
 .free-width-button i { display: block; width: 22px; border-radius: 4px; background: #263544; }
 .free-width-button:hover { background: #f3f6f8; border-color: #e4e8eb; }
 .free-width-button.selected { background: #e3f0f8; border-color: #9cc3dd; color: #1d4e6f; }
+
+/* Board fills the space the ribbon leaves (D-109). The ribbon keeps its height; the board takes the rest. */
+.workbench { height: calc(100vh - 74px); min-height: 0; }
+.workbench > .canvas-viewport { flex: 1 1 0; height: auto; min-height: 320px; max-height: none; margin: 0 12px 12px; }
+/* Legend: symmetric 4 x 2 grid with equal columns (D-109). */
+.ribbon-actions .legend { display: grid; grid-template-columns: repeat(5, 108px); grid-auto-flow: row; justify-content: center; align-items: center; gap: 4px 14px; font-size: .66rem; }
+.ribbon-actions .legend span { white-space: nowrap; }
