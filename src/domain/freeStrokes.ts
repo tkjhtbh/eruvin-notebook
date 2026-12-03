@@ -23,7 +23,7 @@ export interface FreeStroke {
 }
 
 export const FREE_STROKE_COLORS = ["#263544", "#c62828", "#1565c0", "#2e7d32", "#f9a825"] as const;
-export const FREE_STROKE_WIDTHS = [2, 4, 8] as const;
+export const FREE_STROKE_WIDTHS = [1, 2, 4, 8, 14] as const;
 export const FREE_STROKE_KINDS: readonly FreeStrokeKind[] = ["pen", "marker"];
 /** Limits shared by drawing and import: a backup the app writes must always be restorable. */
 export const FREE_STROKE_MAX_POINTS = 20000;

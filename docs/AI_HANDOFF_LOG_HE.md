@@ -248,3 +248,9 @@
 - שונה: `App.tsx` (כרטיסייה "ציור חופשי", `freeShape`, שמירה אוטומטית עם קווים), `libraryStorage.ts` (איחוד קווים בגאומטריה המשותפת), `DiagramPreview.tsx` (ציור הקווים בתצוגה), `styles.css` (`.free-shape-button`).
 - נבדק: typecheck נקי; 200/200; בדפדפן: כרטיסייה, קו ישר, שמירה ותצוגה.
 - פתוח: תיבת הייצוא עם קווים; עריכה של קו ישר שכבר נשמר; מובייל.
+
+# 2026-12-03 — Claude (מקומי): עיצוב כרטיסיית ציור חופשי (D-106)
+- ענף: `claude/free-drawing`. לא נדחף.
+- שונה: `App.tsx` (קבוצות הכרטיסייה, `FreeOptionIcon`, `snapStraightEnd`), `freeStrokes.ts` (חמישה עוביים), `styles.css` (סגנון `.free-option`, `.free-width-button`).
+- נבדק: typecheck נקי; 200/200; בדפדפן: עיצוב הכרטיסייה.
+- פתוח: Shift בגרירה לא נבדק בדפדפן; מסך רחב לא נבדק.

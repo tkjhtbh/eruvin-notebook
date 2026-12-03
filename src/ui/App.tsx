@@ -1238,7 +1238,7 @@ export function App() {
       const world = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
       if (drag.kind === "stroke") {
         if (drag.stroke.points.length >= FREE_STROKE_MAX_POINTS) return;
-        const stroke = { ...drag.stroke, points: freeShape === "straight" ? [drag.stroke.points[0], world] : [...drag.stroke.points, world] };
+        const stroke = { ...drag.stroke, points: freeShape === "straight" ? [drag.stroke.points[0], snapStraightEnd(drag.stroke.points[0], world, event.shiftKey)] : [...drag.stroke.points, world] };
         dragRef.current = { kind: "stroke", stroke };
         setLiveStroke(stroke);
       } else {
@@ -2009,20 +2009,23 @@ export function App() {
 
             </>}
             {activeRibbonTab === "free" && <>
-              <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="pen" label="ציור חופשי — עט או טוש מעל הלוח, לא קשור למשבצות" aria-pressed={tool === "free"} className={tool === "free" ? "selected" : ""} onClick={() => { setTool("free"); setSelectedArea(undefined); setStatus(freeShape === "straight" ? "קו ישר: גררו מנקודת ההתחלה לנקודת הסיום." : "ציור חופשי: גררו על הלוח כדי לצייר."); }} />
-                <button type="button" className={`free-shape-button${freeShape === "freehand" ? " selected" : ""}`} aria-pressed={freeShape === "freehand"} onClick={() => { setFreeShape("freehand"); setTool("free"); setSelectedArea(undefined); setStatus("ציור חופשי: גררו על הלוח כדי לצייר."); }}>חופשי</button>
-                <button type="button" className={`free-shape-button${freeShape === "straight" ? " selected" : ""}`} aria-pressed={freeShape === "straight"} onClick={() => { setFreeShape("straight"); setTool("free"); setSelectedArea(undefined); setStatus("קו ישר: גררו מנקודת ההתחלה לנקודת הסיום."); }}>ישר</button>
-              </div><span className="ribbon-group-title">כלי</span></div>
-              <div className="ribbon-group free-style-group"><div className="ribbon-group-actions">
-                <>
-                  <ToolbarIconButton icon="pen" label="עט — קו דק ומלא" aria-pressed={freeStyle.kind === "pen"} className={freeStyle.kind === "pen" ? "selected" : ""} onClick={() => restyleSelected({ kind: "pen" })} />
-                  <ToolbarIconButton icon="marker" label="טוש — קו שקוף למחצה" aria-pressed={freeStyle.kind === "marker"} className={freeStyle.kind === "marker" ? "selected" : ""} onClick={() => restyleSelected({ kind: "marker" })} />
-                  {FREE_STROKE_COLORS.map((color) => <button key={color} type="button" className={`free-color-swatch${freeStyle.color === color ? " selected" : ""}`} style={{ background: color }} aria-label={`צבע ${color}`} aria-pressed={freeStyle.color === color} onClick={() => restyleSelected({ color })} />)}
-                  {FREE_STROKE_WIDTHS.map((width) => <button key={width} type="button" className={`free-width-button${freeStyle.width === width ? " selected" : ""}`} aria-label={`עובי ${width} פיקסלים`} aria-pressed={freeStyle.width === width} onClick={() => restyleSelected({ width })}><i style={{ height: width }} /></button>)}
-                </>
-                {selectedStrokeId && <ToolbarIconButton icon="clear" label="מחק את הציור החופשי הנבחר" className="danger-icon" onClick={() => { const id = selectedStrokeId; changeStrokes("ציור חופשי", (current) => current.filter((item) => item.id !== id)); setSelectedStrokeId(undefined); }} />}
-              </div><span className="ribbon-group-title">סגנון</span></div>
+              <div className="ribbon-group free-group"><div className="ribbon-group-actions">
+                <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "freehand"} onClick={() => { setFreeShape("freehand"); setTool("free"); setSelectedArea(undefined); setStatus("ציור חופשי: גררו על הלוח כדי לצייר."); }}><FreeOptionIcon name="freehand" /><span>חופשי</span></button>
+                <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "straight"} title="קו ישר: גררו. עם Shift הקו נצמד לזוויות של 45°" onClick={() => { setFreeShape("straight"); setTool("free"); setSelectedArea(undefined); setStatus("קו ישר: גררו מנקודת ההתחלה לנקודת הסיום. Shift נועל זווית של 45°."); }}><FreeOptionIcon name="straight" /><span>ישר</span></button>
+              </div><span className="ribbon-group-title">צורה</span></div>
+              <div className="ribbon-group free-group"><div className="ribbon-group-actions">
+                <button type="button" className="free-option" aria-pressed={freeStyle.kind === "pen"} title="עט: קו מלא" onClick={() => restyleSelected({ kind: "pen" })}><FreeOptionIcon name="pen" /><span>עט</span></button>
+                <button type="button" className="free-option" aria-pressed={freeStyle.kind === "marker"} title="טוש: קו שקוף למחצה" onClick={() => restyleSelected({ kind: "marker" })}><FreeOptionIcon name="marker" /><span>טוש</span></button>
+              </div><span className="ribbon-group-title">סוג</span></div>
+              <div className="ribbon-group free-group"><div className="ribbon-group-actions free-swatches">
+                {FREE_STROKE_COLORS.map((color) => <button key={color} type="button" className={`free-color-swatch${freeStyle.color === color ? " selected" : ""}`} style={{ background: color }} title={`צבע ${color}`} aria-label={`צבע ${color}`} aria-pressed={freeStyle.color === color} onClick={() => restyleSelected({ color })} />)}
+              </div><span className="ribbon-group-title">צבע</span></div>
+              <div className="ribbon-group free-group"><div className="ribbon-group-actions free-widths">
+                {FREE_STROKE_WIDTHS.map((width) => <button key={width} type="button" className={`free-width-button${freeStyle.width === width ? " selected" : ""}`} title={`עובי ${width} פיקסלים`} aria-label={`עובי ${width} פיקסלים`} aria-pressed={freeStyle.width === width} onClick={() => restyleSelected({ width })}><i style={{ height: width }} /><span>{width}</span></button>)}
+              </div><span className="ribbon-group-title">עובי</span></div>
+              <div className="ribbon-group free-group"><div className="ribbon-group-actions">
+                <button type="button" className="free-option danger" disabled={!selectedStrokeId} aria-label="מחק את הציור החופשי הנבחר" title="מחק את הציור החופשי הנבחר (Delete)" onClick={() => { const id = selectedStrokeId; if (!id) return; changeStrokes("ציור חופשי", (current) => current.filter((item) => item.id !== id)); setSelectedStrokeId(undefined); }}><FreeOptionIcon name="erase" /><span>מחק</span></button>
+              </div><span className="ribbon-group-title">עריכה</span></div>
             </>}
             {activeRibbonTab === "file" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} /><ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void openRecentDrawings()} /></div><span className="ribbon-group-title">ציור</span></div>
@@ -2149,3 +2152,21 @@ export function App() {
     </main>
   );
 };
+
+/** Small line icons for the free drawing tab (D-106). */
+function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "pen" | "marker" | "erase" }) {
+  const common = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
+  if (name === "freehand") return <svg {...common}><path d="M3 17c2.5-6 4.5 5 7-2s4.5-5 6-1 2.5 2.5 5-4" /></svg>;
+  if (name === "straight") return <svg {...common}><path d="M4 19L20 5" /><circle cx="4" cy="19" r="1.2" fill="currentColor" stroke="none" /><circle cx="20" cy="5" r="1.2" fill="currentColor" stroke="none" /></svg>;
+  if (name === "pen") return <svg {...common}><path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5 4 20z" /><path d="M13.5 7l3 3" /></svg>;
+  if (name === "marker") return <svg {...common} strokeWidth={5} opacity={0.55}><path d="M5 17L19 7" /></svg>;
+  return <svg {...common}><path d="M5 19h14" /><path d="M7 15l8-8 4 4-6 6H7z" /></svg>;
+}
+
+/** Snaps a straight line's end to 45-degree steps while Shift is held (D-106). */
+function snapStraightEnd(start: { x: number; y: number }, end: { x: number; y: number }, snap: boolean): { x: number; y: number } {
+  if (!snap) return end;
+  const length = Math.hypot(end.x - start.x, end.y - start.y);
+  const angle = Math.round(Math.atan2(end.y - start.y, end.x - start.x) / (Math.PI / 4)) * (Math.PI / 4);
+  return { x: start.x + Math.cos(angle) * length, y: start.y + Math.sin(angle) * length };
+}

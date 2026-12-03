@@ -659,3 +659,19 @@ button.part-badge:hover { background: #dde9f2; }
   background: #e3f2fd;
   font-weight: 600;
 }
+
+/* Free drawing tab (D-106): roomy groups, labelled options, clear selected state. */
+.ribbon-tabs button { white-space: nowrap; }
+.free-group .ribbon-group-actions { align-items: center; gap: 6px; }
+.free-option { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 52px; height: 46px; padding: 4px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #263544; font-size: 0.7rem; cursor: pointer; }
+.free-option:hover:not(:disabled) { background: #f3f6f8; border-color: #e4e8eb; }
+.free-option[aria-pressed="true"] { background: #e3f0f8; border-color: #9cc3dd; color: #1d4e6f; font-weight: 600; }
+.free-option:disabled { opacity: 0.4; cursor: default; }
+.free-option.danger { color: #b3261e; }
+.free-swatches { display: grid; grid-template-columns: repeat(5, 20px); gap: 6px; align-content: center; }
+.free-swatches .free-color-swatch { width: 20px; height: 20px; }
+.free-widths { display: grid; grid-template-columns: repeat(5, auto); gap: 4px; align-items: center; }
+.free-width-button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 32px; height: 46px; padding: 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; cursor: pointer; color: #536574; font-size: 0.65rem; }
+.free-width-button i { display: block; width: 22px; border-radius: 4px; background: #263544; }
+.free-width-button:hover { background: #f3f6f8; border-color: #e4e8eb; }
+.free-width-button.selected { background: #e3f0f8; border-color: #9cc3dd; color: #1d4e6f; }
