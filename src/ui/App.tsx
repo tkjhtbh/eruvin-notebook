@@ -1539,11 +1539,11 @@ export function App() {
   keyActionsRef.current.moveSelectedArea = moveSelectedArea;
 
   const clearBoard = () => {
-    if (cellsRef.current.size === 0 && !draftContext.overlayCells?.length && !draftContext.annotations?.length) return;
+    if (cellsRef.current.size === 0 && !draftContext.overlayCells?.length && !draftContext.annotations?.length && !draftContext.strokes?.length) return;
     if (!window.confirm("לנקות את כל הציור הנוכחי? אפשר יהיה לבטל את הפעולה.")) return;
     const changes = [...cellsRef.current.entries()].map(([key, cell]) => ({ key, before: cell }));
-    const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
-    const layersAfter = { overlayCells: [], annotations: [] };
+    const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [], strokes: draftContext.strokes ?? [] };
+    const layersAfter = { overlayCells: [], annotations: [], strokes: [] };
     const empty = new Map<string, CellRecord>();
     updateCells(empty);
     setSelectedArea(undefined);
@@ -1990,10 +1990,11 @@ export function App() {
                 <ToolbarIconButton icon="close" label="בטל בחירה (Esc)" disabled={!selectedArea} onClick={() => { setSelectedArea(undefined); setCountEditMode(false); setCountEditor(undefined); }} />
               </div><span className="ribbon-group-title">בחירה</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="paste" label="הדבק (Ctrl+V) — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
-                <ToolbarIconButton icon="cut" label="גזור (Ctrl+X)" disabled={!selectedArea} onClick={() => cutSelectedArea()} />
                 <ToolbarIconButton icon="copy" label="העתק (Ctrl+C)" disabled={!selectedArea} onClick={() => copySelectedArea()} />
+                <ToolbarIconButton icon="cut" label="גזור (Ctrl+X)" disabled={!selectedArea} onClick={() => cutSelectedArea()} />
+                <ToolbarIconButton icon="paste" label="הדבק (Ctrl+V) — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
                 <ToolbarIconButton icon="clear" label="מחק את הנבחר (Delete)" className="danger-icon" disabled={!selectedArea} onClick={() => deleteSelectedArea()} />
+                <ToolbarIconButton icon="clear" label="נקה את כל העמוד (מוחק את הלוח והקווים, אפשר לבטל)" className="danger-icon" onClick={clearBoard} />
               </div><span className="ribbon-group-title">לוח העריכה</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="numbers" label="ספירה ידנית — קביעה למשבצת אם תיספר, כשהכלל האוטומטי לא מתאים" aria-pressed={countEditMode} className={countEditMode ? "selected" : ""} disabled={!selectedArea} onClick={() => { setTool("select"); setCountEditor(undefined); setCountEditMode((on) => !on); }} />
