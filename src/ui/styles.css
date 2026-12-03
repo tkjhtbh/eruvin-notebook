@@ -680,5 +680,5 @@ button.part-badge:hover { background: #dde9f2; }
 .workbench { height: calc(100vh - 74px); min-height: 0; }
 .workbench > .canvas-viewport { flex: 1 1 0; height: auto; min-height: 320px; max-height: none; margin: 0 12px 12px; }
 /* Legend: symmetric 4 x 2 grid with equal columns (D-109). */
-.ribbon-actions .legend { display: grid; grid-template-columns: repeat(5, 108px); grid-auto-flow: row; justify-content: center; align-items: center; gap: 4px 14px; font-size: .66rem; }
+.ribbon-actions .legend { display: grid; grid-template-columns: repeat(2, 128px); grid-template-rows: repeat(3, auto); grid-auto-flow: column; justify-content: center; align-items: center; gap: 4px 28px; font-size: .66rem; }
 .ribbon-actions .legend span { white-space: nowrap; }
