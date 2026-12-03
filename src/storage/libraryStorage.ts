@@ -491,7 +491,8 @@ export async function saveMultiCard(input: ExplanationInput, partInputs: readonl
     cells: partInputs.flatMap((part) => part.layers.cells),
     overlayCells: partInputs.flatMap((part) => part.layers.overlayCells),
     annotations: partInputs.flatMap((part) => part.layers.annotations),
-    strokes: partInputs.flatMap((part) => part.layers.strokes ?? []),
+    // A stroke that touches two drawings is listed once in the combined drawing (D-104).
+    strokes: [...new Map(partInputs.flatMap((part) => part.layers.strokes ?? []).map((stroke) => [stroke.id, stroke])).values()],
   });
   if (!combined) throw new Error("צריך לצייר לפחות ציור אחד לפני שמירה לספרייה.");
   const database = await openNotebookDatabase();

@@ -643,3 +643,19 @@ button.part-badge:hover { background: #dde9f2; }
 .free-width-button { width: 30px; height: 30px; display: grid; place-items: center; padding: 0; border: 1px solid transparent; border-radius: 6px; background: transparent; cursor: pointer; }
 .free-width-button i { display: block; width: 20px; border-radius: 4px; background: #263544; }
 .free-width-button.selected { background: #eaf2f7; border-color: #d0e0eb; }
+
+.free-shape-button {
+  min-width: 52px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid #b0bec5;
+  border-radius: 6px;
+  background: #fff;
+  color: #263544;
+  cursor: pointer;
+}
+.free-shape-button.selected {
+  border-color: #1565c0;
+  background: #e3f2fd;
+  font-weight: 600;
+}
