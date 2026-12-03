@@ -203,6 +203,52 @@ export function composeParts(parts: readonly PlacedPart[]): ComposedBoard {
   return result;
 }
 
+/** A part whose drawing changed: its drawing before, and how far its origin moved (cells added on the left or top). */
+export interface PartChange {
+  explanationId: string;
+  oldGeometry: DiagramGeometry;
+  shift: { x: number; y: number };
+}
+
+/** The outline of what is drawn: cells, diagonal cells and texts (as points). */
+function layersBox(layers: BoardLayers): Box | undefined {
+  const xs: number[] = []; const ys: number[] = [];
+  for (const cell of layers.cells) { xs.push(cell.x, cell.x + 1); ys.push(cell.y, cell.y + 1); }
+  for (const item of layers.overlayCells) { xs.push(item.x - 0.5, item.x + 0.5); ys.push(item.y - 0.5, item.y + 0.5); }
+  for (const item of layers.annotations) { xs.push(item.x); ys.push(item.y); }
+  if (!xs.length) return undefined;
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+}
+
+/**
+ * Keeps the layout of a multi-drawing card as it was drawn when one of its
+ * drawings grows or shrinks (D-103): the drawing stays where its unchanged
+ * cells were, and every drawing that lies wholly to one side of it moves by
+ * as much as it grew on that side, so the gaps between drawings stay the same.
+ * `parts` already holds the changed part's new geometry, at its old place.
+ */
+export function keepGaps(parts: readonly PlacedPart[], change: PartChange): PlacedPart[] {
+  const index = parts.findIndex((part) => part.explanationId === change.explanationId);
+  if (index < 0) return [...parts];
+  const part = parts[index]!;
+  const x = part.x + change.shift.x; const y = part.y + change.shift.y;
+  const before = layersBox(placeGeometry(change.oldGeometry, part.x, part.y));
+  const after = layersBox(placeGeometry(part.geometry, x, y));
+  if (!before || !after) return parts.map((item, i) => (i === index ? { ...item, x, y } : item));
+  const grew = {
+    left: Math.round(before.minX - after.minX), right: Math.round(after.maxX - before.maxX),
+    up: Math.round(before.minY - after.minY), down: Math.round(after.maxY - before.maxY),
+  };
+  return parts.map((other, i) => {
+    if (i === index) return { ...other, x, y };
+    const box = layersBox(placeGeometry(other.geometry, other.x, other.y));
+    if (!box) return other;
+    const dx = box.minX >= before.maxX ? grew.right : box.maxX <= before.minX ? -grew.left : 0;
+    const dy = box.minY >= before.maxY ? grew.down : box.maxY <= before.minY ? -grew.up : 0;
+    return dx || dy ? { ...other, x: other.x + dx, y: other.y + dy } : other;
+  });
+}
+
 /**
  * Keeps parts from touching: a part whose cells would sit on, or right next
  * to, another part's cells (so the two would join into one drawing) is moved

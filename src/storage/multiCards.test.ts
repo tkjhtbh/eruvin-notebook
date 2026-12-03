@@ -75,20 +75,23 @@ describe("saving a board as a multi-drawing card", () => {
     expect(library.geometries.some((item) => item.id === a!.geometryId)).toBe(false);
   });
 
-  it("brings the multi-drawing card up to date when a part is edited alone, moving it aside if it touches another part", async () => {
-    const first = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 2), ...row(0, 5, 6)]));
-    const right = first.parts.find((part) => first.container.parts!.find((item) => item.explanationId === part.id)!.x === 5)!;
-    const left = first.parts.find((part) => part.id !== right.id)!;
-    // Edited alone, the left drawing grows to 5 cells: placed back it would touch the right drawing.
-    const result = await saveExplanation(row(0, 0, 4), { ...input(left.title) }, left.id);
-    expect(result.kind).toBe("saved");
-    if (result.kind !== "saved") return;
-    expect(result.movedInContainers?.map((item) => item.containerId)).toEqual([first.container.id]);
+  it("keeps the gaps between drawings when a drawing grows in its own card (D-103)", async () => {
+    const first = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 2), ...row(0, 5, 6), ...row(4, 0, 1)]));
+    const place = (id: string, parts = first.container.parts!) => parts.find((item) => item.explanationId === id)!;
+    const at = (x: number, y: number) => first.parts.find((part) => place(part.id).x === x && place(part.id).y === y);
+    const [left, right, below] = [at(0, 0), at(5, 0), at(0, 4)];
+    // Edited alone, the left drawing grows by two cells to the right and one row down.
+    const result = await saveExplanation([...row(0, 0, 4), fullCell(0, 1, "built")], { ...input(left!.title) }, left!.id);
+    expect(result.kind === "saved" && result.movedInContainers).toEqual([]);
+    let parts = (await loadLibrary()).explanations.find((item) => item.id === first.container.id)!.parts!;
+    expect([place(left!.id, parts), place(right!.id, parts), place(below!.id, parts)].map((item) => [item.x, item.y])).toEqual([[0, 0], [7, 0], [0, 5]]);
+    // The right drawing grows by one cell on its left: it stays where it was, and the drawings on its left move with it.
+    await saveExplanation(row(0, -1, 1), { ...input(right!.title) }, right!.id);
+    parts = (await loadLibrary()).explanations.find((item) => item.id === first.container.id)!.parts!;
+    expect([place(left!.id, parts), place(right!.id, parts), place(below!.id, parts)].map((item) => [item.x, item.y])).toEqual([[-1, 0], [6, 0], [-1, 5]]);
     const library = await loadLibrary();
-    const container = library.explanations.find((item) => item.id === first.container.id)!;
-    const combined = library.geometries.find((item) => item.id === container.geometryId)!;
-    expect(combined.cells).toHaveLength(7);
-    expect(splitBoardIntoDrawings({ cells: combined.cells, overlayCells: [], annotations: [] })).toHaveLength(2);
+    const combined = library.geometries.find((item) => item.id === library.explanations.find((item) => item.id === first.container.id)!.geometryId)!;
+    expect(splitBoardIntoDrawings({ cells: combined.cells, overlayCells: [], annotations: [] })).toHaveLength(3);
   });
 
   it("refuses to overwrite a multi-drawing card as an ordinary card", async () => {

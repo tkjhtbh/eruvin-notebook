@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fullCell, type DiagramExplanation, type DiagramGeometry } from "./model";
 import { exportEntries, multiCardExplanationText } from "./multiExport";
-import { composeParts, containersOf, groupDrawingsByPart, layoutSideBySide, matchDrawingsToParts, placeGeometry, planMerge, resolvePartCollisions, splitBoardIntoDrawings } from "./multiDrawing";
+import { composeParts, containersOf, groupDrawingsByPart, keepGaps, layoutSideBySide, matchDrawingsToParts, placeGeometry, planMerge, resolvePartCollisions, splitBoardIntoDrawings } from "./multiDrawing";
 
 const geometry = (id: string, cells: Array<[number, number]>): DiagramGeometry => ({ id, geometryVersion: 1, fingerprint: id, createdAt: "", cells: cells.map(([x, y]) => fullCell(x, y, "built")) });
 const card = (id: string, geometryId: string, extra: Partial<DiagramExplanation> = {}): DiagramExplanation => ({ id, geometryId, title: id, source: "", tags: [], content: "", visibility: "private", createdAt: "", updatedAt: "", ...extra });
@@ -83,6 +83,18 @@ describe("keeping parts apart", () => {
     const ring = geometry("ring", [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0], [0, 1], [4, 1], [0, 2], [4, 2], [0, 3], [4, 3], [0, 4], [1, 4], [2, 4], [3, 4], [4, 4]]);
     const parts = [{ explanationId: "ring", x: 0, y: 0, geometry: ring }, { explanationId: "dot", x: 2, y: 2, geometry: geometry("dot", [[0, 0]]) }];
     expect(resolvePartCollisions(parts).moved).toEqual([]);
+  });
+});
+
+describe("keeping the gaps between drawings (D-103)", () => {
+  it("moves only the drawings beside the changed one, by as much as it grew or shrank on that side", () => {
+    const parts = [
+      { explanationId: "a", x: 0, y: 0, geometry: geometry("ga2", [[0, 0]]) }, // was 3 cells wide, now 1
+      { explanationId: "right", x: 6, y: 0, geometry: geometry("r", [[0, 0]]) },
+      { explanationId: "under", x: 1, y: 3, geometry: geometry("u", [[0, 0]]) }, // under "a": not beside it
+    ];
+    const moved = keepGaps(parts, { explanationId: "a", oldGeometry: geometry("ga", [[0, 0], [1, 0], [2, 0]]), shift: { x: 0, y: 0 } });
+    expect(moved.map((part) => [part.x, part.y])).toEqual([[0, 0], [4, 0], [1, 3]]);
   });
 });
 

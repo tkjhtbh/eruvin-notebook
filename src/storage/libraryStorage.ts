@@ -1,6 +1,6 @@
 import { canonicalizeGeometry, fingerprintGeometry } from "../domain/geometry";
 import type { CanvasText, CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramPart, DiagramSourceReference, DiagramTag, OverlayCell, PersonalNote } from "../domain/model";
-import { automaticPartTitle, composeParts, containersOf, isMultiCard, planMerge, resolvePartCollisions, type BoardLayers, type PlacedPart } from "../domain/multiDrawing";
+import { automaticPartTitle, composeParts, containersOf, isMultiCard, keepGaps, planMerge, resolvePartCollisions, type BoardLayers, type PartChange, type PlacedPart } from "../domain/multiDrawing";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { openNotebookDatabase } from "./draftStorage";
 import { markNotebookChanged } from "./backupReminder";
@@ -312,8 +312,12 @@ export async function saveExplanation(
     if (existing && existing.geometryId !== targetGeometry.id) {
       const library = await loadLibrary();
       const containers = containersOf(explanation.id, library.explanations).map((item) => item.id);
+      const oldGeometry = geometries.find((item) => item.id === existing.geometryId);
       if (containers.length) {
-        const rebuilt = await rebuildMultiCards(containers);
+        // The card was opened alone at its stored place, so how far normalising moved the drawing is how far
+        // its origin moved: cells added on the left or top (D-103).
+        const shift = normalisingShift(cells, extras, targetGeometry);
+        const rebuilt = await rebuildMultiCards(containers, oldGeometry && shift ? [{ explanationId: explanation.id, oldGeometry, shift }] : []);
         return { kind: "saved", explanation, geometry: targetGeometry, movedInContainers: rebuilt.moved };
       }
     }
@@ -321,6 +325,15 @@ export async function saveExplanation(
   } finally {
     database.close();
   }
+}
+
+/** How far normalising moved a drawing: where its stored geometry's first element was on the board. */
+function normalisingShift(cells: readonly CellRecord[], extras: { overlayCells?: OverlayCell[]; annotations?: CanvasText[] }, geometry: DiagramGeometry): { x: number; y: number } | undefined {
+  const min = (values: number[]) => Math.min(...values);
+  if (cells.length && geometry.cells.length) return { x: min(cells.map((cell) => cell.x)) - min(geometry.cells.map((cell) => cell.x)), y: min(cells.map((cell) => cell.y)) - min(geometry.cells.map((cell) => cell.y)) };
+  const overlays = extras.overlayCells ?? []; const stored = geometry.overlayCells ?? [];
+  if (overlays.length && stored.length) return { x: Math.round(min(overlays.map((item) => item.x)) - min(stored.map((item) => item.x))), y: Math.round(min(overlays.map((item) => item.y)) - min(stored.map((item) => item.y))) };
+  return undefined;
 }
 
 async function getExplanation(database: IDBDatabase, id: string): Promise<DiagramExplanation | undefined> {
@@ -409,19 +422,21 @@ function placedParts(parts: readonly DiagramPart[], explanations: readonly Diagr
 }
 
 /**
- * Brings multi-drawing cards up to date after one of their parts changed: moves
- * a part aside if it now touches another part, drops parts that no longer
+ * Brings multi-drawing cards up to date after one of their parts changed: a
+ * part that grew pushes the parts beside it so the gaps stay (`changes`, D-103),
+ * a part that still touches another part is moved aside, drops parts that no longer
  * exist, and stores the combined drawing again. A card left with no parts
  * becomes an ordinary card that keeps its last combined drawing (D-095).
  */
-export async function rebuildMultiCards(containerIds: readonly string[]): Promise<{ moved: MovedPart[] }> {
+export async function rebuildMultiCards(containerIds: readonly string[], changes: readonly PartChange[] = []): Promise<{ moved: MovedPart[] }> {
   const library = await loadLibrary();
   const moved: MovedPart[] = [];
   const updates: Array<{ container: DiagramExplanation; parts: DiagramPart[]; prepared?: PreparedGeometry }> = [];
   for (const id of new Set(containerIds)) {
     const container = library.explanations.find((item) => item.id === id);
     if (!container || !isMultiCard(container)) continue;
-    const placed = placedParts(container.parts ?? [], library.explanations, library.geometries);
+    // A drawing that grew pushes the drawings beside it, so the gaps stay as drawn (D-103); touching is the last resort.
+    const placed = changes.reduce((parts, change) => keepGaps(parts, change), placedParts(container.parts ?? [], library.explanations, library.geometries));
     const { positions, moved: movedIds } = resolvePartCollisions(placed);
     const parts = placed.map((part, index) => ({ explanationId: part.explanationId, ...positions[index]! }));
     for (const explanationId of movedIds) moved.push({ containerId: container.id, containerTitle: container.title, explanationId });
@@ -488,6 +503,7 @@ export async function saveMultiCard(input: ExplanationInput, partInputs: readonl
   const database = await openNotebookDatabase();
   let result: Omit<SaveMultiCardResult, "movedInContainers">;
   const changedPartIds: string[] = [];
+  const partChanges: PartChange[] = [];
   try {
     const transaction = database.transaction([GEOMETRIES, EXPLANATIONS, NOTES], "readwrite");
     const geometryStore = transaction.objectStore(GEOMETRIES);
@@ -516,7 +532,13 @@ export async function saveMultiCard(input: ExplanationInput, partInputs: readonl
           source: input.source.trim(), ...(input.sourceReference ? { sourceReference: input.sourceReference } : {}),
           tags: [], content: part.content?.trim() ?? "", visibility: "private", createdAt: now, updatedAt: now,
         };
-      if (current && current.geometryId !== geometry.id) { oldGeometries.push(current.geometryId); changedPartIds.push(card.id); }
+      if (current && current.geometryId !== geometry.id) {
+        oldGeometries.push(current.geometryId); changedPartIds.push(card.id);
+        // Where it was in this card and where it is now: other cards that hold it keep their gaps too (D-103).
+        const oldPlace = existing?.parts?.find((item) => item.explanationId === card.id);
+        const oldGeometry = known.find((item) => item.id === current.geometryId);
+        if (oldPlace && oldGeometry) partChanges.push({ explanationId: card.id, oldGeometry, shift: { x: part.origin.x - oldPlace.x, y: part.origin.y - oldPlace.y } });
+      }
       usedIds.add(card.id);
       explanationStore.put(card);
       savedParts.push(card);
@@ -547,7 +569,7 @@ export async function saveMultiCard(input: ExplanationInput, partInputs: readonl
   // Parts shared with other multi-drawing cards: bring those cards up to date too.
   const library = await loadLibrary();
   const others = changedPartIds.flatMap((id) => containersOf(id, library.explanations)).map((item) => item.id).filter((id) => id !== result.container.id);
-  const rebuilt = others.length ? await rebuildMultiCards(others) : { moved: [] };
+  const rebuilt = others.length ? await rebuildMultiCards(others, partChanges) : { moved: [] };
   return { ...result, movedInContainers: rebuilt.moved };
 }
 
