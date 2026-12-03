@@ -278,3 +278,9 @@
 # 2026-12-03 — Claude (מקומי): מקרא בשורה אחת מרווחת (D-111)
 - שונה: `styles.css` (כלל `.ribbon-actions .legend` בסוף הקובץ).
 - נבדק: בדפדפן: מיקום ורוחב הפריטים.
+
+# 2026-12-04 — Claude (מקומי): מסך מלא, הסרת שינוי גודל ומקרא מתצוגה (D-112)
+- שונה: `App.tsx` (הוסרו `resizeDimensions`, `openResizeDialog`, `resizeDrawing` והדיאלוג; המקרא הוסר מתצוגה; מסך מלא עובר ללשונית בית; `draw-tools-group`), `styles.css` (סוף הקובץ: `.is-fullscreen`).
+- נשאר ללא שימוש: `src/ui/ResizeDrawingDialog.tsx`, ו-`resizeCellDrawing` ב-`geometry.ts` (עם בדיקות משלו, לכן לא נמחקו).
+- נבדק: typecheck נקי; 200/200; בדפדפן: תצוגה, ומסך מלא מדומה.
+- פתוח: מסך מלא אמיתי; מחיקת הקבצים שנשארו ללא שימוש.

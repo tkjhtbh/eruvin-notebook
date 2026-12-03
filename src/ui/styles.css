@@ -682,3 +682,13 @@ button.part-badge:hover { background: #dde9f2; }
 /* Legend: symmetric 4 x 2 grid with equal columns (D-109). */
 .ribbon-actions .legend { display: flex; flex-wrap: nowrap; width: max-content; align-items: center; gap: 8px 26px; font-size: .66rem; }
 .ribbon-actions .legend span { white-space: nowrap; }
+
+/* Full screen (D-112): only the drawing tools above a large board. */
+.app-shell.is-fullscreen { height: 100vh; overflow: hidden; }
+.app-shell.is-fullscreen .topbar { display: none; }
+.app-shell.is-fullscreen .workbench { height: 100vh; min-height: 0 !important; max-width: none; margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+.app-shell.is-fullscreen .workbench > .toolbar { min-height: 0 !important; height: auto !important; }
+.app-shell.is-fullscreen .workbench > .toolbar > .ribbon-tabs { display: none !important; }
+.app-shell.is-fullscreen .workbench > .toolbar > .ribbon-actions { min-height: 0 !important; }
+.app-shell.is-fullscreen .ribbon-actions > .ribbon-group:not(.draw-tools-group) { display: none; }
+.app-shell.is-fullscreen .workbench > .canvas-viewport { margin: 0 8px 8px; }

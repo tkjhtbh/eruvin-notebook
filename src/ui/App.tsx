@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
-import { computeRuns, cornerCellKeys, excludedCellKeys, findDrawingComponent, isFullRegion, openCornerCellKeys, rectanglePerimeter, resizeCellDrawing } from "../domain/geometry";
+import { computeRuns, cornerCellKeys, excludedCellKeys, findDrawingComponent, isFullRegion, openCornerCellKeys, rectanglePerimeter } from "../domain/geometry";
 import { fullCell, type CanvasText, type CellRecord, type CountMode, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -34,7 +34,6 @@ import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
 import { drawFreeStroke } from "./freeStrokeCanvas";
 import { FREE_STROKE_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
-import { ResizeDrawingDialog } from "./ResizeDrawingDialog";
 import { SubdivisionDialog } from "./SubdivisionDialog";
 import { SequenceComposer } from "./SequenceComposer";
 import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
@@ -223,7 +222,6 @@ export function App() {
   const [folderSyncError, setFolderSyncError] = useState("");
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
-  const [resizeDimensions, setResizeDimensions] = useState<{ width: number; height: number }>();
   const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; left: number; top: number }>();
   const [subdivisionCell, setSubdivisionCell] = useState<Point>();
   const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
@@ -255,7 +253,7 @@ export function App() {
   };
   const [isFullscreen, setIsFullscreen] = useState(false);
   useEffect(() => {
-    const onChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onChange = () => { const on = Boolean(document.fullscreenElement); setIsFullscreen(on); if (on) setActiveRibbonTab("home"); };
     document.addEventListener("fullscreenchange", onChange);
     return () => document.removeEventListener("fullscreenchange", onChange);
   }, []);
@@ -1552,16 +1550,6 @@ export function App() {
     setStatus("הלוח נוקה");
   };
 
-  const openResizeDialog = () => {
-    const current = [...cellsRef.current.values()];
-    if (current.length === 0) return;
-    const minX = Math.min(...current.map((cell) => cell.x));
-    const maxX = Math.max(...current.map((cell) => cell.x));
-    const minY = Math.min(...current.map((cell) => cell.y));
-    const maxY = Math.max(...current.map((cell) => cell.y));
-    setResizeDimensions({ width: maxX - minX + 1, height: maxY - minY + 1 });
-  };
-
   const updateSequenceDrawing = (generated: CellRecord[]) => {
     if (!sequenceSessionRef.current) {
       const before = new Map(cellsRef.current);
@@ -1613,27 +1601,6 @@ export function App() {
     updateSequenceDrawing(generated);
     finishSequenceDrawing();
     setShowTextDiagramExperiment(false);
-  };
-
-  const resizeDrawing = (width: number, height: number) => {
-    const current = cellsRef.current;
-    const resized = resizeCellDrawing(current.values(), width, height);
-    const next = new Map(resized.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
-    const keys = new Set([...current.keys(), ...next.keys()]);
-    const changes: CellChange[] = [];
-    for (const key of keys) {
-      const before = current.get(key);
-      const after = next.get(key);
-      if (JSON.stringify(before) !== JSON.stringify(after)) changes.push({ key, before, after });
-    }
-    if (changes.length > 0) {
-      updateCells(next);
-      commitAction("שינוי גודל ציור", changes);
-      setStatus(`גודל הציור שונה ל-${width}×${height} משבצות`);
-    } else {
-      setStatus("הציור כבר בגודל הזה");
-    }
-    setResizeDimensions(undefined);
   };
 
   const openExplanationDialog = async () => {
@@ -1953,7 +1920,7 @@ export function App() {
   />;
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell${isFullscreen ? " is-fullscreen" : ""}`}>
       <header className="topbar">
         <div className="brand-mark" aria-hidden="true">ע</div>
         <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><textarea rows={2} maxLength={240} className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} style={{ fontSize: `${Math.max(12, 16 - Math.max(0, (draftContext.title?.length ?? 0) - 24) * 0.08)}px` }} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
@@ -1974,7 +1941,7 @@ export function App() {
           </div>
           {activeRibbonTab !== "description" ? <div className="ribbon-actions" role="toolbar" aria-label="פקודות הלוח">
             {activeRibbonTab === "home" && <>
-              <div className="ribbon-group"><div className="ribbon-group-actions">
+              <div className="ribbon-group draw-tools-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="quick" label="ציור והחלפה מהירה (עומד / פרוץ)" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="courtyard" label="חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
@@ -2005,8 +1972,7 @@ export function App() {
             {activeRibbonTab === "view" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="zoomOut" label="הקטן משבצות" disabled={cellSize <= MIN_CELL_SIZE} onClick={() => adjustZoom(-1)} /><output className="zoom-output" aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output><ToolbarIconButton icon="zoomIn" label="הגדל משבצות" disabled={cellSize >= MAX_CELL_SIZE} onClick={() => adjustZoom(1)} /><ToolbarIconButton icon="reset" label="איפוס גודל תצוגה" onClick={resetZoom} /></div><span className="ribbon-group-title">זום</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="fullscreen" label={isFullscreen ? "צא ממסך מלא" : "מסך מלא — הלוח על כל המסך"} aria-pressed={isFullscreen} className={isFullscreen ? "selected" : ""} onClick={() => void toggleFullscreen()} /></div><span className="ribbon-group-title">מסך</span></div>
-              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="numbers" label={showRunNumbers ? "הסתר מספרי רצפים" : "הצג מספרי רצפים"} aria-pressed={showRunNumbers} className={showRunNumbers ? "selected" : ""} onClick={() => setShowRunNumbers((visible) => !visible)} /><ToolbarIconButton icon="resize" label="שינוי גודל הציור" disabled={cells.size === 0} onClick={openResizeDialog} /></div><span className="ribbon-group-title">ציור</span></div>
-              {legendGroup}
+              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="numbers" label={showRunNumbers ? "הסתר מספרי רצפים" : "הצג מספרי רצפים"} aria-pressed={showRunNumbers} className={showRunNumbers ? "selected" : ""} onClick={() => setShowRunNumbers((visible) => !visible)} /></div><span className="ribbon-group-title">ציור</span></div>
 
             </>}
             {activeRibbonTab === "free" && <>
@@ -2141,12 +2107,6 @@ export function App() {
         cellY={subdivisionCell.y}
         onClose={() => setSubdivisionCell(undefined)}
         onApply={applySubdivision}
-      />}
-      {resizeDimensions && <ResizeDrawingDialog
-        currentWidth={resizeDimensions.width}
-        currentHeight={resizeDimensions.height}
-        onClose={() => setResizeDimensions(undefined)}
-        onResize={resizeDrawing}
       />}
       {ENABLE_TEXT_DIAGRAM_EXPERIMENT && showTextDiagramExperiment && <Suspense fallback={<div role="status" className="text-experiment-loading">טוען את כלי הניסוי…</div>}><LazyTextDiagramPanel onClose={() => setShowTextDiagramExperiment(false)} onDraw={drawExperimentSegments} /></Suspense>}
 
