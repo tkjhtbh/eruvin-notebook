@@ -630,3 +630,19 @@ html[data-otzaria-plugin="true"] .feedback-launcher { color: var(--color-on-surf
 .part-of-banner { position: absolute; z-index: 5; top: 10px; left: 50%; display: flex; gap: 12px; transform: translateX(-50%); padding: 4px 12px; border-radius: 999px; background: #eef4f8; color: #33495b; border: 1px solid #cfdde7; font-size: .78rem; }
 .part-of-banner .text-button { padding: 0 2px; font-weight: 700; }
 @media (max-width: 700px) { .wall-summary { padding-inline-end: 12px !important; bottom: 74px; } }
+
+/* D-098: multi-drawing cards in the library. */
+.card-badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0; }
+.card-badge { padding: 1px 9px; border: 1px solid #cfdde7; border-radius: 999px; background: #eef4f8; color: #33495b; font: inherit; font-size: 0.74rem; line-height: 1.6; }
+.multi-badge { border-color: #b8cfe0; background: #e3eef7; color: var(--accent); font-weight: 700; }
+button.part-badge { cursor: pointer; }
+button.part-badge:hover { background: #dde9f2; }
+.multi-parts { margin: 10px 0; }
+.multi-parts h3 { margin: 0 0 6px; font-size: 0.95rem; }
+.multi-parts ol { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.multi-part-open { display: grid; grid-template-columns: 88px 1fr; gap: 10px; align-items: center; width: 100%; padding: 6px; border: 1px solid #e2e7eb; border-radius: var(--radius); background: #fff; font: inherit; text-align: start; cursor: pointer; }
+.multi-part-open:hover { border-color: #b8cfe0; }
+.multi-part-open .diagram-preview { width: 88px; height: 56px; }
+.multi-part-open span { display: grid; gap: 2px; }
+.multi-part-open small { color: #5f6f7c; }
+.merge-list { margin: 0; padding-inline-start: 20px; }
