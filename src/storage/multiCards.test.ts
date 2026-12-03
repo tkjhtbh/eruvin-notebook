@@ -5,7 +5,7 @@ import { fullCell, type CellRecord, type LibraryBackup } from "../domain/model";
 import { splitBoardIntoDrawings } from "../domain/multiDrawing";
 import { createNotebookBackup, importNotebookBackup, validateNotebookBackup } from "./backupStorage";
 import { DATABASE_VERSION, openNotebookDatabase } from "./draftStorage";
-import { describeBoardDrawings, saveBoard } from "./boardSave";
+import { describeBoardDrawings, placedPartsOf, saveBoard } from "./boardSave";
 import { deleteExplanation, detachPart, dissolveMultiCard, loadLibrary, mergeIntoMultiCard, saveExplanation, saveMultiCard, type ExplanationInput, type MultiPartInput } from "./libraryStorage";
 
 const input = (title: string): ExplanationInput => ({ title, source: "עירובין ב", tags: [], content: `הסבר ${title}`, personalNote: "" });
@@ -246,7 +246,7 @@ describe("old links (D-099)", () => {
   });
 });
 
-describe("edge cases between a multi-drawing card and its drawings (D-101)", () => {
+describe("edge cases between a multi-drawing card and its drawings (D-101, D-102)", () => {
   const layers = (cells: CellRecord[]) => ({ cells, overlayCells: [], annotations: [] });
   const board = () => [...row(0, 0, 3), ...row(5, 0, 1)];
   async function start() {
@@ -255,33 +255,87 @@ describe("edge cases between a multi-drawing card and its drawings (D-101)", () 
     return result;
   }
 
-  it("erasing a drawing never deletes its card, and redrawing it on the same place brings the same card back", async () => {
+  it("asks before erasing a drawing changes its card; kept, it comes back when drawn again on the same place (D-102)", async () => {
     const first = await start();
     const wallId = (await loadLibrary()).explanations.find((item) => item.title === "קיר")!.id;
-    const erased = await saveBoard({ layers: layers(row(5, 0, 1)), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    const asked = await saveBoard({ layers: layers(row(5, 0, 1)), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    expect(asked.kind === "conflicts" && asked.conflicts.map((item) => [item.kind, item.title])).toEqual([["erased", "קיר"]]);
+    // Nothing was saved before the answer.
+    expect((await loadLibrary()).explanations.find((item) => item.id === first.explanation.id)!.parts).toHaveLength(2);
+    const erased = await saveBoard({ layers: layers(row(5, 0, 1)), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", decisions: { [wallId]: "keep" } });
     if (erased.kind !== "saved") throw new Error("not saved");
     expect(erased.newlyRemoved.map((item) => item.title)).toEqual(["קיר"]);
     expect((await loadLibrary()).explanations.find((item) => item.id === wallId)?.content).toBe("הסבר חשוב");
-    // Redrawn a little differently, on the same place (or brought back with Ctrl+Z).
     const redrawn = await saveBoard({ layers: layers([...row(0, 0, 4), ...row(5, 0, 1)]), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", removedParts: erased.removedParts });
     if (redrawn.kind !== "saved") throw new Error("not saved");
     expect(redrawn.restored.map((item) => item.title)).toEqual(["קיר"]);
-    expect(redrawn.removedParts).toEqual([]);
-    const library = await loadLibrary();
-    expect(library.explanations).toHaveLength(3);
-    expect(library.explanations.find((item) => item.id === first.explanation.id)!.parts!.map((part) => part.explanationId)).toContain(wallId);
+    expect((await loadLibrary()).explanations).toHaveLength(3);
   });
 
-  it("joining two drawings keeps the bigger card; undoing the join brings the other one back", async () => {
+  it("deletes the card of an erased drawing only when the user says so", async () => {
     const first = await start();
+    const wallId = (await loadLibrary()).explanations.find((item) => item.title === "קיר")!.id;
+    const result = await saveBoard({ layers: layers(row(5, 0, 1)), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", decisions: { [wallId]: "delete" } });
+    if (result.kind !== "saved") throw new Error("not saved");
+    expect(result.deleted.map((item) => item.title)).toEqual(["קיר"]);
+    expect(result.removedParts).toEqual([]);
+    expect((await loadLibrary()).explanations.some((item) => item.id === wallId)).toBe(false);
+  });
+
+  it("a card nobody wrote in follows the board without a question", async () => {
+    const first = await saveBoard({ layers: layers(board()), input: input("לוח") });
+    if (first.kind !== "saved") throw new Error("not saved");
+    const result = await saveBoard({ layers: layers(row(0, 0, 3)), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    if (result.kind !== "saved") throw new Error("not saved");
+    expect(result.deleted.map((item) => item.title)).toEqual(["לוח — ציור 2"]);
+    expect((await loadLibrary()).explanations).toHaveLength(2);
+  });
+
+  it("asks about joining two drawings; kept, undoing the join brings the card back", async () => {
+    const first = await start();
+    const jointId = (await loadLibrary()).explanations.find((item) => item.title === "לחי")!.id;
     const joined = [...row(0, 0, 3), fullCell(0, 1, "built"), fullCell(0, 2, "built"), fullCell(0, 3, "built"), fullCell(0, 4, "built"), ...row(5, 0, 1)];
-    const afterJoin = await saveBoard({ layers: layers(joined), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    const asked = await saveBoard({ layers: layers(joined), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    expect(asked.kind === "conflicts" && asked.conflicts.map((item) => [item.kind, item.title, item.intoTitle])).toEqual([["joined", "לחי", "קיר"]]);
+    const afterJoin = await saveBoard({ layers: layers(joined), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", decisions: { [jointId]: "keep" } });
     if (afterJoin.kind !== "saved") throw new Error("not saved");
-    expect(afterJoin.newlyRemoved.map((item) => item.title)).toEqual(["לחי"]);
     const undone = await saveBoard({ layers: layers(board()), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", removedParts: afterJoin.removedParts });
     if (undone.kind !== "saved") throw new Error("not saved");
     expect(undone.restored.map((item) => item.title)).toEqual(["לחי"]);
     expect((await loadLibrary()).explanations).toHaveLength(3);
+  });
+
+  it("asks about a drawing cut in two: one card, or a card for every piece", async () => {
+    const first = await start();
+    const wallId = (await loadLibrary()).explanations.find((item) => item.title === "קיר")!.id;
+    const cut = [fullCell(0, 0, "built"), fullCell(2, 0, "built"), fullCell(3, 0, "built"), ...row(5, 0, 1)];
+    const asked = await saveBoard({ layers: layers(cut), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    expect(asked.kind === "conflicts" && asked.conflicts.map((item) => [item.kind, item.pieces])).toEqual([["split", 2]]);
+    const together = await saveBoard({ layers: layers(cut), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", decisions: { [wallId]: "together" } });
+    expect(together.kind === "saved" && together.partCount).toBe(2);
+    const apart = await saveBoard({ layers: layers(cut), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", decisions: { [wallId]: "apart" } });
+    expect(apart.kind === "saved" && apart.partCount).toBe(3);
+    const library = await loadLibrary();
+    expect(library.explanations.find((item) => item.id === wallId)!.content).toBe("הסבר חשוב");
+    expect(library.explanations).toHaveLength(4);
+  });
+
+  it("asks about a drawing whose card was deleted in the library, and about the board's own deleted card", async () => {
+    const first = await start();
+    const library = await loadLibrary();
+    const wall = library.explanations.find((item) => item.title === "קיר")!;
+    const knownParts = placedPartsOf(first.explanation, library).map((part) => ({ ...part, title: library.explanations.find((item) => item.id === part.explanationId)!.title }));
+    await deleteExplanation(wall.id);
+    const options = { layers: layers(board()), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" as const, knownParts };
+    const asked = await saveBoard(options);
+    expect(asked.kind === "conflicts" && asked.conflicts.map((item) => [item.kind, item.title, item.drawing?.cells.length])).toEqual([["partDeleted", "קיר", 4]]);
+    const saved = await saveBoard({ ...options, decisions: { [wall.id]: "newCard" } });
+    expect(saved.kind === "saved" && saved.partCount).toBe(2);
+    await deleteExplanation(first.explanation.id);
+    const gone = await saveBoard({ layers: layers(board()), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    expect(gone.kind === "conflicts" && gone.conflicts.map((item) => item.kind)).toEqual(["cardDeleted"]);
+    const again = await saveBoard({ layers: layers(board()), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", decisions: { board: "newCard" } });
+    expect(again.kind === "saved" && again.explanation.id).not.toBe(first.explanation.id);
   });
 
   it("a drawing's own card stays one card even with several drawings, and storage refuses to nest it", async () => {

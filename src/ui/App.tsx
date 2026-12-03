@@ -8,11 +8,12 @@ import { DEFAULT_TAGS } from "../domain/tagRegistry";
 import type { ExplanationDefaults } from "./ExplanationDialog";
 import { ExplanationDialog } from "./ExplanationDialog";
 import { LibraryScreen } from "./LibraryScreen";
-import { EMPTY_HISTORY, recordAction, redo, undo, type CanvasLayerState, type CellChange, type HistoryState } from "../domain/history";
+import { EMPTY_HISTORY, recordAction, redo, undo, type CanvasLayerState, type CellChange, type HistoryAction, type HistoryState } from "../domain/history";
 import { activateDraftSnapshot, deleteDraftSnapshot, loadActiveDraft, loadDraftSnapshots, requestPersistentStorage, saveActiveDraft, saveDraftSnapshot, type DraftContext, type StoredDraft } from "../storage/draftStorage";
 import { addCustomTag, detachPart, loadLibrary, updateExplanationDetails, type ExplanationInput } from "../storage/libraryStorage";
-import { describeBoardDrawings, effectiveSaveMode, placedPartsOf, saveBoard, type SaveBoardResult } from "../storage/boardSave";
-import { automaticPartTitle, composeParts, containersOf, isMultiCard, matchDrawingsToParts, resolvePartCollisions, splitBoardIntoDrawings, type PlacedPart } from "../domain/multiDrawing";
+import { describeBoardDrawings, effectiveSaveMode, findBoardConflicts, placedPartsOf, saveBoard, type BoardConflict, type BoardDecision, type KnownPart, type SaveBoardResult } from "../storage/boardSave";
+import { BoardConflictDialog, type ConflictAnswer } from "./BoardConflictDialog";
+import { automaticPartTitle, composeParts, containersOf, isMultiCard, matchDrawingsToParts, resolvePartCollisions, splitBoardIntoDrawings, type BoardLayers, type PlacedPart } from "../domain/multiDrawing";
 import { PartDetailsDialog } from "./PartDetailsDialog";
 import type { BoardSaveChoice } from "./ExplanationDialog";
 import { layoutRunLabels, toInsideCellLabels } from "./runLabels";
@@ -204,11 +205,19 @@ export function App() {
   const [hoveredNoteId, setHoveredNoteId] = useState<string>();
   // Multi-drawing cards (D-097): the card on the board, the multi-drawing cards it is part of, and its parts.
   const [cardContext, setCardContext] = useState<{ current?: DiagramExplanation; containers: DiagramExplanation[]; parts: PlacedPart[]; titles: Map<string, string> }>({ containers: [], parts: [], titles: new Map() });
+  const cardContextRef = useRef(cardContext);
+  cardContextRef.current = cardContext;
   const [cardContextVersion, setCardContextVersion] = useState(0);
   const [hoveredPartId, setHoveredPartId] = useState<string>();
   const [partDetails, setPartDetails] = useState<{ card: DiagramExplanation; containerTitle: string }>();
   // D-101: a visible notice when a drawing leaves a multi-drawing card, comes back, or is moved aside.
   const [relationNotice, setRelationNotice] = useState("");
+  // D-102: a board change that goes against a card waits for the user's answer.
+  const [boardConflicts, setBoardConflicts] = useState<{ conflicts: BoardConflict[]; then: "autosave" | "dialog" }>();
+  const [afterConflicts, setAfterConflicts] = useState<"autosave" | "dialog">();
+  const boardConflictsOpenRef = useRef(false);
+  const boardDecisionsRef = useRef<Record<string, BoardDecision>>({});
+  const savedHistoryTopRef = useRef<HistoryAction | undefined>(undefined);
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -1547,8 +1556,10 @@ export function App() {
     try {
       const library = await loadLibrary();
       setAvailableTags([...DEFAULT_TAGS, ...library.customTags.map((tag) => tag.title)]);
+      const conflicts = findBoardConflicts(boardLayers(), draftContext.explanationId, library, { removed: draftContext.removedParts, decisions: boardDecisionsRef.current, knownParts: knownParts(), mode: draftContext.saveMode });
+      if (conflicts.length) { askBoardConflicts(conflicts, "dialog"); return; }
       const existingExplanation = draftContext.explanationId ? library.explanations.find((item) => item.id === draftContext.explanationId) : undefined;
-      const drawings = describeBoardDrawings(boardLayers(), draftContext.explanationId, library, draftContext.removedParts);
+      const drawings = describeBoardDrawings(boardLayers(), draftContext.explanationId, library, draftContext.removedParts, boardDecisionsRef.current);
       const partOf = existingExplanation && !isMultiCard(existingExplanation) ? containersOf(existingExplanation.id, library.explanations) : [];
       setExplanationDefaults({
         drawings,
@@ -1592,27 +1603,105 @@ export function App() {
 
   const boardLayers = () => ({ cells: [...cellsRef.current.values()], overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] });
 
+  /** The parts as this board knew them, to notice one deleted in the library meanwhile (D-102). */
+  const knownParts = (): KnownPart[] => cardContextRef.current.parts.map((part) => ({ ...part, title: cardContextRef.current.titles.get(part.explanationId) ?? "" }));
+
+  /** After a save: the board's state to go back to, and answers that are used up (D-102). */
+  const boardSaved = (top: HistoryAction | undefined = historyRef.current.past.at(-1)) => {
+    savedHistoryTopRef.current = top;
+    boardDecisionsRef.current = Object.fromEntries(Object.entries(boardDecisionsRef.current).filter(([, value]) => value === "together"));
+  };
+
+  const askBoardConflicts = (conflicts: BoardConflict[], then: "autosave" | "dialog") => {
+    if (boardConflictsOpenRef.current) return;
+    boardConflictsOpenRef.current = true;
+    setBoardConflicts({ conflicts, then });
+  };
+
+  const closeBoardConflicts = (then?: "autosave" | "dialog") => {
+    boardConflictsOpenRef.current = false;
+    setBoardConflicts(undefined);
+    if (then) setAfterConflicts(then);
+  };
+
+  /** Puts the board back as it was at the last save, as undo steps (Ctrl+Y brings the change back). */
+  const undoToLastSave = () => {
+    let history = historyRef.current;
+    let nextCells = cellsRef.current;
+    let layers: CanvasLayerState = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    while (history.past.length && history.past.at(-1) !== savedHistoryTopRef.current) {
+      const result = undo(history, nextCells, layers);
+      history = result.history; nextCells = result.cells;
+      if (result.layers) layers = result.layers;
+    }
+    historyRef.current = history;
+    setHistory(history);
+    updateCells(nextCells);
+    setDraftContext((current) => ({ ...current, ...layers }));
+    setSelectedArea(undefined);
+    closeBoardConflicts();
+    setStatus("הלוח חזר למצב של השמירה האחרונה");
+  };
+
+  /** Takes a drawing off the board, as one undo step. */
+  const removeFromBoard = (drawing: BoardLayers) => {
+    const next = new Map(cellsRef.current);
+    const changes: CellChange[] = [];
+    for (const cell of drawing.cells) {
+      const key = cellKey({ x: cell.x, y: cell.y });
+      const before = next.get(key);
+      if (!before) continue;
+      changes.push({ key, before });
+      next.delete(key);
+    }
+    const overlayIds = new Set(drawing.overlayCells.map((item) => item.id));
+    const textIds = new Set(drawing.annotations.map((item) => item.id));
+    const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    const after = { overlayCells: before.overlayCells.filter((item) => !overlayIds.has(item.id)), annotations: before.annotations.filter((item) => !textIds.has(item.id)) };
+    updateCells(next);
+    setDraftContext((current) => ({ ...current, ...after }));
+    commitAction("הסרת ציור שנמחק מהספריה", changes, { before, after });
+  };
+
+  const answerBoardConflicts = (answers: Record<string, ConflictAnswer>) => {
+    const then = boardConflicts?.then;
+    for (const conflict of boardConflicts?.conflicts ?? []) {
+      const answer = answers[conflict.key];
+      if (answer === "remove" && conflict.drawing) removeFromBoard(conflict.drawing);
+      else if (answer === "detach") {
+        setDraftContext((current) => ({ ...current, explanationId: undefined, baseGeometryId: undefined, title: "", explanation: "", saveMode: undefined, removedParts: undefined }));
+        setStatus("הלוח נשאר כמו שהוא, בלי כרטיס בספריה.");
+      } else if (answer && answer !== "remove") boardDecisionsRef.current = { ...boardDecisionsRef.current, [conflict.key]: answer };
+    }
+    autoSaveSignatureRef.current = "";
+    closeBoardConflicts(Object.values(answers).includes("detach") ? undefined : then);
+  };
+
   const savedMessage = (result: Extract<SaveBoardResult, { kind: "saved" }>, fallback: string) => {
     const moved = result.movedInContainers.length ? ` ציור הוזז הצידה ב„${result.movedInContainers[0]!.containerTitle}” כי נגע בציור אחר.` : "";
     // D-101: say plainly when a drawing leaves the card or comes back; its card is never deleted here.
     const names = (items: Array<{ title: string }>) => items.map((item) => `„${item.title}”`).join(", ");
-    if (result.newlyRemoved.length || result.restored.length || result.movedInContainers.length) {
-      const notice = result.newlyRemoved.length ? `${names(result.newlyRemoved)} יצא מהכרטיס ונשאר בספריה ככרטיס רגיל. כדי להחזיר: Ctrl+Z, או לצייר אותו מחדש באותו מקום.`
-        : result.restored.length ? `${names(result.restored)} חזר לכרטיס, עם השם וההסבר שלו.` : moved.trim();
-      setRelationNotice(notice);
-    }
-    if (result.newlyRemoved.length) return `${names(result.newlyRemoved)} יצא מהכרטיס ונשאר בספריה ככרטיס רגיל. כדי להחזיר: Ctrl+Z, או לצייר אותו מחדש באותו מקום.${moved}`;
-    if (result.restored.length) return `${names(result.restored)} חזר לכרטיס, עם השם וההסבר שלו.${moved}`;
+    // D-102: only what the user chose in the question window, said once more; cards nobody wrote in follow the board quietly.
+    const asked = result.deleted.filter((item) => !/ — ציור \d+$/.test(item.title));
+    const parts = [
+      result.newlyRemoved.length ? `${names(result.newlyRemoved)} נשאר בספריה ככרטיס נפרד.` : "",
+      asked.length ? `הכרטיס ${names(asked)} נמחק מהספריה.` : "",
+      result.restored.length ? `${names(result.restored)} חזר לכרטיס, עם השם וההסבר שלו.` : "",
+    ].filter(Boolean).join(" ");
+    if (parts || moved) setRelationNotice((parts + moved).trim());
+    if (parts) return parts + moved;
     return (result.mode === "multi" ? `נשמר ככרטיס מרובה ציורים (${result.partCount === 1 ? "ציור אחד" : `${result.partCount} ציורים`})` : fallback) + moved;
   };
 
   const saveToLibrary = async (input: ExplanationInput, duplicateAction?: "attach", board?: BoardSaveChoice) => {
     const mode = duplicateAction ? "single" : board?.mode ?? draftContext.saveMode;
-    const result = await saveBoard({ layers: boardLayers(), input, explanationId: draftContext.explanationId, baseGeometryId: draftContext.baseGeometryId, mode, partDetails: board?.partDetails, duplicateAction, removedParts: draftContext.removedParts });
+    const result = await saveBoard({ layers: boardLayers(), input, explanationId: draftContext.explanationId, baseGeometryId: draftContext.baseGeometryId, mode, partDetails: board?.partDetails, duplicateAction, removedParts: draftContext.removedParts, decisions: boardDecisionsRef.current, knownParts: knownParts() });
     if (result.kind === "duplicate") {
       setDuplicateGeometry(result.geometry);
       return;
     }
+    if (result.kind === "conflicts") { setShowExplanationDialog(false); askBoardConflicts(result.conflicts, "dialog"); return; }
+    boardSaved();
     setDraftContext((current) => ({ ...current, explanationId: result.explanation.id, baseGeometryId: result.geometry.id, title: input.title, explanation: input.content, ...(board ? { saveMode: board.mode } : {}), removedParts: result.removedParts }));
     setDuplicateGeometry(undefined);
     setShowExplanationDialog(false);
@@ -1628,8 +1717,9 @@ export function App() {
     if (!title || (cellsSnapshot.length === 0 && overlays.length === 0 && annotations.length === 0)) return false;
     const signature = JSON.stringify([title, draftContext.explanation ?? "", cellsSnapshot, overlays, annotations]);
     if (signature === autoSaveSignatureRef.current) return true;
-    if (autoSaveInFlightRef.current) return false;
+    if (autoSaveInFlightRef.current || boardConflictsOpenRef.current) return false;
     autoSaveInFlightRef.current = true;
+    const snapshotTop = historyRef.current.past.at(-1);
     try {
       const library = await loadLibrary();
       const existing = draftContext.explanationId ? library.explanations.find((item) => item.id === draftContext.explanationId) : undefined;
@@ -1643,13 +1733,19 @@ export function App() {
         personalNote: note,
       };
       const layers = { cells: cellsSnapshot, overlayCells: overlays, annotations };
-      const options = { layers, input, explanationId: draftContext.explanationId, baseGeometryId: draftContext.baseGeometryId, mode: draftContext.saveMode, removedParts: draftContext.removedParts };
+      const options = { layers, input, explanationId: draftContext.explanationId, baseGeometryId: draftContext.baseGeometryId, mode: draftContext.saveMode, removedParts: draftContext.removedParts, decisions: boardDecisionsRef.current, knownParts: knownParts() };
       let result = await saveBoard(options);
       const matchedExistingGeometry = result.kind === "duplicate";
       if (matchedExistingGeometry) result = await saveBoard({ ...options, mode: "single", duplicateAction: "attach" });
+      if (result.kind === "conflicts") {
+        askBoardConflicts(result.conflicts, "autosave");
+        setStatus("הלוח לא נשמר עדיין: יש שאלה שצריך לענות עליה.");
+        return false;
+      }
       if (result.kind !== "saved") throw new Error("שמירת הציור בספריה לא הושלמה.");
       const saved = result;
       autoSaveSignatureRef.current = signature;
+      boardSaved(snapshotTop);
       setDraftContext((current) => ({ ...current, explanationId: saved.explanation.id, baseGeometryId: saved.geometry.id, removedParts: saved.removedParts }));
       setStatus(matchedExistingGeometry ? "הציור נשמר לצד הסבר קיים לאותה צורה" : savedMessage(saved, "הציור נשמר בספריה"));
       setCardContextVersion((value) => value + 1);
@@ -1661,6 +1757,16 @@ export function App() {
       autoSaveInFlightRef.current = false;
     }
   }, [draftContext]);
+
+  useEffect(() => {
+    if (!afterConflicts) return;
+    setAfterConflicts(undefined);
+    if (afterConflicts === "dialog") void openExplanationDialog();
+    else void autoSaveNamedDrawing();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [afterConflicts]);
+
+  useEffect(() => { boardDecisionsRef.current = {}; }, [draftContext.explanationId]);
 
   useEffect(() => {
     if (!loaded || !draftContext.title?.trim() || (cells.size === 0 && !draftContext.overlayCells?.length && !draftContext.annotations?.length)) return;
@@ -2016,6 +2122,7 @@ export function App() {
       {showFolderSettings && <FolderSettingsDialog path={dataFolder?.dataDirectory ?? ""} fileName={dataFolder?.fileName ?? "eruvin-notebook-data.json"} syncStatus={folderSyncStatus} error={folderSyncError} onChoose={() => void chooseDataFolder()} onReload={() => void reloadDataFolder()} onClose={() => setShowFolderSettings(false)} />}
       {textDialog && <CanvasTextDialog value={textDialog.annotation} isNew={textDialog.isNew} onSave={saveCanvasText} onDelete={deleteCanvasText} onCancel={() => setTextDialog(undefined)} />}
       {showRecentDrafts && <RecentDraftsDialog drafts={recentDrafts} onClose={() => setShowRecentDrafts(false)} onOpen={(draft) => void openSavedDraft(draft)} onDelete={(draft) => void removeSavedDraft(draft)} />}
+      {boardConflicts && <BoardConflictDialog conflicts={boardConflicts.conflicts} canUndo={history.past.length > 0 && history.past.at(-1) !== savedHistoryTopRef.current} onAnswer={answerBoardConflicts} onUndo={undoToLastSave} />}
       {relationNotice && <div className="saved-draft-toast relation-notice" role="status"><span>{relationNotice}</span><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setRelationNotice("")}>×</button></div>}
       {previousDraftSaved && <div className="saved-draft-toast" role="status"><span>הציור הקודם נשמר.</span><button type="button" className="text-button" onClick={() => void showDraftHistory()}>פתח ציורים קודמים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setPreviousDraftSaved(false)}>×</button></div>}
       <FeedbackButton variant="floating" label="הערה למפתח" context={{ location: "לוח הציור", targetId: draftContext.explanationId ?? draftContext.baseGeometryId, targetLabel: draftContext.title?.trim() || "ציור ללא שם", details: `כלי פעיל: ${tool}` }} />

@@ -630,3 +630,10 @@ button.part-badge:hover { background: #dde9f2; }
 .multi-part-open span { display: grid; gap: 2px; }
 .multi-part-open small { color: #5f6f7c; }
 .merge-list { margin: 0; padding-inline-start: 20px; }
+
+/* D-102: questions when a board change goes against a card */
+.board-conflict-dialog { max-width: min(520px, calc(100vw - 32px)); }
+.board-conflict { border: 1px solid #d6dee6; border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; }
+.board-conflict legend { font-weight: 600; padding: 0 4px; line-height: 1.5; }
+.board-conflict-dialog .board-conflict-choice { display: flex; color: #263544; font-size: 0.85rem; gap: 8px; align-items: flex-start; margin: 8px 0 0; font-weight: 400; cursor: pointer; line-height: 1.5; }
+.board-conflict-dialog .board-conflict-choice input { width: auto; margin-top: 4px; flex: none; padding: 0; box-shadow: none; }

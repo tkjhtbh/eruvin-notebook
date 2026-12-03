@@ -147,6 +147,11 @@ function contentKeys(layers: Pick<BoardLayers, "cells" | "overlayCells">): Set<s
   ]);
 }
 
+/** The places a stored part covers on its board, to compare with the drawings there (D-102). */
+export function partContentKeys(part: PlacedPart): Set<string> {
+  return contentKeys(placeGeometry(part.geometry, part.x, part.y));
+}
+
 /** The shape of a drawing wherever it stands: what it holds, relative to its own origin. */
 function shapeSignature(layers: Pick<BoardLayers, "cells" | "overlayCells">, origin: { x: number; y: number }): string {
   const cells = layers.cells.map((cell) => [Math.round(cell.x - origin.x), Math.round(cell.y - origin.y), cell.regions.map((region) => region.typeId).join("+")].join(":")).sort();
