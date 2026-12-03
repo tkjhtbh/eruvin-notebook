@@ -18,6 +18,7 @@ export interface LibraryData {
   notes: PersonalNote[];
   collections: DiagramCollection[];
   customTags: DiagramTag[];
+  /** Old "linked drawings" (D-030): read only so backups keep them; no screen shows them (D-099). */
   links: DiagramLink[];
 }
 
@@ -144,40 +145,6 @@ export async function addCustomTag(titleInput: string): Promise<DiagramTag> {
     store.put(tag);
     await transactionResult(transaction);
     return tag;
-  } finally { database.close(); }
-}
-
-export async function createDiagramLink(fromExplanationId: string, toExplanationId: string, conditionInput: string): Promise<DiagramLink> {
-  const condition = conditionInput.trim();
-  if (!condition) throw new Error("צריך לכתוב מה הקשר בין הציורים.");
-  if (fromExplanationId === toExplanationId) throw new Error("צריך לבחור ציור אחר לקישור.");
-  const database = await openNotebookDatabase();
-  try {
-    const transaction = database.transaction([EXPLANATIONS, LINKS], "readwrite");
-    const explanationStore = transaction.objectStore(EXPLANATIONS);
-    const [from, to] = await Promise.all([
-      requestResult(explanationStore.get(fromExplanationId) as IDBRequest<DiagramExplanation | undefined>),
-      requestResult(explanationStore.get(toExplanationId) as IDBRequest<DiagramExplanation | undefined>),
-    ]);
-    if (!from || !to) throw new Error("אחד ההסברים לקישור לא נמצא בספרייה.");
-    const linksStore = transaction.objectStore(LINKS);
-    const existing = await requestResult(linksStore.getAll() as IDBRequest<DiagramLink[]>);
-    if (existing.some((link) => link.fromExplanationId === fromExplanationId && link.toExplanationId === toExplanationId && link.condition === condition)) {
-      throw new Error("הקישור הזה כבר קיים.");
-    }
-    const link: DiagramLink = { id: crypto.randomUUID(), fromExplanationId, toExplanationId, condition, createdAt: new Date().toISOString() };
-    linksStore.put(link);
-    await transactionResult(transaction);
-    return link;
-  } finally { database.close(); }
-}
-
-export async function deleteDiagramLink(linkId: string): Promise<void> {
-  const database = await openNotebookDatabase();
-  try {
-    const transaction = database.transaction(LINKS, "readwrite");
-    transaction.objectStore(LINKS).delete(linkId);
-    await transactionResult(transaction);
   } finally { database.close(); }
 }
 
@@ -371,6 +338,7 @@ export async function deleteExplanation(explanationId: string): Promise<void> {
     explanationStore.delete(explanationId);
     const notes = await requestResult(transaction.objectStore(NOTES).getAll() as IDBRequest<PersonalNote[]>);
     for (const note of notes.filter((item) => item.explanationId === explanationId)) transaction.objectStore(NOTES).delete(note.id);
+    // Old "linked drawings" (D-030) have no screen any more (D-099), but a link to a deleted card would break the backup.
     const links = await requestResult(transaction.objectStore(LINKS).getAll() as IDBRequest<DiagramLink[]>);
     for (const link of links.filter((item) => item.fromExplanationId === explanationId || item.toExplanationId === explanationId)) transaction.objectStore(LINKS).delete(link.id);
     const explanations = await requestResult(explanationStore.getAll() as IDBRequest<DiagramExplanation[]>);

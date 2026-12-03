@@ -218,3 +218,25 @@ describe("saving the board (D-096)", () => {
     expect(library.explanations.find((item) => item.id === first.explanation.id)?.kind).toBeUndefined();
   });
 });
+
+describe("old links (D-099)", () => {
+  it("keeps links from an old schema 2 backup through import and the next export, without any screen", async () => {
+    const a = await saveExplanation(row(0, 0, 1), input("א"));
+    const b = await saveExplanation(row(0, 0, 2), input("ב"));
+    if (a.kind !== "saved" || b.kind !== "saved") throw new Error("setup failed");
+    const backup = JSON.parse(JSON.stringify(await createNotebookBackup([], {}))) as LibraryBackup;
+    backup.schemaVersion = 2;
+    backup.links = [{ id: "link-1", fromExplanationId: a.explanation.id, toExplanationId: b.explanation.id, condition: "אם כך אז כך", createdAt: "2026-01-01T00:00:00.000Z" }];
+    globalThis.indexedDB = new IDBFactory();
+    (window as unknown as { indexedDB: IDBFactory }).indexedDB = globalThis.indexedDB;
+    await importNotebookBackup(backup);
+    const again = await createNotebookBackup([], {});
+    expect(again.schemaVersion).toBe(3);
+    expect(again.links.map((link) => link.condition)).toEqual(["אם כך אז כך"]);
+    // Deleting a linked card still removes its old link, so the next backup stays valid.
+    await deleteExplanation(a.explanation.id);
+    const afterDelete = await createNotebookBackup([], {});
+    expect(afterDelete.links).toHaveLength(0);
+    expect(() => validateNotebookBackup(JSON.parse(JSON.stringify(afterDelete)))).not.toThrow();
+  });
+});

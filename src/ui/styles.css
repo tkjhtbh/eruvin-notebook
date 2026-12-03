@@ -271,13 +271,6 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .explanation-excerpt-wrap { max-width: 760px; }
 .explanation-excerpt-wrap .explanation-excerpt { margin: 6px 0 0; }
 .explanation-expand { padding: 2px 0; }
-.diagram-comparison { margin-top: 16px; padding: 12px; border: 1px solid #dfe6eb; border-radius: var(--radius); background: #f8fafb; }
-.diagram-comparison-heading { display: flex; justify-content: space-between; align-items: center; }
-.diagram-comparison-heading h3 { margin: 0; font-size: 0.938rem; }
-.diagram-comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-.diagram-comparison-grid figure { min-width: 0; margin: 0; }
-.diagram-comparison-grid figcaption { margin: 8px 0 5px; font-size: 0.813rem; font-weight: 700; }
-.diagram-comparison-grid .diagram-preview { height: 220px; }
 .explanation-actions { flex-shrink: 0; }
 .library-empty { text-align: center; padding: 72px 20px; color: #7b8894; border: 1px dashed #dce3e8; border-radius: var(--radius); background: #fff; }
 .library-empty strong { display: block; color: #334657; font-size: 1.063rem; margin-bottom: 6px; }
@@ -344,17 +337,6 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .backup-header-status.backup-due { color: #975b1b; font-weight: 700; }
 .backup-due-button { border-color: #ddb777; color: #80551e; background: #fff9ed; }
 .backup-due-button:hover { background: #fff1d9; }
-.diagram-links { border-top: 1px solid #e8edf0; padding-top: 12px; margin-top: 14px; }
-.diagram-links h3 { margin: 0 0 9px; font-size: 0.875rem; }
-.diagram-links > p { color: #83909b; font-size: 0.75rem; }
-.diagram-link-row { display: flex; align-items: center; gap: 8px; border-top: 1px solid #eef1f3; padding: 8px 0; }
-.diagram-link-row > div { flex: 1; min-width: 0; }
-.diagram-link-row strong { font-size: 0.75rem; }
-.diagram-link-row p { margin: 4px 0 0; color: #667480; font-size: 0.75rem; white-space: pre-wrap; }
-.diagram-link-form { display: grid; gap: 9px; margin-top: 12px; padding: 12px; background: #f7f9fa; border-radius: var(--radius); }
-.diagram-link-form label { display: grid; gap: 5px; color: #556573; font-size: 0.75rem; }
-.diagram-link-form select, .diagram-link-form textarea { width: 100%; border: 1px solid #dce3e8; border-radius: var(--radius); background: #fff; color: #263544; padding: 8px 9px; font: inherit; font-size: 0.813rem; }
-.diagram-link-form textarea { resize: vertical; line-height: 1.5; }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 13px; margin-top: 13px; }
 .subdivision-dialog { width: min(520px, 100%); }
 .subdivision-options { display: flex; flex-wrap: wrap; gap: 16px; margin: 16px 0 0; padding: 10px 12px 12px; border: 1px solid #e2e7eb; border-radius: var(--radius); }
@@ -464,7 +446,6 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
   .library-card-actions, .explanation-actions { flex-wrap: wrap; }
   .collection-active-item { grid-template-columns: 1fr; }
   .collection-active-item .diagram-preview { height: 155px; }
-  .diagram-comparison-grid .diagram-preview { height: 150px; }
   .library-card-heading > div:first-child { grid-template-columns: 72px auto; }
   .library-card-heading > div:first-child .diagram-preview { width: 72px; height: 50px; }
   .collection-manager-row { flex-wrap: wrap; }

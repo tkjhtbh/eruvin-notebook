@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink } from "../domain/model";
+import type { DiagramCollection, DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { containersOf, isMultiCard } from "../domain/multiDrawing";
-import { assignExplanationToCollection, createDiagramLink, deleteCollection, deleteDiagramLink, deleteExplanation, dissolveMultiCard, loadLibrary, mergeIntoMultiCard, moveExplanationInCollection, saveCollection, updateExplanationDetails, type ExplanationDetailsInput, type LibraryData } from "../storage/libraryStorage";
+import { assignExplanationToCollection, deleteCollection, deleteExplanation, dissolveMultiCard, loadLibrary, mergeIntoMultiCard, moveExplanationInCollection, saveCollection, updateExplanationDetails, type ExplanationDetailsInput, type LibraryData } from "../storage/libraryStorage";
 import { CollectionDialog } from "./CollectionDialog";
 import { DiagramPreview } from "./DiagramPreview";
 import { DiagramExportActions } from "./DiagramExportActions";
@@ -198,17 +198,6 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
     finally { setPendingDelete(undefined); }
   };
 
-  const addLink = async (toExplanationId: string, condition: string) => {
-    if (!viewing) return;
-    await createDiagramLink(viewing.explanation.id, toExplanationId, condition);
-    await refresh();
-  };
-
-  const removeLink = async (linkId: string) => {
-    await deleteDiagramLink(linkId);
-    await refresh();
-  };
-
   return (
     <main className={`app-shell library-shell ${mode === "drawer" ? "library-drawer" : ""}`} dir="rtl">
       <header className="topbar library-topbar"><div className="brand-mark" aria-hidden="true">ע</div><div className="brand-copy"><h1>מחברת עירובין</h1></div><WorkspaceTabs active="library" onBoard={onBack} onLibrary={() => undefined} onRecent={onRecent} /><span className="library-top-spacer" />{mode === "page" && <ToolbarIconButton icon="new" label="ציור חדש" onClick={onNew} />}{mode === "page" && onBackup && <ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={onBackup} />}<FeedbackButton variant="toolbar" label="הערה על הספריה" context={{ location: "הספריה", targetLabel: selectedCollection?.title ?? "כל הספריה", details: `חיפוש: ${query || "ללא"}; מיון: ${sortBy}` }} /></header>
@@ -242,7 +231,7 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
       {showCollectionDialog && <CollectionDialog key={editingCollection?.id ?? "new-collection"} collection={editingCollection} onCancel={() => { setShowCollectionDialog(false); setEditingCollection(undefined); }} onSave={saveCollectionFromDialog} />}
       {showBatchExport && exportRows.length > 0 && <BatchExportDialog rows={exportRows} onClose={() => setShowBatchExport(false)} />}
       {showMerge && <MergeDialog titles={data.explanations.filter((item) => selectedForExport.has(item.id)).map((item) => item.title)} onCancel={() => setShowMerge(false)} onMerge={mergeSelected} />}
-      {viewing && <DiagramViewDialog key={viewing.explanation.id} geometry={viewing.geometry} explanation={viewing.explanation} personalNote={data.notes.find((note) => note.explanationId === viewing.explanation.id)?.content} links={data.links} explanations={data.explanations} geometries={data.geometries} onClose={() => setViewing(undefined)} onEdit={() => onOpen(viewing.geometry, viewing.explanation)} onUpdateDetails={updateViewingDetails} onAddLink={addLink} onRemoveLink={removeLink} onViewLinked={(explanation, geometry) => setViewing({ explanation, geometry })} onViewCard={viewCard} onDissolve={() => void dissolve(viewing.explanation)} />}
+      {viewing && <DiagramViewDialog key={viewing.explanation.id} geometry={viewing.geometry} explanation={viewing.explanation} personalNote={data.notes.find((note) => note.explanationId === viewing.explanation.id)?.content} explanations={data.explanations} geometries={data.geometries} onClose={() => setViewing(undefined)} onEdit={() => onOpen(viewing.geometry, viewing.explanation)} onUpdateDetails={updateViewingDetails} onViewCard={viewCard} onDissolve={() => void dissolve(viewing.explanation)} />}
     </main>
   );
 }
@@ -270,19 +259,11 @@ function SourceCitation({ explanation }: { explanation: DiagramExplanation }) {
 }
 function TrashIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3" /></svg>; }
 
-function DiagramViewDialog({ geometry, explanation, personalNote, links, explanations, geometries, onClose, onEdit, onUpdateDetails, onAddLink, onRemoveLink, onViewLinked, onViewCard, onDissolve }: { geometry: DiagramGeometry; explanation: DiagramExplanation; personalNote?: string; links: DiagramLink[]; explanations: DiagramExplanation[]; geometries: DiagramGeometry[]; onClose: () => void; onEdit: () => void; onUpdateDetails: (input: ExplanationDetailsInput) => Promise<DiagramExplanation>; onAddLink: (toId: string, condition: string) => Promise<void>; onRemoveLink: (id: string) => Promise<void>; onViewLinked: (explanation: DiagramExplanation, geometry: DiagramGeometry) => void; onViewCard: (id: string) => void; onDissolve: () => void }) {
-  const [targetId, setTargetId] = useState("");
-  const [condition, setCondition] = useState("");
-  const [linkError, setLinkError] = useState("");
-  const [savingLink, setSavingLink] = useState(false);
-  const [comparisonExplanationId, setComparisonExplanationId] = useState<string>();
+function DiagramViewDialog({ geometry, explanation, personalNote, explanations, geometries, onClose, onEdit, onUpdateDetails, onViewCard, onDissolve }: { geometry: DiagramGeometry; explanation: DiagramExplanation; personalNote?: string; explanations: DiagramExplanation[]; geometries: DiagramGeometry[]; onClose: () => void; onEdit: () => void; onUpdateDetails: (input: ExplanationDetailsInput) => Promise<DiagramExplanation>; onViewCard: (id: string) => void; onDissolve: () => void }) {
   const [editingDetails, setEditingDetails] = useState(false);
   const [details, setDetails] = useState<ExplanationDetailsInput>({ title: explanation.title, source: explanation.source, tags: explanation.tags, content: explanation.content, personalNote: personalNote ?? "" });
   const [detailsStatus, setDetailsStatus] = useState("");
   const savedDetailsRef = useRef(JSON.stringify(details));
-  const related = links.filter((link) => link.fromExplanationId === explanation.id || link.toExplanationId === explanation.id);
-  const comparisonExplanation = explanations.find((item) => item.id === comparisonExplanationId);
-  const comparisonGeometry = comparisonExplanation && geometries.find((item) => item.id === comparisonExplanation.geometryId);
   const detailsSignature = JSON.stringify(details);
   const saveDetails = useCallback(async () => {
     const signature = JSON.stringify(details);
@@ -297,18 +278,6 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
     return () => window.clearTimeout(timer);
   }, [detailsSignature, editingDetails, saveDetails]);
   const closeDialog = async () => { try { await saveDetails(); onClose(); } catch { /* Keep the dialog open when pending edits could not be saved. */ } };
-  const submitLink = async (event: FormEvent) => {
-    event.preventDefault();
-    setSavingLink(true); setLinkError("");
-    try { await onAddLink(targetId, condition); setTargetId(""); setCondition(""); }
-    catch (error) { setLinkError(error instanceof Error ? error.message : "שמירת הקישור נכשלה."); }
-    finally { setSavingLink(false); }
-  };
-  const removeLink = async (id: string) => {
-    setLinkError("");
-    try { await onRemoveLink(id); }
-    catch (error) { setLinkError(error instanceof Error ? error.message : "מחיקת הקישור נכשלה."); }
-  };
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-view-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-view-title">
     <div className="dialog-heading"><div><p className="eyebrow">פרטי הציור</p><h2 id="diagram-view-title">{details.title || explanation.title}</h2></div><div className="dialog-heading-actions"><FeedbackButton variant="dialog" label="הערה על תצוגת הציור" context={{ location: "חלון תצוגת ציור בספריה", targetId: geometry.id, targetLabel: explanation.title, details: `מקור: ${explanation.source || "לא צוין"}` }} /><button type="button" className="icon-button" aria-label="סגור תצוגה" onClick={() => void closeDialog()}>×</button></div></div>
     <DiagramPreview geometry={geometry} className="diagram-view-preview" showNumbers />
@@ -331,19 +300,6 @@ function DiagramViewDialog({ geometry, explanation, personalNote, links, explana
       {details.content && <div className="diagram-view-text"><strong>הסבר</strong><p>{details.content}</p></div>}
       {details.personalNote && <div className="diagram-view-text private-view-note"><strong>הערה אישית — פרטית</strong><p>{details.personalNote}</p></div>}
     </>}
-    <section className="diagram-links"><h3>ציורים מקושרים</h3>{related.length === 0 && <p>עדיין אין קישורים לציור הזה.</p>}
-      {related.map((link) => {
-        const outgoing = link.fromExplanationId === explanation.id;
-        const other = explanations.find((item) => item.id === (outgoing ? link.toExplanationId : link.fromExplanationId));
-        const otherGeometry = other && geometries.find((item) => item.id === other.geometryId);
-        return <div className="diagram-link-row" key={link.id}><div><strong>{outgoing ? "מוביל אל" : "מגיע מ־"} {other?.title ?? "ציור חסר"}</strong><p>{link.condition}</p></div>{other && otherGeometry && <><button type="button" className="icon-button view-icon-button" aria-label={`צפה: ${other.title}`} onClick={() => onViewLinked(other, otherGeometry)}><EyeIcon /></button><button type="button" className="text-button" onClick={() => setComparisonExplanationId(other.id)}>השווה לצד הציור</button></>}<button type="button" className="text-button danger-text" onClick={() => void removeLink(link.id)}>הסר קישור</button></div>;
-      })}
-      <form className="diagram-link-form" onSubmit={(event) => void submitLink(event)}><label>קשר אל<select required value={targetId} onChange={(event) => setTargetId(event.target.value)}><option value="">בחר</option>{explanations.filter((item) => item.id !== explanation.id).map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label><label>מה הקשר? (למשל: אם כך, אז כך)<textarea required rows={2} value={condition} onChange={(event) => setCondition(event.target.value)} /></label>{linkError && <p className="form-error" role="alert">{linkError}</p>}<button type="submit" className="secondary-button" disabled={savingLink || !targetId || !condition.trim()}>{savingLink ? "שומר…" : "צור קישור"}</button></form>
-    </section>
-    {comparisonExplanation && comparisonGeometry && <section className="diagram-comparison" aria-label="השוואת ציורים">
-      <div className="diagram-comparison-heading"><h3>השוואת ציורים</h3><button type="button" className="text-button" onClick={() => setComparisonExplanationId(undefined)}>סגירה</button></div>
-      <div className="diagram-comparison-grid"><figure><figcaption>{explanation.title}</figcaption><DiagramPreview geometry={geometry} showNumbers /></figure><figure><figcaption>{comparisonExplanation.title}</figcaption><DiagramPreview geometry={comparisonGeometry} showNumbers /></figure></div>
-    </section>}
     <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void closeDialog()}>סגור</button><button type="button" className="secondary-button" onClick={() => setEditingDetails((value) => !value)}>{editingDetails ? "הצג פרטים" : "ערוך פרטים"}</button><DiagramExportActions cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void saveDetails().then(onEdit).catch(() => undefined); }} />{isMultiCard(explanation) && <button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}</div>
   </section></div>;
 }
