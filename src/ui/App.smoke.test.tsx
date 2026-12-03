@@ -11,7 +11,8 @@ describe("application smoke test", () => {
     expect(page).toContain("ספריה");
     expect(page).toContain("בנוי, לא נספר");
     expect(page).toContain("פרוץ, לא נספר");
-    for (const tab of ["בית", "תצוגה", "קובץ", "ציור לפי תיאור"]) expect(page).toContain(`>${tab}</button>`);
+    for (const tab of ["בית", "תצוגה", "ציור לפי תיאור"]) expect(page).toContain(`>${tab}</button>`);
+    expect(page).not.toContain(`>קובץ</button>`);
     expect(page).toContain("aria-label=\"גזור (Ctrl+X)\"");
     expect(page).toContain("aria-label=\"הוסף ציור חדש\"");
     expect(page).toContain("aria-label=\"שם הציור\"");

@@ -199,29 +199,38 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-export-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-export-title">
     <div className="dialog-heading"><div><p className="eyebrow">ייצוא תרשים</p><h2 id="diagram-export-title">{title || "ציור מהלוח"}</h2></div><div className="dialog-heading-actions"><FeedbackButton variant="dialog" label="הערה על חלון הייצוא" context={{ location: "חלון ייצוא של ציור", targetId: geometryId, targetLabel: title || "ציור מהלוח", details: `סגנון: ${style === "monochrome" ? "שחור־לבן" : "צבעוני"}; תצוגה: ${diagramMode === "cells" ? "משבצות" : "קווים"}; מספרים: ${showDimensions ? "מוצגים" : "מוסתרים"}; כותרת ומקור: ${includeCaption ? "כלולים" : "לא כלולים"}` }} /><button type="button" className="icon-button" aria-label="סגור חלון ייצוא" onClick={onClose}>×</button></div></div>
     <div className={`diagram-export-preview ${pngBackground === "transparent" ? "transparent-preview" : ""} ${previewUrls.length > 1 ? "multi-preview" : ""}`}>{previewUrls.map((url, index) => <img key={url} src={url} alt={previewUrls.length > 1 ? `תצוגה מקדימה: ${outputs[index]?.title ?? ""}` : "תצוגה מקדימה של התרשים לייצוא"} />)}</div>
-    {canSplit && <fieldset className="export-style-options"><legend>כרטיס מרובה ציורים</legend>
-      <label><input type="radio" name="export-split" checked={!separately} onChange={() => setSeparately(false)} /> כל הציורים יחד, כמו בלוח</label>
-      <label><input type="radio" name="export-split" checked={separately} onChange={() => setSeparately(true)} /> כל ציור בנפרד ({parts.length} קבצים)</label>
-    </fieldset>}
-    <fieldset className="export-style-options"><legend>סגנון התרשים</legend>
-      <label><input type="radio" name="export-style" checked={style === "monochrome"} onChange={() => setStyle("monochrome")} /> שחור־לבן לדפוס</label>
-      <label><input type="radio" name="export-style" checked={style === "color"} onChange={() => setStyle("color")} /> צבעוני ללימוד</label>
-    </fieldset>
-    <fieldset className="export-style-options"><legend>אופן הצגת הציור</legend>
-      <label><input type="radio" name="diagram-mode" checked={diagramMode === "cells"} onChange={() => setDiagramMode("cells")} /> משבצות מלאות</label>
-      <label><input type="radio" name="diagram-mode" checked={diagramMode === "lines"} onChange={() => setDiagramMode("lines")} /> קווים בלבד ומספרי אורך</label>
-    </fieldset>
-    <fieldset className="export-style-options"><legend>גודל טבעי לשמירה/הדבקה</legend>
-      <label><input type="radio" name="figure-size" checked={figureSize === "inline"} onChange={() => setFigureSize("inline")} /> בתוך טקסט (עד 48 מ״מ)</label>
-      <label><input type="radio" name="figure-size" checked={figureSize === "column"} onChange={() => setFigureSize("column")} /> רוחב עמודה (עד 90 מ״מ)</label>
-      <label><input type="radio" name="figure-size" checked={figureSize === "page"} onChange={() => setFigureSize("page")} /> גדול (עד 160 מ״מ)</label>
-    </fieldset>
-    <label className="export-caption-option"><input type="checkbox" checked={showDimensions} onChange={(event) => setShowDimensions(event.target.checked)} /> להציג מספרי אורך מחוץ לקווים</label>
-    <label className="export-caption-option"><input type="checkbox" checked={includeCaption} onChange={(event) => setIncludeCaption(event.target.checked)} /> לכלול שם ומקור מתחת לתרשים</label>{strokes.length > 0 && <label className="export-caption-option"><input type="checkbox" checked={includeStrokes} onChange={(event) => setIncludeStrokes(event.target.checked)} /> לכלול ציור חופשי</label>}
-    <fieldset className="export-style-options"><legend>רקע לקובץ PNG</legend>
-      <label><input type="radio" name="export-background" checked={pngBackground === "white"} onChange={() => setPngBackground("white")} /> לבן (מומלץ ל-Word ולהדפסה)</label>
-      <label><input type="radio" name="export-background" checked={pngBackground === "transparent"} onChange={() => setPngBackground("transparent")} /> שקוף</label>
-    </fieldset>
+    <div className="export-options-grid">
+      <div className="export-options-column">
+        {canSplit && <fieldset className="export-style-options"><legend>כרטיס מרובה ציורים</legend>
+          <label><input type="radio" name="export-split" checked={!separately} onChange={() => setSeparately(false)} /> כל הציורים יחד, כמו בלוח</label>
+          <label><input type="radio" name="export-split" checked={separately} onChange={() => setSeparately(true)} /> כל ציור בנפרד ({parts.length} קבצים)</label>
+        </fieldset>}
+        <fieldset className="export-style-options"><legend>סגנון התרשים</legend>
+          <label><input type="radio" name="export-style" checked={style === "monochrome"} onChange={() => setStyle("monochrome")} /> שחור־לבן לדפוס</label>
+          <label><input type="radio" name="export-style" checked={style === "color"} onChange={() => setStyle("color")} /> צבעוני ללימוד</label>
+        </fieldset>
+        <fieldset className="export-style-options"><legend>אופן הצגת הציור</legend>
+          <label><input type="radio" name="diagram-mode" checked={diagramMode === "cells"} onChange={() => setDiagramMode("cells")} /> משבצות מלאות</label>
+          <label><input type="radio" name="diagram-mode" checked={diagramMode === "lines"} onChange={() => setDiagramMode("lines")} /> קווים בלבד ומספרי אורך</label>
+        </fieldset>
+        <fieldset className="export-style-options"><legend>גודל טבעי לשמירה/הדבקה</legend>
+          <label><input type="radio" name="figure-size" checked={figureSize === "inline"} onChange={() => setFigureSize("inline")} /> בתוך טקסט (עד 48 מ״מ)</label>
+          <label><input type="radio" name="figure-size" checked={figureSize === "column"} onChange={() => setFigureSize("column")} /> רוחב עמודה (עד 90 מ״מ)</label>
+          <label><input type="radio" name="figure-size" checked={figureSize === "page"} onChange={() => setFigureSize("page")} /> גדול (עד 160 מ״מ)</label>
+        </fieldset>
+      </div>
+      <div className="export-options-column">
+        <fieldset className="export-style-options"><legend>תוכן התרשים</legend>
+          <label><input type="checkbox" checked={showDimensions} onChange={(event) => setShowDimensions(event.target.checked)} /> להציג מספרי אורך מחוץ לקווים</label>
+          <label><input type="checkbox" checked={includeCaption} onChange={(event) => setIncludeCaption(event.target.checked)} /> לכלול שם ומקור מתחת לתרשים</label>
+          {strokes.length > 0 && <label><input type="checkbox" checked={includeStrokes} onChange={(event) => setIncludeStrokes(event.target.checked)} /> לכלול ציור חופשי</label>}
+        </fieldset>
+        <fieldset className="export-style-options"><legend>רקע לקובץ PNG</legend>
+          <label><input type="radio" name="export-background" checked={pngBackground === "white"} onChange={() => setPngBackground("white")} /> לבן (מומלץ ל-Word ולהדפסה)</label>
+          <label><input type="radio" name="export-background" checked={pngBackground === "transparent"} onChange={() => setPngBackground("transparent")} /> שקוף</label>
+        </fieldset>
+      </div>
+    </div>
     <p className="diagram-export-note">SVG נשאר חד בשינוי גודל ומתאים ליישומים שתומכים בגרפיקה וקטורית. PNG מוכן באיכות 300 DPI לפי הגודל הטבעי שנבחר. להפקת PDF לחצו „ייצוא PDF”, ובחלון ההדפסה בחרו „שמירה כ-PDF”. „העתק ל-Word” מעתיק PNG; „העתק SVG” מעתיק את הגרסה הווקטורית.</p>
     {status && <p className="diagram-export-status" role="status" aria-live="polite">{status}</p>}
     <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void copySvg()} disabled={busy || outputs.length > 1} title={outputs.length > 1 ? "העתקה ללוח אפשרית לציור אחד בכל פעם" : undefined}>{busy ? "מכין…" : "העתק SVG"}</button><button type="button" className="secondary-button" onClick={saveSvg} disabled={busy}>שמור SVG</button><button type="button" className="secondary-button" onClick={() => void savePng()} disabled={busy}>{busy ? "מכין…" : "שמור PNG"}</button><button type="button" className="primary-button" onClick={savePdf} disabled={busy}>ייצוא PDF</button><button type="button" className="secondary-button" onClick={onClose} disabled={busy}>סגור</button><button type="button" className="secondary-button" onClick={() => void copyToWord()} disabled={busy || outputs.length > 1} title={outputs.length > 1 ? "העתקה ללוח אפשרית לציור אחד בכל פעם" : undefined}>{busy ? "מכין…" : "העתק ל-Word"}</button></div>

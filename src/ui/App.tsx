@@ -33,7 +33,7 @@ import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "
 import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
 import { drawFreeStroke } from "./freeStrokeCanvas";
-import { TEXT_FONT_OPTIONS, loadTextFontId, saveTextFontId, textFontFamily } from "../domain/textFont";
+import { textFontFamily } from "../domain/textFont";
 import { FREE_STROKE_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
 import { SubdivisionDialog } from "./SubdivisionDialog";
 import { SequenceComposer } from "./SequenceComposer";
@@ -168,11 +168,10 @@ function findCanvasTextAtPoint(
   point: Point,
   cellSize: number,
   offset: Point,
-  fontFamily = "Arial, sans-serif",
 ): CanvasText | undefined {
   for (const annotation of [...annotations].reverse()) {
     context.save();
-    context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px ${fontFamily}`;
+    context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px ${textFontFamily(annotation.fontId)}`;
     const lineWidths = annotation.text.split("\n").map((line) => context.measureText(line).width);
     context.restore();
     if (canvasTextHitTest(annotation, point, lineWidths, cellSize, offset)) return annotation;
@@ -238,13 +237,6 @@ export function App() {
   const [liveStroke, setLiveStroke] = useState<FreeStroke>();
   // Freehand follows the mouse; straight keeps only the start and end points (D-105).
   const [freeShape, setFreeShape] = useState<"freehand" | "straight">("freehand");
-  // Board and floating-note text font (D-113): a display setting kept on this computer.
-  const [textFontId, setTextFontId] = useState(loadTextFontId);
-  const boardTextFont = textFontFamily(textFontId);
-  useEffect(() => {
-    document.documentElement.style.setProperty("--board-text-font", boardTextFont);
-    saveTextFontId(textFontId);
-  }, [boardTextFont, textFontId]);
   const [selectedStrokeId, setSelectedStrokeId] = useState<string>();
   const [strokeMove, setStrokeMove] = useState<{ id: string; dx: number; dy: number }>();
   // Every free-stroke change is one undo step (D-103): the strokes before and after are recorded.
@@ -776,7 +768,7 @@ export function App() {
       const x = annotation.x * cellSize + offset.x;
       const y = annotation.y * cellSize + offset.y;
       context.save();
-      context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px ${boardTextFont}`;
+      context.font = `${annotation.italic ? "italic " : ""}${annotation.bold ? "700 " : "400 "}${annotation.fontSize * cellSize / DEFAULT_CELL_SIZE}px ${textFontFamily(annotation.fontId)}`;
       context.fillStyle = annotation.color; context.textAlign = "left"; context.textBaseline = "top";
       const lines = annotation.text.split("\n");
       const lineHeight = annotation.fontSize * cellSize / DEFAULT_CELL_SIZE * 1.25;
@@ -871,7 +863,7 @@ export function App() {
       drawFreeStroke(context, stroke, cellSize, offset, strokeMove?.id === stroke.id ? strokeMove : undefined, stroke.id === selectedStrokeId);
     }
     if (liveStroke) drawFreeStroke(context, liveStroke, cellSize, offset);
-  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool, boardTextFont]);
+  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -1173,7 +1165,7 @@ export function App() {
     }
     if (tool === "text") {
       const context = event.currentTarget.getContext("2d");
-      const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset, boardTextFont) : undefined;
+      const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset) : undefined;
       if (existing) {
         dragRef.current = { kind: "textMove", annotation: existing, currentAnnotation: existing, startWorld: worldPoint, startPoint: point, moved: false, layersBefore: { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] } };
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -1269,7 +1261,7 @@ export function App() {
       }
       if (tool === "text") {
         const context = event.currentTarget.getContext("2d");
-        const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset, boardTextFont) : undefined;
+        const existing = context ? findCanvasTextAtPoint(context, draftContext.annotations ?? [], point, cellSize, offset) : undefined;
         setHoveredTextId(existing?.id); event.currentTarget.style.cursor = existing ? "pointer" : "text";
       } else if (tool === "select") {
         const cell = screenToWorld(point, camera);
@@ -1909,7 +1901,7 @@ export function App() {
     return first ? partByCell.get(cellKey(first)) : undefined;
   })();
   // "כל ציור בנפרד" in the board's export window (D-100): every separate drawing, named like its own card.
-  const boardExportParts = activeRibbonTab !== "file" ? undefined : (() => {
+  const boardExportParts = activeRibbonTab !== "home" ? undefined : (() => {
     const drawings = splitBoardIntoDrawings({ cells: cellList, overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] });
     if (drawings.length < 2) return undefined;
     return drawings.map((drawing, index) => {
@@ -1945,7 +1937,7 @@ export function App() {
               <ToolbarIconButton icon="undo" label="ביטול (Ctrl+Z)" disabled={history.past.length === 0} onClick={() => applyHistory("undo")} />
               <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
             </div>
-            {([["home", "בית"], ["free", "ציור חופשי"], ["view", "תצוגה"], ["file", "קובץ"], ["description", "ציור לפי תיאור"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={activeRibbonTab === id} className={activeRibbonTab === id ? "active" : ""} onClick={() => setActiveRibbonTab(id)}>{label}</button>)}
+            {([["home", "בית"], ["free", "ציור חופשי"], ["view", "תצוגה"], ["description", "ציור לפי תיאור"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={activeRibbonTab === id} className={activeRibbonTab === id ? "active" : ""} onClick={() => setActiveRibbonTab(id)}>{label}</button>)}
             <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} onRecent={() => void openRecentDrawings()} />
           </div>
           {activeRibbonTab !== "description" ? <div className="ribbon-actions" role="toolbar" aria-label="פקודות הלוח">
@@ -1969,13 +1961,12 @@ export function App() {
                 <ToolbarIconButton icon="copy" label="העתק (Ctrl+C)" disabled={!selectedArea} onClick={() => copySelectedArea()} />
                 <ToolbarIconButton icon="cut" label="גזור (Ctrl+X)" disabled={!selectedArea} onClick={() => cutSelectedArea()} />
                 <ToolbarIconButton icon="paste" label="הדבק (Ctrl+V) — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
-                <ToolbarIconButton icon="clearPage" label="נקה את כל העמוד (מוחק את הלוח והקווים, אפשר לבטל)" className="danger-icon" onClick={clearBoard} />
+                <ToolbarIconButton icon="clear" label="נקה את כל העמוד (מוחק את הלוח והקווים, אפשר לבטל)" className="danger-icon" onClick={clearBoard} />
               </div><span className="ribbon-group-title">לוח העריכה</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="numbers" label="ספירה ידנית — קביעה למשבצת אם תיספר, כשהכלל האוטומטי לא מתאים" aria-pressed={countEditMode} className={countEditMode ? "selected" : ""} disabled={!selectedArea} onClick={() => { setTool("select"); setCountEditor(undefined); setCountEditMode((on) => !on); }} />
                 <ToolbarIconButton icon="reset" label={`החזר את הנבחר לספירה האוטומטית${selectedOverrides ? ` (${selectedOverrides})` : ""}`} disabled={!selectedOverrides} onClick={clearCountOverrides} />
               </div><span className="ribbon-group-title">ספירה</span></div>
-              {legendGroup}
             </>}
             {activeRibbonTab === "view" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="zoomOut" label="הקטן משבצות" disabled={cellSize <= MIN_CELL_SIZE} onClick={() => adjustZoom(-1)} /><output className="zoom-output" aria-live="polite">{Math.round(cellSize / DEFAULT_CELL_SIZE * 100)}%</output><ToolbarIconButton icon="zoomIn" label="הגדל משבצות" disabled={cellSize >= MAX_CELL_SIZE} onClick={() => adjustZoom(1)} /><ToolbarIconButton icon="reset" label="איפוס גודל תצוגה" onClick={resetZoom} /></div><span className="ribbon-group-title">זום</span></div>
@@ -2001,12 +1992,11 @@ export function App() {
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
               </div><span className="ribbon-group-title">עריכה</span></div>
             </>}
-            {activeRibbonTab === "file" && <>
-              <div className="ribbon-group"><div className="ribbon-group-actions"><label className="text-font-setting">גופן <select aria-label="גופן לכיתוב על הלוח ולהערה צפה" value={textFontId} onChange={(event) => setTextFontId(event.target.value)}>{TEXT_FONT_OPTIONS.map((option) => <option key={option.id} value={option.id} style={{ fontFamily: option.family }}>{option.label}</option>)}</select></label></div><span className="ribbon-group-title">הגדרות</span></div>
+            {activeRibbonTab === "home" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} /><ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void openRecentDrawings()} /></div><span className="ribbon-group-title">ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><DiagramExportActions parts={boardExportParts} cells={cellList} overlayCells={draftContext.overlayCells} annotations={draftContext.annotations} strokes={draftContext.strokes} geometryVersion={draftContext.overlayCells?.length || draftContext.annotations?.length ? 2 : 1} /></div><span className="ribbon-group-title">ייצוא</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={() => setShowBackupDialog(true)} />{!isOtzariaHost() && <ToolbarIconButton icon="folder" label="תיקיית נתונים" onClick={() => setShowFolderSettings(true)} />}</div><span className="ribbon-group-title">נתונים</span></div>
-              <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="clear" label="נקה לוח" className="danger-icon" onClick={clearBoard} /></div><span className="ribbon-group-title">לוח</span></div>
+              {legendGroup}
             </>}
           </div> : <div className="ribbon-panel"><SequenceComposer onChange={updateSequenceDrawing} onFinish={finishSequenceDrawing} onOpenTextExperiment={ENABLE_TEXT_DIAGRAM_EXPERIMENT ? () => setShowTextDiagramExperiment(true) : undefined} /></div>}
         </div>

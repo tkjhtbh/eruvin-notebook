@@ -81,7 +81,7 @@ async function fingerprintDiagram(cells: CellRecord[], version: number, extras: 
   const normalized = normalizeDiagramData(cells, extras);
   if (!normalized) return undefined;
   const normalizedOverlays = normalized.overlayCells.map(({ id: _id, x, y, angle, typeId }) => ({ x, y, angle: Number(angle.toFixed(6)), typeId })).sort((a, b) => a.y - b.y || a.x - b.x || a.angle - b.angle || a.typeId.localeCompare(b.typeId));
-  const normalizedAnnotations = normalized.annotations.map(({ id: _id, x, y, text, fontSize, bold, italic, underline, color, isComment }) => ({ x, y, text, fontSize, bold, italic, underline, color, ...(isComment ? { isComment: true } : {}) })).sort((a, b) => a.y - b.y || a.x - b.x || a.text.localeCompare(b.text));
+  const normalizedAnnotations = normalized.annotations.map(({ id: _id, x, y, text, fontSize, bold, italic, underline, color, fontId, isComment }) => ({ x, y, text, fontSize, bold, italic, underline, color, ...(fontId ? { fontId } : {}), ...(isComment ? { isComment: true } : {}) })).sort((a, b) => a.y - b.y || a.x - b.x || a.text.localeCompare(b.text));
   // Strokes enter the fingerprint only when present, so drawings without strokes keep their old fingerprints.
   const normalizedStrokes = normalized.strokes.length ? normalized.strokes.map(({ kind, color, width, points }) => ({ kind, color, width, points })) : undefined;
   const serialized = JSON.stringify({ v: version, cells: normalized.cells, overlayCells: normalizedOverlays, annotations: normalizedAnnotations, strokes: normalizedStrokes });

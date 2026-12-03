@@ -58,6 +58,8 @@ export interface CanvasText {
   italic: boolean;
   underline: boolean;
   color: string;
+  /** Font for this text (D-113). Missing = the default font, so older drawings look the same. */
+  fontId?: string;
   /** A comment-style sticky note, distinct from a plain canvas label. */
   isComment?: boolean;
 }
