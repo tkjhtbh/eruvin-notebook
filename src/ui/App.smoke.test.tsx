@@ -11,12 +11,11 @@ describe("application smoke test", () => {
     expect(page).toContain("ספריה");
     expect(page).toContain("בנוי, לא נספר");
     expect(page).toContain("פרוץ, לא נספר");
-    expect(page).toContain("החלפה מהירה");
-    expect(page).toContain("הוספת חצר");
+    for (const tab of ["בית", "ציור", "תצוגה", "קובץ", "ציור לפי תיאור"]) expect(page).toContain(`>${tab}</button>`);
+    expect(page).toContain("aria-label=\"גזור (Ctrl+X)\"");
     expect(page).toContain("aria-label=\"הוסף ציור חדש\"");
     expect(page).toContain("aria-label=\"שם הציור\"");
     expect(page).toContain("הסבר לציור");
-    expect(page).toContain("aria-label=\"שמור בספריה\"");
     expect(page).not.toContain("שמור SVG");
     expect(page).toContain("canvas");
     expect(page).not.toContain("ראשית הצירים");
