@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fullCell, type DiagramExplanation, type DiagramGeometry } from "./model";
 import { exportEntries, multiCardExplanationText } from "./multiExport";
-import { composeParts, containersOf, layoutSideBySide, matchDrawingsToParts, placeGeometry, planMerge, resolvePartCollisions, splitBoardIntoDrawings } from "./multiDrawing";
+import { composeParts, containersOf, groupDrawingsByPart, layoutSideBySide, matchDrawingsToParts, placeGeometry, planMerge, resolvePartCollisions, splitBoardIntoDrawings } from "./multiDrawing";
 
 const geometry = (id: string, cells: Array<[number, number]>): DiagramGeometry => ({ id, geometryVersion: 1, fingerprint: id, createdAt: "", cells: cells.map(([x, y]) => fullCell(x, y, "built")) });
 const card = (id: string, geometryId: string, extra: Partial<DiagramExplanation> = {}): DiagramExplanation => ({ id, geometryId, title: id, source: "", tags: [], content: "", visibility: "private", createdAt: "", updatedAt: "", ...extra });
@@ -43,12 +43,26 @@ describe("placing and matching parts", () => {
     expect(drawings.map((drawing, index) => [drawing.origin.x, matched[index]])).toEqual([[10, "b"], [0, "a"], [20, undefined]]);
   });
 
-  it("never gives one part to two drawings (a drawing that was split in two)", () => {
-    const parts = [{ explanationId: "a", x: 0, y: 0, geometry: geometry("ga", [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]]) }];
-    const drawings = splitBoardIntoDrawings({ cells: [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(3, 0, "built"), fullCell(4, 0, "built"), fullCell(5, 0, "built")], overlayCells: [], annotations: [] });
+  it("keeps a drawing that was cut in two as one card, and recognises a moved drawing by its shape (D-101)", () => {
+    const parts = [
+      { explanationId: "a", x: 0, y: 0, geometry: geometry("ga", [[0, 0], [1, 0], [2, 0], [3, 0], [4, 0]]) },
+      { explanationId: "dot", x: 0, y: 5, geometry: geometry("gd", [[0, 0]]) },
+    ];
+    // "a" lost its middle cell; the dot moved one cell to the left.
+    const drawings = splitBoardIntoDrawings({ cells: [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(3, 0, "built"), fullCell(4, 0, "built"), fullCell(-1, 5, "built")], overlayCells: [], annotations: [] });
     const matched = matchDrawingsToParts(drawings, parts);
-    expect(matched.filter(Boolean)).toEqual(["a"]);
-    expect(matched).toContain(undefined);
+    expect(matched).toEqual(["a", "a", "dot"]);
+    const groups = groupDrawingsByPart(drawings, matched);
+    expect(groups.map((group) => [group.explanationId, group.cells.length])).toEqual([["a", 4], ["dot", 1]]);
+  });
+
+  it("keeps a diagonal stroke whole and makes a free diagonal its own drawing (D-101)", () => {
+    const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "built"), fullCell(6, 6, "built"), fullCell(7, 6, "built")];
+    const stroke = [1, 2, 3, 4, 5].map((i) => ({ id: `s${i}`, strokeId: "s", x: 1.5 + i, y: 0.5 + i, angle: 0.785398, typeId: "built" }));
+    const free = [{ id: "f1", strokeId: "f", x: 20.5, y: 20.5, angle: 0.785398, typeId: "open" }, { id: "f2", strokeId: "f", x: 21.5, y: 21.5, angle: 0.785398, typeId: "open" }];
+    const touching = [{ id: "g1", strokeId: "g", x: 22.5, y: 20.5, angle: -0.785398, typeId: "open" }];
+    const drawings = splitBoardIntoDrawings({ cells, overlayCells: [...stroke, ...free, ...touching], annotations: [] });
+    expect(drawings.map((drawing) => drawing.overlayCells.map((item) => item.id).join(","))).toEqual(["s1,s2,s3,s4,s5", "", "f1,f2,g1"]);
   });
 });
 

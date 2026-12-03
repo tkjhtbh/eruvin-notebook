@@ -178,6 +178,8 @@ export interface DiagramDraft {
   updatedAt: string;
   /** How the board saves to the library (schema 3, D-096). Absent = automatic. */
   saveMode?: "multi" | "single";
+  /** Drawings that left the multi-drawing card while this board was open (schema 3, D-101). */
+  removedParts?: DiagramPart[];
 }
 
 export interface LibraryBackup {

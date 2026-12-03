@@ -1,4 +1,4 @@
-import type { CanvasText, CellRecord, OverlayCell } from "../domain/model";
+import type { CanvasText, CellRecord, DiagramPart, OverlayCell } from "../domain/model";
 import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
 import { markNotebookChanged } from "./backupReminder";
 
@@ -28,9 +28,11 @@ export interface StoredDraft {
   explanation?: string;
   /** How the board saves to the library (D-096). Absent = automatic. */
   saveMode?: "multi" | "single";
+  /** Drawings that left the multi-drawing card while this board was open (D-101). */
+  removedParts?: DiagramPart[];
 }
 
-export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[]; saveMode?: "multi" | "single" }
+export interface DraftContext { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[]; saveMode?: "multi" | "single"; removedParts?: DiagramPart[] }
 
 function legacySource(value: unknown): string {
   if (typeof value === "string") return value;

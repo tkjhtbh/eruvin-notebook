@@ -15,6 +15,8 @@ export interface ExplanationDefaults {
   drawings?: BoardDrawingSummary[];
   /** The save mode the dialog starts with. */
   saveMode?: BoardSaveMode;
+  /** Titles of the multi-drawing cards this card is a drawing of (then it is always one card, D-101). */
+  partOf?: string[];
 }
 
 export interface BoardSaveChoice { mode: BoardSaveMode; partDetails: PartDetails[] }
@@ -48,7 +50,8 @@ export function ExplanationDialog({ defaults, tags, duplicate, onCancel, onSave,
   const drawings = defaults?.drawings ?? [];
   const [mode, setMode] = useState<BoardSaveMode>(defaults?.saveMode ?? "single");
   const [partDetails, setPartDetails] = useState<PartDetails[]>(() => drawings.map((drawing) => ({ title: drawing.title, content: drawing.content })));
-  const showBoardChoice = drawings.length >= 2 || isMultiCard(existing);
+  const partOf = defaults?.partOf ?? [];
+  const showBoardChoice = partOf.length === 0 && (drawings.length >= 2 || isMultiCard(existing));
   const multi = mode === "multi";
 
   useEffect(() => {
@@ -115,6 +118,7 @@ export function ExplanationDialog({ defaults, tags, duplicate, onCancel, onSave,
           </div>
           <fieldset className="form-wide tag-picker"><legend>תגיות</legend><div className="tag-options">{availableTags.map((tag) => <label className="tag-option" key={tag}><input type="checkbox" checked={selectedTags.includes(tag)} onChange={(event) => setSelectedTags((current) => event.target.checked ? [...current, tag] : current.filter((item) => item !== tag))} />{tag}</label>)}</div><div className="new-tag-row"><input value={newTag} onChange={(event) => setNewTag(event.target.value)} placeholder="תגית חדשה" /><button type="button" className="secondary-button" onClick={() => void createTag()} disabled={!newTag.trim()}>הוסף תגית</button></div></fieldset>
           <label className="form-wide">הסבר<textarea rows={5} value={content} onChange={(event) => setContent(event.target.value)} placeholder="כתוב כאן את מהלך הסוגיה והפירוש לתרשים" /></label>
+          {partOf.length > 0 && drawings.length >= 2 && <p className="form-wide source-reference-status">הציור הזה הוא חלק מ: {partOf.join(", ")}. לכן כל מה שעל הלוח נשמר בכרטיס הזה, וכל הציורים שבו יופיעו יחד גם בכרטיס המרובה.</p>}
           {showBoardChoice && <fieldset className="form-wide board-drawings-field">
             <legend>הציורים שעל הלוח ({drawings.length})</legend>
             <label className="board-save-switch"><input type="checkbox" checked={!multi} onChange={(event) => setMode(event.target.checked ? "single" : "multi")} />כרטיס אחד לכל הלוח</label>

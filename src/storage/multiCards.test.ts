@@ -162,14 +162,19 @@ describe("backup round trip", () => {
     expect(container.parts).toEqual(saved.container.parts);
   });
 
-  it("rejects a multi-drawing card that points at a missing card or at itself", async () => {
+  it("repairs a multi-drawing card that points at a missing card, at itself or at another multi card, instead of refusing the file", async () => {
     const saved = await saveMultiCard(input("כרטיס"), boardParts([...row(0, 0, 1), ...row(3, 0, 1)]));
     const backup = JSON.parse(JSON.stringify(await createNotebookBackup([], {}))) as LibraryBackup;
     const container = backup.explanations.find((item) => item.id === saved.container.id)!;
+    const keep = container.parts![1]!.explanationId;
     container.parts![0]!.explanationId = "missing";
-    expect(() => validateNotebookBackup(backup)).toThrow("כרטיס מרובה ציורים");
-    container.parts![0]!.explanationId = container.id;
-    expect(() => validateNotebookBackup(backup)).toThrow("כרטיס מרובה ציורים");
+    container.parts!.push({ explanationId: container.id, x: 0, y: 0 });
+    let parsed = validateNotebookBackup(backup);
+    expect(parsed.explanations.find((item) => item.id === container.id)!.parts!.map((part) => part.explanationId)).toEqual([keep]);
+    expect(container.parts).toHaveLength(3); // the file read is not changed
+    container.parts = [{ explanationId: "missing", x: 0, y: 0 }];
+    parsed = validateNotebookBackup(backup);
+    expect(parsed.explanations.find((item) => item.id === container.id)!.kind).toBeUndefined();
   });
 });
 
@@ -238,5 +243,59 @@ describe("old links (D-099)", () => {
     const afterDelete = await createNotebookBackup([], {});
     expect(afterDelete.links).toHaveLength(0);
     expect(() => validateNotebookBackup(JSON.parse(JSON.stringify(afterDelete)))).not.toThrow();
+  });
+});
+
+describe("edge cases between a multi-drawing card and its drawings (D-101)", () => {
+  const layers = (cells: CellRecord[]) => ({ cells, overlayCells: [], annotations: [] });
+  const board = () => [...row(0, 0, 3), ...row(5, 0, 1)];
+  async function start() {
+    const result = await saveBoard({ layers: layers(board()), input: input("לוח"), partDetails: [{ title: "קיר", content: "הסבר חשוב" }, { title: "לחי", content: "" }] });
+    if (result.kind !== "saved") throw new Error("not saved");
+    return result;
+  }
+
+  it("erasing a drawing never deletes its card, and redrawing it on the same place brings the same card back", async () => {
+    const first = await start();
+    const wallId = (await loadLibrary()).explanations.find((item) => item.title === "קיר")!.id;
+    const erased = await saveBoard({ layers: layers(row(5, 0, 1)), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    if (erased.kind !== "saved") throw new Error("not saved");
+    expect(erased.newlyRemoved.map((item) => item.title)).toEqual(["קיר"]);
+    expect((await loadLibrary()).explanations.find((item) => item.id === wallId)?.content).toBe("הסבר חשוב");
+    // Redrawn a little differently, on the same place (or brought back with Ctrl+Z).
+    const redrawn = await saveBoard({ layers: layers([...row(0, 0, 4), ...row(5, 0, 1)]), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", removedParts: erased.removedParts });
+    if (redrawn.kind !== "saved") throw new Error("not saved");
+    expect(redrawn.restored.map((item) => item.title)).toEqual(["קיר"]);
+    expect(redrawn.removedParts).toEqual([]);
+    const library = await loadLibrary();
+    expect(library.explanations).toHaveLength(3);
+    expect(library.explanations.find((item) => item.id === first.explanation.id)!.parts!.map((part) => part.explanationId)).toContain(wallId);
+  });
+
+  it("joining two drawings keeps the bigger card; undoing the join brings the other one back", async () => {
+    const first = await start();
+    const joined = [...row(0, 0, 3), fullCell(0, 1, "built"), fullCell(0, 2, "built"), fullCell(0, 3, "built"), fullCell(0, 4, "built"), ...row(5, 0, 1)];
+    const afterJoin = await saveBoard({ layers: layers(joined), input: input("לוח"), explanationId: first.explanation.id, mode: "multi" });
+    if (afterJoin.kind !== "saved") throw new Error("not saved");
+    expect(afterJoin.newlyRemoved.map((item) => item.title)).toEqual(["לחי"]);
+    const undone = await saveBoard({ layers: layers(board()), input: input("לוח"), explanationId: first.explanation.id, mode: "multi", removedParts: afterJoin.removedParts });
+    if (undone.kind !== "saved") throw new Error("not saved");
+    expect(undone.restored.map((item) => item.title)).toEqual(["לחי"]);
+    expect((await loadLibrary()).explanations).toHaveLength(3);
+  });
+
+  it("a drawing's own card stays one card even with several drawings, and storage refuses to nest it", async () => {
+    const first = await start();
+    const wall = (await loadLibrary()).explanations.find((item) => item.title === "קיר")!;
+    const alone = await saveBoard({ layers: layers([...row(0, 0, 3), ...row(4, 0, 0)]), input: input("קיר"), explanationId: wall.id, mode: "multi" });
+    expect(alone.kind === "saved" && alone.mode).toBe("single");
+    await expect(saveMultiCard(input("קיר"), boardParts([...row(0, 0, 3), ...row(4, 0, 0)]), wall.id)).rejects.toThrow("חלק מכרטיס מרובה ציורים");
+    const container = (await loadLibrary()).explanations.find((item) => item.id === first.explanation.id)!;
+    expect(container.parts).toHaveLength(2);
+  });
+
+  it("keeps the board's memory of removed drawings through a backup", async () => {
+    const backup = JSON.parse(JSON.stringify(await createNotebookBackup([], { removedParts: [{ explanationId: "gone", x: 1, y: 2 }] }))) as LibraryBackup;
+    expect(validateNotebookBackup(backup).drafts?.at(-1)?.removedParts).toEqual([{ explanationId: "gone", x: 1, y: 2 }]);
   });
 });

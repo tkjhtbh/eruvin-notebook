@@ -1,5 +1,5 @@
 import { CELL_TYPES } from "../domain/cellTypes";
-import type { CanvasText, CellRecord, DiagramDraft, DiagramGeometry, DiagramExplanation, DiagramCollection, DiagramLink, DiagramTag, LibraryBackup, OverlayCell, PersonalNote } from "../domain/model";
+import type { CanvasText, CellRecord, DiagramDraft, DiagramGeometry, DiagramExplanation, DiagramCollection, DiagramLink, DiagramPart, DiagramTag, LibraryBackup, OverlayCell, PersonalNote } from "../domain/model";
 import { openNotebookDatabase } from "./draftStorage";
 import type { StoredDraft } from "./draftStorage";
 import { markNotebookChanged } from "./backupReminder";
@@ -35,7 +35,7 @@ function transactionResult(transaction: IDBTransaction): Promise<void> {
   });
 }
 
-export async function createNotebookBackup(cells: CellRecord[], context: { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[]; saveMode?: "multi" | "single" }): Promise<LibraryBackup> {
+export async function createNotebookBackup(cells: CellRecord[], context: { explanationId?: string; baseGeometryId?: string; title?: string; explanation?: string; overlayCells?: OverlayCell[]; annotations?: CanvasText[]; saveMode?: "multi" | "single"; removedParts?: DiagramPart[] }): Promise<LibraryBackup> {
   const database = await openNotebookDatabase();
   try {
     const transaction = database.transaction(STORE_NAMES, "readonly");
@@ -99,8 +99,14 @@ function validCell(value: unknown, typeIds: Set<string>): value is CellRecord {
 function validMultiFields(row: Record<string, unknown>): boolean {
   if (row.kind !== undefined && row.kind !== "card" && row.kind !== "multi") return false;
   if (row.parts === undefined) return true;
-  return row.kind === "multi" && Array.isArray(row.parts) && row.parts.every((part) => isObject(part) && isString(part.explanationId) && Number.isFinite(part.x) && Number.isFinite(part.y));
+  return row.kind === "multi" && validPartList(row.parts);
 }
+
+function validPartList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((part) => isObject(part) && isString(part.explanationId) && Number.isFinite(part.x) && Number.isFinite(part.y));
+}
+
+const explanationIdsOf = (backup: LibraryBackup) => new Set(backup.explanations.map((row) => row.id));
 
 function requireRows<T>(value: unknown, name: string, isRow: (row: unknown) => row is T): T[] {
   if (!Array.isArray(value) || !value.every(isRow)) throw new Error(`קובץ הגיבוי פגום: ${name}.`);
@@ -114,12 +120,12 @@ export function validateNotebookBackup(value: unknown): LibraryBackup {
   const cellTypes = requireRows(value.cellTypes, "סוגי משבצות", (row): row is LibraryBackup["cellTypes"][number] => isObject(row) && isString(row.id) && isString(row.label) && isString(row.color) && Number.isInteger(row.order) && (row.pattern === "solid" || row.pattern === "dots"));
   const typeIds = new Set(cellTypes.map((type) => type.id));
   const geometries = requireRows(value.geometries, "ציורים", (row): row is DiagramGeometry => isObject(row) && isString(row.id) && Number.isInteger(row.geometryVersion) && isString(row.fingerprint) && isString(row.createdAt) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && validExtras(row, typeIds));
-  const explanations = requireRows(value.explanations, "הסברים", (row): row is DiagramExplanation => isObject(row) && isString(row.id) && isString(row.geometryId) && isString(row.title) && isString(row.source) && (row.sourceReference === undefined || isSourceReference(row.sourceReference)) && isStringArray(row.tags) && isString(row.content) && (row.visibility === "private" || row.visibility === "shared") && isString(row.createdAt) && isString(row.updatedAt) && (row.collectionId === undefined || isString(row.collectionId)) && (row.collectionOrder === undefined || Number.isInteger(row.collectionOrder)) && validMultiFields(row));
+  const explanations = [...requireRows(value.explanations, "הסברים", (row): row is DiagramExplanation => isObject(row) && isString(row.id) && isString(row.geometryId) && isString(row.title) && isString(row.source) && (row.sourceReference === undefined || isSourceReference(row.sourceReference)) && isStringArray(row.tags) && isString(row.content) && (row.visibility === "private" || row.visibility === "shared") && isString(row.createdAt) && isString(row.updatedAt) && (row.collectionId === undefined || isString(row.collectionId)) && (row.collectionOrder === undefined || Number.isInteger(row.collectionOrder)) && validMultiFields(row))];
   const collections = requireRows(value.collections, "אוספים", (row): row is DiagramCollection => isObject(row) && isString(row.id) && isString(row.title) && (row.source === undefined || isString(row.source)) && (row.description === undefined || isString(row.description)) && isString(row.createdAt) && isString(row.updatedAt));
   const customTags = requireRows(value.customTags, "תגיות אישיות", (row): row is DiagramTag => isObject(row) && isString(row.id) && isString(row.title) && isString(row.createdAt));
   const personalNotes = requireRows(value.personalNotes, "הערות אישיות", (row): row is PersonalNote => isObject(row) && isString(row.id) && isString(row.explanationId) && isString(row.content) && isString(row.createdAt) && isString(row.updatedAt));
   const links = requireRows(value.links, "קישורים", (row): row is DiagramLink => isObject(row) && isString(row.id) && isString(row.fromExplanationId) && isString(row.toExplanationId) && isString(row.condition) && isString(row.createdAt));
-  const drafts = requireRows(value.drafts ?? [], "טיוטות", (row): row is DiagramDraft => isObject(row) && isString(row.id) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && isString(row.updatedAt) && (row.explanationId === undefined || isString(row.explanationId)) && (row.baseGeometryId === undefined || isString(row.baseGeometryId)) && (row.title === undefined || isString(row.title)) && (row.explanation === undefined || isString(row.explanation)) && (row.saveMode === undefined || row.saveMode === "multi" || row.saveMode === "single") && validExtras(row, typeIds));
+  const drafts = requireRows(value.drafts ?? [], "טיוטות", (row): row is DiagramDraft => isObject(row) && isString(row.id) && Array.isArray(row.cells) && row.cells.every((cell) => validCell(cell, typeIds)) && isString(row.updatedAt) && (row.explanationId === undefined || isString(row.explanationId)) && (row.baseGeometryId === undefined || isString(row.baseGeometryId)) && (row.title === undefined || isString(row.title)) && (row.explanation === undefined || isString(row.explanation)) && (row.saveMode === undefined || row.saveMode === "multi" || row.saveMode === "single") && (row.removedParts === undefined || validPartList(row.removedParts)) && validExtras(row, typeIds));
   const unique = <T extends { id: string }>(rows: T[], label: string) => {
     if (new Set(rows.map((row) => row.id)).size !== rows.length) throw new Error(`קובץ הגיבוי פגום: מזהים כפולים ב${label}.`);
   };
@@ -129,11 +135,22 @@ export function validateNotebookBackup(value: unknown): LibraryBackup {
   const collectionIds = new Set(collections.map((row) => row.id));
   if (explanations.some((row) => !geometryIds.has(row.geometryId) || (row.collectionId && !collectionIds.has(row.collectionId)))) throw new Error("קובץ הגיבוי פגום: הסבר מפנה לציור או לאוסף חסר.");
   if (personalNotes.some((row) => !explanationIds.has(row.explanationId))) throw new Error("קובץ הגיבוי פגום: הערה מפנה להסבר חסר.");
+  // A multi-drawing card's list of drawings is an index, not user text: a reference that cannot be
+  // used (missing card, itself, another multi-drawing card, a repeat) is dropped instead of refusing
+  // the whole file, so one bad link never blocks the notebook from loading (D-101).
   const multiIds = new Set(explanations.filter((row) => row.kind === "multi").map((row) => row.id));
-  if (explanations.some((row) => {
-    const partIds = (row.parts ?? []).map((part) => part.explanationId);
-    return new Set(partIds).size !== partIds.length || partIds.some((id) => id === row.id || !explanationIds.has(id) || multiIds.has(id));
-  })) throw new Error("קובץ הגיבוי פגום: כרטיס מרובה ציורים מפנה לכרטיס חסר, לעצמו או לכרטיס מרובה ציורים אחר.");
+  for (const [index, row] of explanations.entries()) {
+    if (row.kind !== "multi" && !row.parts) continue;
+    const seen = new Set<string>();
+    const parts = (row.parts ?? []).filter((part) => {
+      const usable = part.explanationId !== row.id && explanationIds.has(part.explanationId) && !multiIds.has(part.explanationId) && !seen.has(part.explanationId);
+      seen.add(part.explanationId);
+      return usable;
+    });
+    if (parts.length === (row.parts ?? []).length) continue;
+    if (parts.length) explanations[index] = { ...row, parts };
+    else { const { kind: _kind, parts: _parts, ...ordinary } = row; explanations[index] = ordinary; }
+  }
   if (links.some((row) => !explanationIds.has(row.fromExplanationId) || !explanationIds.has(row.toExplanationId) || row.fromExplanationId === row.toExplanationId || !row.condition.trim())) throw new Error("קובץ הגיבוי פגום: קישור מפנה להסבר חסר, לעצמו או ללא תנאי.");
   if (drafts.some((row) => (row.explanationId && !explanationIds.has(row.explanationId)) || (row.baseGeometryId && !geometryIds.has(row.baseGeometryId)))) throw new Error("קובץ הגיבוי פגום: הטיוטה מפנה לנתון חסר.");
   unique(links, "קישורים");
@@ -162,7 +179,7 @@ export async function importNotebookBackup(input: unknown): Promise<LibraryBacku
     for (const row of backup.customTags) transaction.objectStore("customTags").put(row);
     for (const row of backup.personalNotes) transaction.objectStore("personalNotes").put(row);
     for (const row of backup.links) transaction.objectStore("links").put(row);
-    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations, ...(row.saveMode ? { saveMode: row.saveMode } : {}) } satisfies StoredDraft);
+    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations, ...(row.saveMode ? { saveMode: row.saveMode } : {}), ...(row.removedParts?.length ? { removedParts: row.removedParts.filter((part) => explanationIdsOf(backup).has(part.explanationId)) } : {}) } satisfies StoredDraft);
     await transactionResult(transaction);
     return backup;
   } finally { database.close(); }
@@ -181,7 +198,7 @@ export async function replaceNotebookWithBackup(input: unknown): Promise<Library
     for (const row of backup.customTags) transaction.objectStore("customTags").put(row);
     for (const row of backup.personalNotes) transaction.objectStore("personalNotes").put(row);
     for (const row of backup.links) transaction.objectStore("links").put(row);
-    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations, ...(row.saveMode ? { saveMode: row.saveMode } : {}) } satisfies StoredDraft);
+    for (const row of backup.drafts ?? []) transaction.objectStore("drafts").put({ id: row.id, schemaVersion: 1, cells: row.cells, updatedAt: row.updatedAt, explanationId: row.explanationId, baseGeometryId: row.baseGeometryId, title: row.title, explanation: row.explanation, overlayCells: row.overlayCells, annotations: row.annotations, ...(row.saveMode ? { saveMode: row.saveMode } : {}), ...(row.removedParts?.length ? { removedParts: row.removedParts.filter((part) => explanationIdsOf(backup).has(part.explanationId)) } : {}) } satisfies StoredDraft);
     await transactionResult(transaction);
     markNotebookChanged();
     return backup;

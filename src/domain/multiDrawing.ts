@@ -17,6 +17,8 @@ export interface BoardLayers {
 export interface BoardDrawing extends BoardLayers {
   /** Keys ("x,y") of the drawing's own grid cells. */
   cellKeys: Set<string>;
+  /** Its cells and diagonal cells, for recognising the drawing again. */
+  contentKeys: Set<string>;
   /** Board point that becomes the stored geometry's origin (see `drawingOrigin`). */
   origin: { x: number; y: number };
 }
@@ -51,11 +53,13 @@ export function drawingOrigin(layers: BoardLayers): { x: number; y: number } | u
 
 /**
  * Splits a board into separate drawings: every orthogonally connected group of
- * cells is one drawing. A diagonal cell or a text belongs to the smallest
- * drawing whose outline, widened by one cell, contains it (the floating-note
- * rule, D-093); otherwise to the nearest drawing. A board with diagonals or
- * texts but no cells is one drawing. Drawings are ordered top to bottom, then
- * right to left (Hebrew reading order).
+ * cells is one drawing. Diagonal cells move as whole strokes (`strokeId`): a
+ * stroke belongs to the drawing most of its cells are on or next to (the
+ * smallest drawing whose outline, widened by one cell, contains the cell, the
+ * floating-note rule of D-093). A stroke that is near no cell drawing is a
+ * drawing of its own, together with strokes that touch it (D-101). A text
+ * belongs to the drawing it is on or next to, otherwise to the nearest one.
+ * Drawings are ordered top to bottom, then right to left (Hebrew reading order).
  */
 export function splitBoardIntoDrawings(layers: BoardLayers): BoardDrawing[] {
   const byIndex = componentIndexByCell(layers.cells);
@@ -67,39 +71,87 @@ export function splitBoardIntoDrawings(layers: BoardLayers): BoardDrawing[] {
     list.push(cell);
     groups.set(index, list);
   }
-  if (groups.size === 0) {
-    if (!layers.overlayCells.length && !layers.annotations.length) return [];
-    return [finishDrawing({ cells: [], overlayCells: [...layers.overlayCells], annotations: [...layers.annotations] })];
-  }
-  const drawings = [...groups.values()].map((cells) => ({ cells, overlayCells: [] as OverlayCell[], annotations: [] as CanvasText[], box: cellBox(cells) }));
-  const owner = (x: number, y: number) => {
-    let best: { drawing: typeof drawings[number]; area: number } | undefined;
+  type Draft = { cells: CellRecord[]; overlayCells: OverlayCell[]; annotations: CanvasText[]; box: Box };
+  const drawings: Draft[] = [...groups.values()].map((cells) => ({ cells, overlayCells: [], annotations: [], box: cellBox(cells) }));
+  const containing = (x: number, y: number): Draft | undefined => {
+    let best: { drawing: Draft; area: number } | undefined;
     for (const drawing of drawings) {
       const { box } = drawing;
       if (x < box.minX - 1 || x > box.maxX + 1 || y < box.minY - 1 || y > box.maxY + 1) continue;
       const area = (box.maxX - box.minX) * (box.maxY - box.minY);
       if (!best || area < best.area) best = { drawing, area };
     }
-    if (best) return best.drawing;
-    let nearest = drawings[0]!;
+    return best?.drawing;
+  };
+  const nearest = (x: number, y: number): Draft | undefined => {
+    let found: Draft | undefined;
     let distance = Number.POSITIVE_INFINITY;
     for (const drawing of drawings) {
       const dx = Math.max(drawing.box.minX - x, 0, x - drawing.box.maxX);
       const dy = Math.max(drawing.box.minY - y, 0, y - drawing.box.maxY);
       const next = dx * dx + dy * dy;
-      if (next < distance) { distance = next; nearest = drawing; }
+      if (next < distance) { distance = next; found = drawing; }
     }
-    return nearest;
+    return found;
   };
-  for (const item of layers.overlayCells) owner(item.x, item.y).overlayCells.push(item);
-  for (const item of layers.annotations) owner(item.x, item.y).annotations.push(item);
+  // Diagonal strokes, kept whole. Cells saved before strokes existed are strokes of their own.
+  const strokes = new Map<string, OverlayCell[]>();
+  for (const item of layers.overlayCells) {
+    const key = item.strokeId ? `stroke:${item.strokeId}` : `cell:${item.id}`;
+    strokes.set(key, [...(strokes.get(key) ?? []), item]);
+  }
+  const freeStrokes: OverlayCell[][] = [];
+  for (const stroke of strokes.values()) {
+    const votes = new Map<Draft, number>();
+    for (const item of stroke) {
+      const owner = containing(item.x, item.y);
+      if (owner) votes.set(owner, (votes.get(owner) ?? 0) + 1);
+    }
+    const owner = [...votes.entries()].sort((left, right) => right[1] - left[1])[0]?.[0];
+    if (owner) owner.overlayCells.push(...stroke);
+    else freeStrokes.push(stroke);
+  }
+  // Free strokes that touch each other (cells closer than 1.5) form one drawing.
+  const parent = freeStrokes.map((_, index) => index);
+  const find = (index: number): number => parent[index] === index ? index : (parent[index] = find(parent[index]!));
+  for (let i = 0; i < freeStrokes.length; i++) for (let j = i + 1; j < freeStrokes.length; j++) {
+    if (freeStrokes[i]!.some((a) => freeStrokes[j]!.some((b) => Math.hypot(a.x - b.x, a.y - b.y) <= 1.5))) parent[find(i)] = find(j);
+  }
+  const freeGroups = new Map<number, OverlayCell[]>();
+  freeStrokes.forEach((stroke, index) => freeGroups.set(find(index), [...(freeGroups.get(find(index)) ?? []), ...stroke]));
+  for (const overlayCells of freeGroups.values()) {
+    drawings.push({ cells: [], overlayCells, annotations: [], box: {
+      minX: Math.min(...overlayCells.map((item) => item.x)) - 0.5, minY: Math.min(...overlayCells.map((item) => item.y)) - 0.5,
+      maxX: Math.max(...overlayCells.map((item) => item.x)) + 0.5, maxY: Math.max(...overlayCells.map((item) => item.y)) + 0.5,
+    } });
+  }
+  if (!drawings.length) {
+    if (!layers.annotations.length) return [];
+    return [finishDrawing({ cells: [], overlayCells: [], annotations: [...layers.annotations] })];
+  }
+  for (const item of layers.annotations) (containing(item.x, item.y) ?? nearest(item.x, item.y))!.annotations.push(item);
   return drawings
     .sort((left, right) => left.box.minY - right.box.minY || right.box.maxX - left.box.maxX)
     .map(({ cells, overlayCells, annotations }) => finishDrawing({ cells, overlayCells, annotations }));
 }
 
 function finishDrawing(layers: BoardLayers): BoardDrawing {
-  return { ...layers, cellKeys: new Set(layers.cells.map((cell) => `${cell.x},${cell.y}`)), origin: drawingOrigin(layers) ?? { x: 0, y: 0 } };
+  return { ...layers, cellKeys: new Set(layers.cells.map((cell) => `${cell.x},${cell.y}`)), contentKeys: contentKeys(layers), origin: drawingOrigin(layers) ?? { x: 0, y: 0 } };
+}
+
+/** Board positions a drawing occupies: its cells and (in half cells) its diagonal cells. Used to recognise a drawing again. */
+function contentKeys(layers: Pick<BoardLayers, "cells" | "overlayCells">): Set<string> {
+  return new Set([
+    ...layers.cells.map((cell) => `${cell.x},${cell.y}`),
+    ...layers.overlayCells.map((item) => `d${Math.round(item.x * 2)},${Math.round(item.y * 2)}`),
+  ]);
+}
+
+/** The shape of a drawing wherever it stands: what it holds, relative to its own origin. */
+function shapeSignature(layers: Pick<BoardLayers, "cells" | "overlayCells">, origin: { x: number; y: number }): string {
+  const cells = layers.cells.map((cell) => [Math.round(cell.x - origin.x), Math.round(cell.y - origin.y), cell.regions.map((region) => region.typeId).join("+")].join(":")).sort();
+  const overlays = layers.overlayCells.map((item) => [round6(item.x - origin.x), round6(item.y - origin.y), round6(item.angle), item.typeId].join(":")).sort();
+  return JSON.stringify([cells, overlays]);
 }
 
 function cellBox(cells: CellRecord[]): Box {
@@ -176,29 +228,68 @@ export function resolvePartCollisions(parts: readonly PlacedPart[]): { positions
 }
 
 /**
- * Pairs every drawing now on the board with the part it came from, by the
- * largest number of shared cells. Each part is used at most once; a drawing
- * that shares no cell with any part gets `undefined` (a new part).
+ * Recognises which part every drawing on the board came from (D-101):
+ * 1. by shared cells (and diagonal cells): a drawing goes to the part most
+ *    similar to it (shared places out of all places of both). Several drawings
+ *    may go to the same part, so a drawing that was cut in two stays one card;
+ * 2. a drawing that shares nothing with any part but has exactly the shape of
+ *    a part that got no drawing is that part, moved (arrows, cut and paste).
+ *    Only the first `shapeCandidates` parts are compared by shape.
+ * Anything else is a new drawing (`undefined`).
  */
-export function matchDrawingsToParts(drawings: readonly BoardDrawing[], parts: readonly PlacedPart[]): Array<string | undefined> {
-  const placedKeys = parts.map((part) => new Set(placeGeometry(part.geometry, part.x, part.y).cells.map((cell) => `${cell.x},${cell.y}`)));
-  const pairs: Array<{ drawing: number; part: number; overlap: number }> = [];
-  drawings.forEach((drawing, drawingIndex) => {
-    placedKeys.forEach((keys, partIndex) => {
-      let overlap = 0;
-      for (const key of drawing.cellKeys) if (keys.has(key)) overlap++;
-      if (overlap > 0) pairs.push({ drawing: drawingIndex, part: partIndex, overlap });
-    });
+export function matchDrawingsToParts(drawings: readonly BoardDrawing[], parts: readonly PlacedPart[], options: { shapeCandidates?: number } = {}): Array<string | undefined> {
+  const placed = parts.map((part) => {
+    const layers = placeGeometry(part.geometry, part.x, part.y);
+    return { keys: contentKeys(layers), shape: shapeSignature(layers, { x: part.x, y: part.y }) };
   });
-  pairs.sort((left, right) => right.overlap - left.overlap || left.part - right.part || left.drawing - right.drawing);
-  const result: Array<string | undefined> = drawings.map(() => undefined);
-  const usedParts = new Set<number>();
-  for (const pair of pairs) {
-    if (result[pair.drawing] !== undefined || usedParts.has(pair.part)) continue;
-    result[pair.drawing] = parts[pair.part]!.explanationId;
-    usedParts.add(pair.part);
-  }
+  // Similarity = shared places / all places of both (so a small drawing is not swallowed by a big part that happens to cover it).
+  const result: Array<string | undefined> = drawings.map((drawing) => {
+    let best: { index: number; score: number } | undefined;
+    placed.forEach(({ keys }, index) => {
+      let overlap = 0;
+      for (const key of drawing.contentKeys) if (keys.has(key)) overlap++;
+      const score = overlap / (drawing.contentKeys.size + keys.size - overlap);
+      if (overlap > 0 && (!best || score > best.score)) best = { index, score };
+    });
+    return best ? parts[best.index]!.explanationId : undefined;
+  });
+  const shapeCandidates = options.shapeCandidates ?? parts.length;
+  const used = new Set(result.filter(Boolean));
+  drawings.forEach((drawing, index) => {
+    if (result[index]) return;
+    const shape = shapeSignature(drawing, drawing.origin);
+    const partIndex = placed.findIndex((item, candidate) => candidate < shapeCandidates && item.shape === shape && !used.has(parts[candidate]!.explanationId));
+    if (partIndex < 0) return;
+    result[index] = parts[partIndex]!.explanationId;
+    used.add(parts[partIndex]!.explanationId);
+  });
   return result;
+}
+
+/** A part of the board: one or more drawings that belong to the same card (undefined id = a new card). */
+export interface BoardGroup extends BoardDrawing { explanationId?: string }
+
+/** Groups the board's drawings by the part they belong to; new drawings stay alone. Order follows the first drawing of each group. */
+export function groupDrawingsByPart(drawings: readonly BoardDrawing[], matched: ReadonlyArray<string | undefined>): BoardGroup[] {
+  const groups: BoardGroup[] = [];
+  const byId = new Map<string, BoardGroup>();
+  drawings.forEach((drawing, index) => {
+    const id = matched[index];
+    const existing = id ? byId.get(id) : undefined;
+    if (!existing) {
+      const group: BoardGroup = { ...drawing, cellKeys: new Set(drawing.cellKeys), contentKeys: new Set(drawing.contentKeys), ...(id ? { explanationId: id } : {}) };
+      groups.push(group);
+      if (id) byId.set(id, group);
+      return;
+    }
+    existing.cells = [...existing.cells, ...drawing.cells];
+    existing.overlayCells = [...existing.overlayCells, ...drawing.overlayCells];
+    existing.annotations = [...existing.annotations, ...drawing.annotations];
+    for (const key of drawing.cellKeys) existing.cellKeys.add(key);
+    for (const key of drawing.contentKeys) existing.contentKeys.add(key);
+    existing.origin = drawingOrigin(existing) ?? existing.origin;
+  });
+  return groups;
 }
 
 /** Width and height of a stored geometry, in cells (texts and diagonals included roughly). */

@@ -495,6 +495,10 @@ export async function saveMultiCard(input: ExplanationInput, partInputs: readonl
     const known = await requestResult(geometryStore.getAll() as IDBRequest<DiagramGeometry[]>);
     const existing = containerId ? await requestResult(explanationStore.get(containerId) as IDBRequest<DiagramExplanation | undefined>) : undefined;
     if (containerId && !existing) throw new Error("הכרטיס נערך במקום אחר או נמחק. רענן את הספרייה ונסה שוב.");
+    if (existing && !isMultiCard(existing)) {
+      const all = await requestResult(explanationStore.getAll() as IDBRequest<DiagramExplanation[]>);
+      if (containersOf(existing.id, all).length) throw new Error("הציור הזה הוא חלק מכרטיס מרובה ציורים, ולכן נשמר ככרטיס אחד.");
+    }
     const now = new Date().toISOString();
     const oldGeometries: string[] = existing ? [existing.geometryId] : [];
     const usedIds = new Set<string>();

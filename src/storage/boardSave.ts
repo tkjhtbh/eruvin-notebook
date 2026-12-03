@@ -1,5 +1,5 @@
-import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
-import { isMultiCard, matchDrawingsToParts, splitBoardIntoDrawings, type BoardDrawing, type BoardLayers, type PlacedPart } from "../domain/multiDrawing";
+import type { DiagramExplanation, DiagramGeometry, DiagramPart } from "../domain/model";
+import { containersOf, groupDrawingsByPart, isMultiCard, matchDrawingsToParts, splitBoardIntoDrawings, type BoardGroup, type BoardLayers, type PlacedPart } from "../domain/multiDrawing";
 import { loadLibrary, makeOrdinaryCard, saveExplanation, saveMultiCard, type ExplanationInput, type LibraryData, type MovedPart, type MultiPartInput } from "./libraryStorage";
 
 /**
@@ -23,7 +23,12 @@ export interface BoardDrawingSummary {
 
 export interface PartDetails { title: string; content: string }
 
-export function effectiveSaveMode(mode: BoardSaveMode | undefined, drawingCount: number, current: DiagramExplanation | undefined): BoardSaveMode {
+/**
+ * A card that is a drawing of a multi-drawing card is always saved as one card:
+ * a multi-drawing card inside another one is not allowed (D-101).
+ */
+export function effectiveSaveMode(mode: BoardSaveMode | undefined, drawingCount: number, current: DiagramExplanation | undefined, isPart = false): BoardSaveMode {
+  if (isPart && !isMultiCard(current)) return "single";
   if (mode) return mode;
   return drawingCount >= 2 || isMultiCard(current) ? "multi" : "single";
 }
@@ -38,17 +43,35 @@ export function placedPartsOf(container: DiagramExplanation | undefined, library
   });
 }
 
-function boardDrawings(layers: BoardLayers, current: DiagramExplanation | undefined, library: Pick<LibraryData, "explanations" | "geometries">): { drawings: BoardDrawing[]; matched: Array<string | undefined> } {
+/**
+ * The board's drawings grouped by the part card each belongs to (a cut drawing
+ * stays one card). `removed` are drawings that left the multi-drawing card
+ * while this board was open (erased, or joined to another drawing): a drawing
+ * drawn again on the same place, or brought back with Ctrl+Z, gets its old
+ * card back, with its name, explanation and notes (D-101).
+ */
+export function boardGroups(layers: BoardLayers, current: DiagramExplanation | undefined, library: Pick<LibraryData, "explanations" | "geometries">, removed: readonly DiagramPart[] = []): BoardGroup[] {
   const drawings = splitBoardIntoDrawings(layers);
-  return { drawings, matched: matchDrawingsToParts(drawings, placedPartsOf(current, library)) };
+  // Parts that are in the card now, then drawings that left it: one comparison, so a drawing brought back
+  // (Ctrl+Z, drawn again) goes to its own old card and not to a neighbour that covered it meanwhile.
+  const inCard = placedPartsOf(current, library);
+  const matched = matchDrawingsToParts(drawings, [...inCard, ...removedCandidates(current, library, removed)], { shapeCandidates: inCard.length });
+  return groupDrawingsByPart(drawings, matched);
+}
+
+/** Removed drawings whose card still exists as an ordinary card and is not already back in the card. */
+function removedCandidates(current: DiagramExplanation | undefined, library: Pick<LibraryData, "explanations" | "geometries">, removed: readonly DiagramPart[]): PlacedPart[] {
+  if (!isMultiCard(current) || !removed.length) return [];
+  const inCard = new Set((current!.parts ?? []).map((part) => part.explanationId));
+  return placedPartsOf({ ...current!, parts: removed.filter((part) => !inCard.has(part.explanationId)) }, library)
+    .filter((part) => !isMultiCard(library.explanations.find((item) => item.id === part.explanationId)));
 }
 
 /** Lists the board's drawings, with the name and explanation of the part each one already is. */
-export function describeBoardDrawings(layers: BoardLayers, currentId: string | undefined, library: Pick<LibraryData, "explanations" | "geometries">): BoardDrawingSummary[] {
+export function describeBoardDrawings(layers: BoardLayers, currentId: string | undefined, library: Pick<LibraryData, "explanations" | "geometries">, removed: readonly DiagramPart[] = []): BoardDrawingSummary[] {
   const current = currentId ? library.explanations.find((item) => item.id === currentId) : undefined;
-  const { drawings, matched } = boardDrawings(layers, current, library);
-  return drawings.map((drawing, index) => {
-    const part = matched[index] ? library.explanations.find((item) => item.id === matched[index]) : undefined;
+  return boardGroups(layers, current, library, removed).map((drawing, index) => {
+    const part = drawing.explanationId ? library.explanations.find((item) => item.id === drawing.explanationId) : undefined;
     return {
       ...(part ? { explanationId: part.id } : {}),
       title: part?.title ?? "",
@@ -59,7 +82,11 @@ export function describeBoardDrawings(layers: BoardLayers, currentId: string | u
 }
 
 export type SaveBoardResult =
-  | { kind: "saved"; explanation: DiagramExplanation; geometry: DiagramGeometry; mode: BoardSaveMode; partCount: number; movedInContainers: MovedPart[] }
+  | {
+    kind: "saved"; explanation: DiagramExplanation; geometry: DiagramGeometry; mode: BoardSaveMode; partCount: number; movedInContainers: MovedPart[];
+    /** Drawings that are out of the card now (to remember on the board); `newlyRemoved` left it in this save. */
+    removedParts: DiagramPart[]; newlyRemoved: Array<{ explanationId: string; title: string }>; restored: Array<{ explanationId: string; title: string }>;
+  }
   | { kind: "duplicate"; geometry: DiagramGeometry };
 
 /**
@@ -77,23 +104,36 @@ export async function saveBoard(options: {
   mode?: BoardSaveMode;
   partDetails?: Array<PartDetails | undefined>;
   duplicateAction?: "attach";
+  /** Drawings that left the card earlier while this board was open. */
+  removedParts?: readonly DiagramPart[];
 }): Promise<SaveBoardResult> {
   const library = await loadLibrary();
   const current = options.explanationId ? library.explanations.find((item) => item.id === options.explanationId) : undefined;
-  const { drawings, matched } = boardDrawings(options.layers, current, library);
-  const mode = effectiveSaveMode(options.mode, drawings.length, current);
+  const drawings = boardGroups(options.layers, current, library, options.removedParts);
+  const isPart = Boolean(current && containersOf(current.id, library.explanations).length);
+  const mode = effectiveSaveMode(options.mode, drawings.length, current, isPart);
   if (mode === "single") {
     if (isMultiCard(current)) await makeOrdinaryCard(current!.id);
     const result = await saveExplanation(options.layers.cells, options.input, options.explanationId, options.baseGeometryId, options.duplicateAction, { overlayCells: options.layers.overlayCells, annotations: options.layers.annotations });
     if (result.kind === "duplicate") return result;
-    return { kind: "saved", explanation: result.explanation, geometry: result.geometry, mode, partCount: 0, movedInContainers: result.movedInContainers ?? [] };
+    return { kind: "saved", explanation: result.explanation, geometry: result.geometry, mode, partCount: 0, movedInContainers: result.movedInContainers ?? [], removedParts: [], newlyRemoved: [], restored: [] };
   }
   const parts: MultiPartInput[] = drawings.map((drawing, index) => ({
-    ...(matched[index] ? { explanationId: matched[index] } : {}),
+    ...(drawing.explanationId ? { explanationId: drawing.explanationId } : {}),
     ...(options.partDetails?.[index] ? { title: options.partDetails[index]!.title, content: options.partDetails[index]!.content } : {}),
     layers: drawing,
     origin: drawing.origin,
   }));
   const saved = await saveMultiCard(options.input, parts, current?.id);
-  return { kind: "saved", explanation: saved.container, geometry: saved.geometry, mode, partCount: saved.parts.length, movedInContainers: saved.movedInContainers };
+  const now = new Set(saved.parts.map((part) => part.id));
+  const before = isMultiCard(current) ? current!.parts ?? [] : [];
+  const remembered = new Map<string, DiagramPart>();
+  for (const part of [...(options.removedParts ?? []), ...before]) if (!now.has(part.explanationId)) remembered.set(part.explanationId, part);
+  const title = (id: string) => library.explanations.find((item) => item.id === id)?.title ?? "";
+  return {
+    kind: "saved", explanation: saved.container, geometry: saved.geometry, mode, partCount: saved.parts.length, movedInContainers: saved.movedInContainers,
+    removedParts: [...remembered.values()],
+    newlyRemoved: before.filter((part) => !now.has(part.explanationId)).map((part) => ({ explanationId: part.explanationId, title: title(part.explanationId) })),
+    restored: (options.removedParts ?? []).filter((part) => now.has(part.explanationId)).map((part) => ({ explanationId: part.explanationId, title: title(part.explanationId) })),
+  };
 }

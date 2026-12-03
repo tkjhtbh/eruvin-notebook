@@ -207,6 +207,8 @@ export function App() {
   const [cardContextVersion, setCardContextVersion] = useState(0);
   const [hoveredPartId, setHoveredPartId] = useState<string>();
   const [partDetails, setPartDetails] = useState<{ card: DiagramExplanation; containerTitle: string }>();
+  // D-101: a visible notice when a drawing leaves a multi-drawing card, comes back, or is moved aside.
+  const [relationNotice, setRelationNotice] = useState("");
   const [history, setHistory] = useState<HistoryState>(EMPTY_HISTORY);
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
@@ -380,7 +382,7 @@ export function App() {
       let draft = await loadActiveDraft();
       if (isOtzariaHost()) {
         try {
-          const localBackup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode });
+          const localBackup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode, removedParts: draft?.removedParts });
           const localDrafts = localBackup.drafts ?? [];
           const activeDraftIndex = localDrafts.findIndex((item) => item.id === "active-board");
           if (activeDraftIndex >= 0 && draft) localDrafts[activeDraftIndex] = { ...localDrafts[activeDraftIndex]!, updatedAt: draft.updatedAt };
@@ -424,7 +426,7 @@ export function App() {
             draft = await loadActiveDraft();
             setFolderSyncStatus("הנתונים נטענו מתיקיית המחברת.");
           } else {
-            const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode });
+            const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode, removedParts: draft?.removedParts });
             const saved = await writeSharedFolderBackup(backup, shared.revision);
             folderRevisionRef.current = saved.revision;
             setFolderSyncStatus("הנתונים נשמרו בתיקיית המחברת.");
@@ -439,7 +441,7 @@ export function App() {
       if (!active) return;
       const restored = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(restored);
-      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
+      setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode, removedParts: draft?.removedParts });
       if (draft?.explanationId) void loadLibrary().then((library) => {
         const saved = library.explanations.find((item) => item.id === draft.explanationId);
         if (saved) setDraftContext((current) => ({ ...current, title: current.title || saved.title, explanation: current.explanation || saved.content }));
@@ -476,7 +478,7 @@ export function App() {
       folderWriteTimerRef.current = window.setTimeout(() => {
         void (async () => {
           const draft = await loadActiveDraft();
-          const backup = await createNotebookBackup(draft?.cells ?? [...cellsRef.current.values()], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode });
+          const backup = await createNotebookBackup(draft?.cells ?? [...cellsRef.current.values()], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode, removedParts: draft?.removedParts });
           if (isOtzariaHost()) await saveOtzariaBackup(backup);
           else {
             const saved = await writeSharedFolderBackup(backup, folderRevisionRef.current);
@@ -873,7 +875,7 @@ export function App() {
     updateCells(next);
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
-    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode, removedParts: draft?.removedParts });
     setStatus("הגיבוי נטען לדפדפן הזה");
   };
 
@@ -884,7 +886,7 @@ export function App() {
     folderRevisionRef.current = revision;
     const draft = await loadActiveDraft();
     updateCells(new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell])));
-    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
+    setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode, removedParts: draft?.removedParts });
     historyRef.current = EMPTY_HISTORY;
     setHistory(EMPTY_HISTORY);
     setSelectedArea(undefined);
@@ -1546,10 +1548,12 @@ export function App() {
       const library = await loadLibrary();
       setAvailableTags([...DEFAULT_TAGS, ...library.customTags.map((tag) => tag.title)]);
       const existingExplanation = draftContext.explanationId ? library.explanations.find((item) => item.id === draftContext.explanationId) : undefined;
-      const drawings = describeBoardDrawings(boardLayers(), draftContext.explanationId, library);
+      const drawings = describeBoardDrawings(boardLayers(), draftContext.explanationId, library, draftContext.removedParts);
+      const partOf = existingExplanation && !isMultiCard(existingExplanation) ? containersOf(existingExplanation.id, library.explanations) : [];
       setExplanationDefaults({
         drawings,
-        saveMode: effectiveSaveMode(draftContext.saveMode, drawings.length, existingExplanation),
+        saveMode: effectiveSaveMode(draftContext.saveMode, drawings.length, existingExplanation, partOf.length > 0),
+        partOf: partOf.map((item) => item.title),
         explanation: existingExplanation ? { ...existingExplanation, title: draftContext.title || existingExplanation.title, content: draftContext.explanation ?? existingExplanation.content } : undefined,
         personalNote: draftContext.explanationId ? library.notes.find((note) => note.explanationId === draftContext.explanationId)?.content : undefined,
         title: draftContext.title,
@@ -1590,17 +1594,26 @@ export function App() {
 
   const savedMessage = (result: Extract<SaveBoardResult, { kind: "saved" }>, fallback: string) => {
     const moved = result.movedInContainers.length ? ` ציור הוזז הצידה ב„${result.movedInContainers[0]!.containerTitle}” כי נגע בציור אחר.` : "";
+    // D-101: say plainly when a drawing leaves the card or comes back; its card is never deleted here.
+    const names = (items: Array<{ title: string }>) => items.map((item) => `„${item.title}”`).join(", ");
+    if (result.newlyRemoved.length || result.restored.length || result.movedInContainers.length) {
+      const notice = result.newlyRemoved.length ? `${names(result.newlyRemoved)} יצא מהכרטיס ונשאר בספריה ככרטיס רגיל. כדי להחזיר: Ctrl+Z, או לצייר אותו מחדש באותו מקום.`
+        : result.restored.length ? `${names(result.restored)} חזר לכרטיס, עם השם וההסבר שלו.` : moved.trim();
+      setRelationNotice(notice);
+    }
+    if (result.newlyRemoved.length) return `${names(result.newlyRemoved)} יצא מהכרטיס ונשאר בספריה ככרטיס רגיל. כדי להחזיר: Ctrl+Z, או לצייר אותו מחדש באותו מקום.${moved}`;
+    if (result.restored.length) return `${names(result.restored)} חזר לכרטיס, עם השם וההסבר שלו.${moved}`;
     return (result.mode === "multi" ? `נשמר ככרטיס מרובה ציורים (${result.partCount === 1 ? "ציור אחד" : `${result.partCount} ציורים`})` : fallback) + moved;
   };
 
   const saveToLibrary = async (input: ExplanationInput, duplicateAction?: "attach", board?: BoardSaveChoice) => {
     const mode = duplicateAction ? "single" : board?.mode ?? draftContext.saveMode;
-    const result = await saveBoard({ layers: boardLayers(), input, explanationId: draftContext.explanationId, baseGeometryId: draftContext.baseGeometryId, mode, partDetails: board?.partDetails, duplicateAction });
+    const result = await saveBoard({ layers: boardLayers(), input, explanationId: draftContext.explanationId, baseGeometryId: draftContext.baseGeometryId, mode, partDetails: board?.partDetails, duplicateAction, removedParts: draftContext.removedParts });
     if (result.kind === "duplicate") {
       setDuplicateGeometry(result.geometry);
       return;
     }
-    setDraftContext((current) => ({ ...current, explanationId: result.explanation.id, baseGeometryId: result.geometry.id, title: input.title, explanation: input.content, ...(board ? { saveMode: board.mode } : {}) }));
+    setDraftContext((current) => ({ ...current, explanationId: result.explanation.id, baseGeometryId: result.geometry.id, title: input.title, explanation: input.content, ...(board ? { saveMode: board.mode } : {}), removedParts: result.removedParts }));
     setDuplicateGeometry(undefined);
     setShowExplanationDialog(false);
     setStatus(savedMessage(result, "הציור וההסבר נשמרו בספריה"));
@@ -1630,14 +1643,14 @@ export function App() {
         personalNote: note,
       };
       const layers = { cells: cellsSnapshot, overlayCells: overlays, annotations };
-      const options = { layers, input, explanationId: draftContext.explanationId, baseGeometryId: draftContext.baseGeometryId, mode: draftContext.saveMode };
+      const options = { layers, input, explanationId: draftContext.explanationId, baseGeometryId: draftContext.baseGeometryId, mode: draftContext.saveMode, removedParts: draftContext.removedParts };
       let result = await saveBoard(options);
       const matchedExistingGeometry = result.kind === "duplicate";
       if (matchedExistingGeometry) result = await saveBoard({ ...options, mode: "single", duplicateAction: "attach" });
       if (result.kind !== "saved") throw new Error("שמירת הציור בספריה לא הושלמה.");
       const saved = result;
       autoSaveSignatureRef.current = signature;
-      setDraftContext((current) => ({ ...current, explanationId: saved.explanation.id, baseGeometryId: saved.geometry.id }));
+      setDraftContext((current) => ({ ...current, explanationId: saved.explanation.id, baseGeometryId: saved.geometry.id, removedParts: saved.removedParts }));
       setStatus(matchedExistingGeometry ? "הציור נשמר לצד הסבר קיים לאותה צורה" : savedMessage(saved, "הציור נשמר בספריה"));
       setCardContextVersion((value) => value + 1);
       return true;
@@ -1808,7 +1821,7 @@ export function App() {
       const restored = await activateDraftSnapshot(draft.id);
       const next = new Map(restored.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
       updateCells(next);
-      setDraftContext({ explanationId: restored.explanationId, baseGeometryId: restored.baseGeometryId, title: restored.title ?? "", explanation: restored.explanation ?? "", overlayCells: restored.overlayCells ?? [], annotations: restored.annotations ?? [], saveMode: restored.saveMode });
+      setDraftContext({ explanationId: restored.explanationId, baseGeometryId: restored.baseGeometryId, title: restored.title ?? "", explanation: restored.explanation ?? "", overlayCells: restored.overlayCells ?? [], annotations: restored.annotations ?? [], saveMode: restored.saveMode, removedParts: restored.removedParts });
       historyRef.current = EMPTY_HISTORY;
       setHistory(EMPTY_HISTORY);
       setSelectedArea(undefined);
@@ -2003,6 +2016,7 @@ export function App() {
       {showFolderSettings && <FolderSettingsDialog path={dataFolder?.dataDirectory ?? ""} fileName={dataFolder?.fileName ?? "eruvin-notebook-data.json"} syncStatus={folderSyncStatus} error={folderSyncError} onChoose={() => void chooseDataFolder()} onReload={() => void reloadDataFolder()} onClose={() => setShowFolderSettings(false)} />}
       {textDialog && <CanvasTextDialog value={textDialog.annotation} isNew={textDialog.isNew} onSave={saveCanvasText} onDelete={deleteCanvasText} onCancel={() => setTextDialog(undefined)} />}
       {showRecentDrafts && <RecentDraftsDialog drafts={recentDrafts} onClose={() => setShowRecentDrafts(false)} onOpen={(draft) => void openSavedDraft(draft)} onDelete={(draft) => void removeSavedDraft(draft)} />}
+      {relationNotice && <div className="saved-draft-toast relation-notice" role="status"><span>{relationNotice}</span><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setRelationNotice("")}>×</button></div>}
       {previousDraftSaved && <div className="saved-draft-toast" role="status"><span>הציור הקודם נשמר.</span><button type="button" className="text-button" onClick={() => void showDraftHistory()}>פתח ציורים קודמים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setPreviousDraftSaved(false)}>×</button></div>}
       <FeedbackButton variant="floating" label="הערה למפתח" context={{ location: "לוח הציור", targetId: draftContext.explanationId ?? draftContext.baseGeometryId, targetLabel: draftContext.title?.trim() || "ציור ללא שם", details: `כלי פעיל: ${tool}` }} />
       <ToolbarIconButton icon="new" label="הוסף ציור חדש" className="floating-new-button" onClick={startNewDrawing} />
