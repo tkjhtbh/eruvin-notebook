@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { analyzeDiagonals, buildDiagonalStroke, diagonalTotals, drawingWithDiagonals, jointPolygon, snapCellTo45, withoutDiagonalPiece } from "./diagonals";
+import { analyzeDiagonals, buildDiagonalStroke, drawingAtPoint, strokesOfDrawings, upgradeLegacyDiagonals, diagonalTotals, drawingWithDiagonals, jointPolygon, snapCellTo45, withoutDiagonalPiece } from "./diagonals";
 import { computeRuns, cornerCellKeys } from "./geometry";
 import { fullCell, type CellRecord, type OverlayCell } from "./model";
 import { summarizeDrawings } from "./drawingSummary";
 import { buildVectorScene } from "./vectorScene";
 import { renderVectorSceneToSvg } from "./vectorSvg";
+import { splitBoardIntoDrawings } from "./multiDrawing";
 
 let counter = 0;
 const ids = () => `id-${counter++}`;
@@ -128,5 +129,52 @@ describe("diagonal strokes (D-126)", () => {
     expect(lines).toContain('x1="10.5" y1="0.5" x2="0.5" y2="10.5"');
     expect(lines).toContain(">13<");
     expect(lines).toContain('id="line-joint-');
+  });
+
+  it("selects the whole drawing from a click on its diagonal", () => {
+    const top = [0, 1, 2, 3, 4].map((x) => fullCell(x, 0, "built"));
+    const right = [3, 4, 5, 6].map((y) => fullCell(7, y, "built"));
+    const overlays = buildDiagonalStroke({ x: 4, y: 0 }, { x: 7, y: 3 }, "built", ids);
+    const cells = [...top, ...right];
+    const middle = overlays.find((piece) => !piece.cap)!;
+    const picked = drawingAtPoint(cells, overlays, { x: middle.x, y: middle.y })!;
+    expect(picked.cells).toHaveLength(9);
+    expect(picked.strokeIds).toEqual([middle.strokeId]);
+    expect(strokesOfDrawings(cells, overlays, [{ x: 0, y: 0 }])).toEqual([middle.strokeId]);
+  });
+
+  it("keeps walls joined by a diagonal as one drawing when the board is split into cards", () => {
+    const top = [0, 1, 2, 3, 4].map((x) => fullCell(x, 0, "built"));
+    const right = [3, 4, 5, 6].map((y) => fullCell(7, y, "built"));
+    const overlays = buildDiagonalStroke({ x: 4, y: 0 }, { x: 7, y: 3 }, "built", ids);
+    const lone = buildDiagonalStroke({ x: 20, y: 20 }, { x: 24, y: 24 }, "built", ids);
+    const drawings = splitBoardIntoDrawings({ cells: [...top, ...right], overlayCells: [...overlays, ...lone], annotations: [] });
+    expect(drawings).toHaveLength(2);
+    expect(drawings[0]!.cells).toHaveLength(9);
+    expect(drawings[0]!.overlayCells).toHaveLength(overlays.length);
+    expect(drawings[1]!.cells).toHaveLength(0);
+    expect(drawings[1]!.overlayCells).toHaveLength(lone.length);
+  });
+
+  it("sums a drawing made of diagonals only", () => {
+    const first = buildDiagonalStroke({ x: 0, y: 4 }, { x: 4, y: 0 }, "built", ids);
+    const second = buildDiagonalStroke({ x: 4, y: 0 }, { x: 8, y: 4 }, "built", ids);
+    const summary = summarizeDrawings([], [...first, ...second], [], [first[0]!.strokeId!])!;
+    expect(summary.drawings).toBe(1);
+    expect(summary.total.total).toBe(12);
+    expect(summary.sides!.map((side) => side.name)).toEqual(["אלכסון 1", "אלכסון 2"]);
+  });
+
+  it("rebuilds an old diagonal (cells without ends) so it joins the wall it starts from", () => {
+    const wall = [0, 1, 2, 3].map((x) => fullCell(x, 0, "built"));
+    // The old tool laid whole cells of length 1 from the wall's outer corner (4, 1), down-right at 45°.
+    const angle = Math.PI / 4;
+    const old = [0, 1, 2].map((index) => ({ id: `old-${index}`, strokeId: "old", x: 4 + Math.cos(angle) * (index + 0.5), y: 1 + Math.sin(angle) * (index + 0.5), angle, typeId: index === 1 ? "open" : "built" }));
+    const upgraded = upgradeLegacyDiagonals(wall, old);
+    expect(upgraded.some((piece) => piece.cap === "start")).toBe(true);
+    expect(upgradeLegacyDiagonals(wall, upgraded)).toEqual(upgraded);
+    const analysis = analyzeDiagonals(wall, old);
+    expect(analysis.gridJointKeys).toEqual(new Set(["3,0"]));
+    expect(analysis.sides.some((side) => side.typeId === "open")).toBe(true);
   });
 });

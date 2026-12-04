@@ -325,3 +325,8 @@
 - שונה: `model.ts` (`length?`, `cap?`), `drawingSummary.ts`, `vectorScene.ts`, `vectorSvg.ts`, `multiDrawing.ts`, `libraryStorage.ts`, `ui/App.tsx`, `ui/DiagramPreview.tsx`, בדיקות קיימות.
 - נבדק: typecheck; vitest 207/207; build; בדפדפן — ראה D-126.
 - פתוח: כרטיס מרובה ציורים לא מאחד קירות שמחוברים רק באלכסון; אלכסונים שנשמרו לפני השינוי צריך לצייר מחדש כדי לקבל פינות.
+
+# 2026-12-04 — Claude (מקומי): בחירה ועריכה של ציור דרך האלכסון (D-127)
+- שונה: `domain/diagonals.ts` (`drawingAtPoint`, `strokesOfDrawings`, `piecesOfStrokes`, `upgradeLegacyDiagonals`), `domain/multiDrawing.ts` (חלוקה לציורים לפי קבוצות עם אלכסונים), `domain/drawingSummary.ts` (ציור של אלכסונים בלבד), `ui/App.tsx` (בחירה, מסגרת, הזזה, חיצים, העתקה, הדבקה, מחיקה, תפריט מקש ימני, סימון כחול, שדרוג אוטומטי של אלכסונים ישנים), בדיקות.
+- נבדק: typecheck; vitest 211/211; build; בדפדפן — ראה D-127.
+- פתוח: טעינת ציור ישן בדפדפן לא נבדקה.

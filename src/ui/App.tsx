@@ -19,7 +19,7 @@ import { layoutRunLabels, toInsideCellLabels } from "./runLabels";
 import { findRectangleOutlines } from "../domain/rectangleOutlines";
 import { summarizeDrawings } from "../domain/drawingSummary";
 import { commentIconSize, commentOwnership } from "../domain/commentNotes";
-import { analyzeDiagonals, buildDiagonalStroke, drawingWithDiagonals, jointIsBuiltCorner, jointPolygon, pieceContains, pieceLength, snapCellTo45, withoutDiagonalPiece } from "../domain/diagonals";
+import { analyzeDiagonals, buildDiagonalStroke, drawingAtPoint, pieceCorners, piecesOfStrokes, strokesOfDrawings, upgradeLegacyDiagonals, jointIsBuiltCorner, jointPolygon, pieceContains, pieceLength, snapCellTo45, withoutDiagonalPiece } from "../domain/diagonals";
 import { buildSequenceCells } from "../domain/sequenceGeometry";
 import { ENABLE_TEXT_DIAGRAM_EXPERIMENT } from "../features/text-diagram-experiment/featureFlag";
 import type { ExperimentSegment } from "../features/text-diagram-experiment/types";
@@ -56,7 +56,7 @@ type Drag =
   | { kind: "overlayMove"; ids: Set<string>; startWorld: Point; currentOverlayCells: OverlayCell[]; layersBefore: CanvasLayerState; moved: boolean }
   | { kind: "textMove"; annotation: CanvasText; currentAnnotation: CanvasText; startWorld: Point; startPoint: Point; moved: boolean; layersBefore: CanvasLayerState }
   | { kind: "selection"; startCell: Point; currentCell: Point }
-  | { kind: "shapeMove"; sourceCells: CellRecord[]; beforeCells: Map<string, CellRecord>; startWorld: Point; layersBefore: CanvasLayerState; currentLayers: CanvasLayerState; overlayIds: Set<string>; annotationIds: Set<string>; currentDelta: Point; moved: boolean; blocked: boolean }
+  | { kind: "shapeMove"; sourceCells: CellRecord[]; beforeCells: Map<string, CellRecord>; startWorld: Point; layersBefore: CanvasLayerState; currentLayers: CanvasLayerState; overlayIds: Set<string>; annotationIds: Set<string>; strokeIds: string[]; currentDelta: Point; moved: boolean; blocked: boolean }
   | { kind: "pan"; start: Point; offset: Point };
 
 const DEFAULT_CELL_SIZE = 32;
@@ -192,6 +192,8 @@ export function App() {
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
   const [selectedArea, setSelectedArea] = useState<CellRecord[] | undefined>();
+  /** Diagonals selected directly: a drawing made of diagonals only has no wall cells to select (D-126). */
+  const [loneStrokeIds, setLoneStrokeIds] = useState<string[]>([]);
   const [selectionPreview, setSelectionPreview] = useState<{ startCell: Point; currentCell: Point }>();
   const [hasCanvasClipboard, setHasCanvasClipboard] = useState(() => Boolean(readCanvasClipboard()));
   const [courtyardBounds, setCourtyardBounds] = useState<{ startCell: Point; currentCell: Point }>();
@@ -216,7 +218,7 @@ export function App() {
   const [folderSyncError, setFolderSyncError] = useState("");
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
-  const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; left: number; top: number }>();
+  const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; point: Point; left: number; top: number }>();
   const [subdivisionCell, setSubdivisionCell] = useState<Point>();
   const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
@@ -291,13 +293,24 @@ export function App() {
   const horizontalRuns = useMemo(() => computeRuns(countedCells, "horizontal"), [countedCells]);
   const verticalRuns = useMemo(() => computeRuns(countedCells, "vertical"), [countedCells]);
   const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns, countedCells), [countedCells, horizontalRuns, verticalRuns]);
-  const drawingSummary = useMemo(() => summarizeDrawings(selectedArea ?? [], draftContext.overlayCells ?? [], cellList), [selectedArea, draftContext.overlayCells, cellList]);
+  useEffect(() => { if (!selectedArea) setLoneStrokeIds([]); }, [selectedArea]);
+  // Diagonals saved before D-126 are rebuilt once as strokes between cell centres, so they join walls like new ones.
+  useEffect(() => {
+    const overlays = draftContext.overlayCells;
+    if (!overlays?.length) return;
+    const upgraded = upgradeLegacyDiagonals(cellList, overlays);
+    if (upgraded.length !== overlays.length || upgraded.some((piece, index) => piece !== overlays[index])) setDraftContext((current) => ({ ...current, overlayCells: upgraded }));
+  }, [cellList, draftContext.overlayCells]);
+  /** The diagonals of the selected drawing(s): those joined to the selected walls, and those selected directly. */
+  const selectedStrokeIds = useMemo(() => selectedArea ? [...new Set([...strokesOfDrawings(cellList, draftContext.overlayCells ?? [], selectedArea), ...loneStrokeIds])] : [], [cellList, draftContext.overlayCells, loneStrokeIds, selectedArea]);
+  const selectedPieceIds = useMemo(() => new Set(piecesOfStrokes(draftContext.overlayCells ?? [], selectedStrokeIds).map((piece) => piece.id)), [draftContext.overlayCells, selectedStrokeIds]);
+  const drawingSummary = useMemo(() => summarizeDrawings(selectedArea ?? [], draftContext.overlayCells ?? [], cellList, loneStrokeIds), [selectedArea, draftContext.overlayCells, cellList, loneStrokeIds]);
   const noteOwnership = useMemo(() => commentOwnership(cellList, draftContext.annotations ?? []), [cellList, draftContext.annotations]);
   /** Which part of the multi-drawing card on the board every cell belongs to (matched by shared cells). */
   const partByCell = useMemo(() => {
     const result = new Map<string, { explanationId: string; index: number; total: number; title: string }>();
     if (!cardContext.parts.length) return result;
-    const drawings = splitBoardIntoDrawings({ cells: cellList, overlayCells: [], annotations: [] });
+    const drawings = splitBoardIntoDrawings({ cells: cellList, overlayCells: draftContext.overlayCells ?? [], annotations: [] });
     const matched = matchDrawingsToParts(drawings, cardContext.parts);
     drawings.forEach((drawing, drawingIndex) => {
       const explanationId = matched[drawingIndex];
@@ -360,7 +373,22 @@ export function App() {
     setStatus(direction === "undo" ? "הפעולה בוטלה" : "הפעולה שוחזרה");
   }, [draftContext.annotations, draftContext.overlayCells, updateCells]);
 
-  const deleteSelectedArea = useCallback((area: CellRecord[] | undefined = selectedArea) => {
+  /**
+   * What goes with a drawing besides its wall cells: its diagonals, whole (D-126), and the texts inside the
+   * frame around it. `strokeIds` default to the diagonals joined to the given walls.
+   */
+  const drawingLayers = useCallback((area: readonly CellRecord[], strokeIds?: readonly string[]) => {
+    const overlays = draftContext.overlayCells ?? [];
+    const strokes = strokeIds ?? strokesOfDrawings([...cellsRef.current.values()], overlays, area);
+    const pieces = piecesOfStrokes(overlays, strokes);
+    const boxes = [...area.map((item) => ({ x: item.x, y: item.y })), ...pieces.map((item) => ({ x: Math.floor(item.x), y: Math.floor(item.y) }))];
+    const minX = Math.min(...boxes.map((item) => item.x)); const maxX = Math.max(...boxes.map((item) => item.x + 1));
+    const minY = Math.min(...boxes.map((item) => item.y)); const maxY = Math.max(...boxes.map((item) => item.y + 1));
+    const annotations = (draftContext.annotations ?? []).filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY);
+    return { strokeIds: [...strokes], pieceIds: new Set(pieces.map((item) => item.id)), pieces, annotationIds: new Set(annotations.map((item) => item.id)), annotations };
+  }, [draftContext.annotations, draftContext.overlayCells]);
+
+  const deleteSelectedArea = useCallback((area: CellRecord[] | undefined = selectedArea, strokeIds: readonly string[] | undefined = area === selectedArea ? selectedStrokeIds : undefined) => {
     if (!area) return;
     const next = new Map(cellsRef.current);
     const changes: CellChange[] = [];
@@ -371,12 +399,11 @@ export function App() {
       changes.push({ key, before });
       next.delete(key);
     }
-    const minX = Math.min(...area.map((item) => item.x)); const maxX = Math.max(...area.map((item) => item.x + 1));
-    const minY = Math.min(...area.map((item) => item.y)); const maxY = Math.max(...area.map((item) => item.y + 1));
+    const layers = drawingLayers(area, strokeIds);
     const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
     const layersAfter = {
-      overlayCells: layersBefore.overlayCells.filter((item) => item.x < minX || item.x > maxX || item.y < minY || item.y > maxY),
-      annotations: layersBefore.annotations.filter((item) => item.x < minX || item.x > maxX || item.y < minY || item.y > maxY),
+      overlayCells: layersBefore.overlayCells.filter((item) => !layers.pieceIds.has(item.id)),
+      annotations: layersBefore.annotations.filter((item) => !layers.annotationIds.has(item.id)),
     };
     const layersChanged = layersBefore.overlayCells.length !== layersAfter.overlayCells.length || layersBefore.annotations.length !== layersAfter.annotations.length;
     if (changes.length > 0 || layersChanged) {
@@ -385,28 +412,26 @@ export function App() {
       commitAction("מחיקת שטח", changes, layersChanged ? { before: layersBefore, after: layersAfter } : undefined);
     }
     setSelectedArea(undefined);
-    setStatus(`השטח נמחק (${changes.length} משבצות)`);
-  }, [commitAction, draftContext.annotations, draftContext.overlayCells, selectedArea, updateCells]);
+    setStatus(layers.strokeIds.length ? `הציור נמחק (${changes.length} משבצות ו-${layers.strokeIds.length} אלכסונים)` : `השטח נמחק (${changes.length} משבצות)`);
+  }, [commitAction, draftContext.annotations, draftContext.overlayCells, drawingLayers, selectedArea, selectedStrokeIds, updateCells]);
 
-  const copySelectedArea = useCallback((sourceCells = selectedArea) => {
-    if (!sourceCells?.length) return;
+  const copySelectedArea = useCallback((sourceCells: CellRecord[] | undefined = selectedArea, strokeIds: readonly string[] | undefined = sourceCells === selectedArea ? selectedStrokeIds : undefined) => {
+    if (!sourceCells) return;
+    const layers = drawingLayers(sourceCells, strokeIds);
+    if (!sourceCells.length && !layers.pieces.length) return;
     try {
-      const minX = Math.min(...sourceCells.map((item) => item.x)); const maxX = Math.max(...sourceCells.map((item) => item.x + 1));
-      const minY = Math.min(...sourceCells.map((item) => item.y)); const maxY = Math.max(...sourceCells.map((item) => item.y + 1));
-      const overlays = (draftContext.overlayCells ?? []).filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY);
-      const annotations = (draftContext.annotations ?? []).filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY);
-      localStorage.setItem(CANVAS_CLIPBOARD_KEY, JSON.stringify({ cells: sourceCells, overlayCells: overlays, annotations } satisfies CanvasClipboardData));
+      localStorage.setItem(CANVAS_CLIPBOARD_KEY, JSON.stringify({ cells: sourceCells, overlayCells: layers.pieces, annotations: layers.annotations } satisfies CanvasClipboardData));
       setHasCanvasClipboard(true);
-      setStatus(`הועתק ציור עם ${sourceCells.length} משבצות, ${overlays.length} אלכסונים ו-${annotations.length} תוויות. אפשר לעבור לציור אחר ולהדביק.`);
+      setStatus(`הועתק ציור עם ${sourceCells.length} משבצות, ${layers.strokeIds.length} אלכסונים ו-${layers.annotations.length} תוויות. אפשר לעבור לציור אחר ולהדביק.`);
     } catch { setStatus("העתקת הציור נכשלה בדפדפן הזה."); }
-  }, [draftContext.annotations, draftContext.overlayCells, selectedArea]);
+  }, [drawingLayers, selectedArea, selectedStrokeIds]);
 
-  const cutSelectedArea = useCallback((area: CellRecord[] | undefined = selectedArea) => {
-    if (!area?.length) return;
-    copySelectedArea(area);
-    deleteSelectedArea(area);
+  const cutSelectedArea = useCallback((area: CellRecord[] | undefined = selectedArea, strokeIds: readonly string[] | undefined = area === selectedArea ? selectedStrokeIds : undefined) => {
+    if (!area) return;
+    copySelectedArea(area, strokeIds);
+    deleteSelectedArea(area, strokeIds);
     setStatus("השטח הועבר ללוח המקומי. בחרו מקום והדביקו אותו.");
-  }, [copySelectedArea, deleteSelectedArea, selectedArea]);
+  }, [copySelectedArea, deleteSelectedArea, selectedArea, selectedStrokeIds]);
 
   useEffect(() => {
     let active = true;
@@ -831,7 +856,19 @@ export function App() {
       context.restore();
     }
 
+    // Selected diagonals and their corners get the same frame as selected wall cells (D-126).
+    const selectedShapes = [
+      ...diagonalAnalysis.visible.filter((piece) => selectedPieceIds.has(piece.id)).map((piece) => pieceCorners(piece)),
+      ...diagonalAnalysis.joints.filter((joint) => joint.arms.some((arm) => selectedStrokeIds.includes(arm.strokeId))).map((joint) => jointPolygon(joint)),
+    ];
+    for (const shape of selectedShapes) {
+      const corners = shape.map((corner) => ({ x: corner.x * cellSize + offset.x, y: corner.y * cellSize + offset.y }));
+      context.beginPath(); corners.forEach((corner, index) => index ? context.lineTo(corner.x, corner.y) : context.moveTo(corner.x, corner.y)); context.closePath();
+      context.fillStyle = "rgba(120, 180, 230, .30)"; context.fill();
+      context.strokeStyle = "#5aa0d8"; context.lineWidth = 2; context.stroke();
+    }
     for (const selectedCell of selectedArea ?? []) {
+      if (diagonalAnalysis.gridJointKeys.has(cellKey(selectedCell))) continue; // the mitred corner is framed above
       const left = selectedCell.x * cellSize + offset.x;
       const top = selectedCell.y * cellSize + offset.y;
       context.fillStyle = "rgba(49, 91, 120, .16)";
@@ -894,7 +931,7 @@ export function App() {
       drawFreeStroke(context, stroke, cellSize, offset, strokeMove?.id === stroke.id ? strokeMove : undefined, stroke.id === selectedStrokeId);
     }
     if (liveStroke) drawFreeStroke(context, liveStroke, cellSize, offset);
-  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
+  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectedPieceIds, selectedStrokeIds, selectionPreview, showRunNumbers, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -1016,8 +1053,10 @@ export function App() {
   const onCanvasContextMenu = (event: MouseEvent<HTMLCanvasElement>) => {
     event.preventDefault();
     const bounds = event.currentTarget.getBoundingClientRect();
-    const cell = screenToWorld({ x: event.clientX - bounds.left, y: event.clientY - bounds.top }, camera);
-    setCellContextMenu({ cell, left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 270) });
+    const screen = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+    const cell = screenToWorld(screen, camera);
+    const point = { x: (screen.x - offset.x) / cellSize, y: (screen.y - offset.y) / cellSize };
+    setCellContextMenu({ cell, point, left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 270) });
   };
 
   const applySubdivision = (parts: number, builtParts: number, axis: SplitAxis, position: BuiltPosition) => {
@@ -1123,22 +1162,23 @@ export function App() {
     }
     if (tool === "select") {
       const cell = screenToWorld(point, camera);
-      const selectedHit = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
-      if (countEditMode && selectedHit) {
+      const selectedCellHit = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
+      const selectedHit = selectedCellHit || (!cellsRef.current.has(cellKey(cell)) && diagonalAnalysis.visible.some((piece) => selectedPieceIds.has(piece.id) && pieceContains(piece, worldPoint)));
+      if (countEditMode && selectedCellHit) {
         setCountEditor({ cell, left: Math.min(point.x + 12, canvasSize.width - 290), top: Math.min(point.y + 12, canvasSize.height - 190) });
         event.preventDefault();
         return;
       }
-      if (countEditMode && !selectedHit) { setCountEditMode(false); setCountEditor(undefined); }
-      const component = selectedHit ? selectedArea! : drawingWithDiagonals([...cellsRef.current.values()], draftContext.overlayCells ?? [], cell.x, cell.y);
-      if (component.length > 0) {
-        const minX = Math.min(...component.map((item) => item.x)); const maxX = Math.max(...component.map((item) => item.x + 1));
-        const minY = Math.min(...component.map((item) => item.y)); const maxY = Math.max(...component.map((item) => item.y + 1));
+      if (countEditMode && !selectedCellHit) { setCountEditMode(false); setCountEditor(undefined); }
+      // A diagonal is part of the drawing it joins, like a straight wall: pressing on either picks the whole drawing (D-126).
+      const picked = selectedHit ? { cells: selectedArea!, strokeIds: selectedStrokeIds } : drawingAtPoint([...cellsRef.current.values()], draftContext.overlayCells ?? [], worldPoint);
+      if (picked && (picked.cells.length > 0 || picked.strokeIds.length > 0)) {
+        const component = picked.cells;
+        const layers = drawingLayers(component, picked.strokeIds);
         const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
-        const overlayIds = new Set(layersBefore.overlayCells.filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY).map((item) => item.id));
-        const annotationIds = new Set(layersBefore.annotations.filter((item) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY).map((item) => item.id));
-        dragRef.current = { kind: "shapeMove", sourceCells: component, beforeCells: new Map(cellsRef.current), startWorld: worldPoint, layersBefore, currentLayers: layersBefore, overlayIds, annotationIds, currentDelta: { x: 0, y: 0 }, moved: false, blocked: false };
-        setSelectedArea(component); setSelectionPreview(undefined);
+        const lone = picked.strokeIds.filter((id) => !strokesOfDrawings([...cellsRef.current.values()], layersBefore.overlayCells, component).includes(id));
+        dragRef.current = { kind: "shapeMove", sourceCells: component, beforeCells: new Map(cellsRef.current), startWorld: worldPoint, layersBefore, currentLayers: layersBefore, overlayIds: layers.pieceIds, annotationIds: layers.annotationIds, strokeIds: lone, currentDelta: { x: 0, y: 0 }, moved: false, blocked: false };
+        setSelectedArea(component); setLoneStrokeIds(lone); setSelectionPreview(undefined);
         setStatus("הציור נבחר. גררו אותו כדי להזיז, או השתמשו בפקודות העתקה.");
       } else {
         dragRef.current = { kind: "selection", startCell: cell, currentCell: cell };
@@ -1148,9 +1188,10 @@ export function App() {
     }
     if (tool === "paste") {
       const copied = readCanvasClipboard();
-      if (!copied?.cells.length) { setHasCanvasClipboard(false); setTool("quick"); setStatus("אין ציור זמין להדבקה."); return; }
+      if (!copied || (!copied.cells.length && !copied.overlayCells.length)) { setHasCanvasClipboard(false); setTool("quick"); setStatus("אין ציור זמין להדבקה."); return; }
       const anchor = screenToWorld(point, camera);
-      const minX = Math.min(...copied.cells.map((cell) => cell.x)); const minY = Math.min(...copied.cells.map((cell) => cell.y));
+      const corners = [...copied.cells.map((cell) => ({ x: cell.x, y: cell.y })), ...copied.overlayCells.map((item) => ({ x: Math.floor(item.x), y: Math.floor(item.y) }))];
+      const minX = Math.min(...corners.map((cell) => cell.x)); const minY = Math.min(...corners.map((cell) => cell.y));
       const dx = anchor.x - minX; const dy = anchor.y - minY;
       const next = new Map(cellsRef.current); const changes: CellChange[] = [];
       for (const source of copied.cells) {
@@ -1303,7 +1344,8 @@ export function App() {
       } else if (tool === "select") {
         const cell = screenToWorld(point, camera);
         setHoveredTextId(undefined);
-        event.currentTarget.style.cursor = cellsRef.current.has(cellKey(cell)) ? "grab" : "crosshair";
+        const world = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
+        event.currentTarget.style.cursor = cellsRef.current.has(cellKey(cell)) || overlayCellAtPoint(diagonalAnalysis.visible, world) ? "grab" : "crosshair";
       } else { setHoveredTextId(undefined); event.currentTarget.style.cursor = "crosshair"; }
       return;
     }
@@ -1341,7 +1383,7 @@ export function App() {
       const movedCells = drag.sourceCells.map((item) => ({ ...item, x: item.x + dx, y: item.y + dy }));
       for (const item of movedCells) next.set(cellKey(item), item);
       updateCells(next);
-      setSelectedArea(movedCells);
+      setSelectedArea(movedCells); setLoneStrokeIds(drag.strokeIds);
       drag.currentLayers = {
         overlayCells: drag.layersBefore.overlayCells.map((item) => drag.overlayIds.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
         annotations: drag.layersBefore.annotations.map((item) => drag.annotationIds.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
@@ -1414,17 +1456,27 @@ export function App() {
       const minY = Math.min(drag.startCell.y, drag.currentCell.y); const maxY = Math.max(drag.startCell.y, drag.currentCell.y);
       // Note 2: a selection frame takes every drawing it touches, whole — like
       // selecting objects in Office — instead of cutting drawings at its edge.
-      const touched = [...cellsRef.current.values()].filter((cell) => cell.x >= minX && cell.x <= maxX && cell.y >= minY && cell.y <= maxY);
+      const boardCells = [...cellsRef.current.values()];
+      const overlays = draftContext.overlayCells ?? [];
+      const touched: Point[] = [
+        ...boardCells.filter((cell) => cell.x >= minX && cell.x <= maxX && cell.y >= minY && cell.y <= maxY).map((cell) => ({ x: cell.x + 0.5, y: cell.y + 0.5 })),
+        ...diagonalAnalysis.visible.filter((piece) => piece.x >= minX && piece.x <= maxX + 1 && piece.y >= minY && piece.y <= maxY + 1).map((piece) => ({ x: piece.x, y: piece.y })),
+      ];
       const picked = new Map<string, CellRecord>();
+      const pickedStrokes = new Set<string>();
       let drawings = 0;
-      for (const cell of touched) {
-        if (picked.has(cellKey(cell))) continue;
+      for (const point of touched) {
+        if (picked.has(cellKey({ x: Math.floor(point.x), y: Math.floor(point.y) }))) continue;
+        const drawing = drawingAtPoint(boardCells, overlays, point);
+        if (!drawing || drawing.strokeIds.some((id) => pickedStrokes.has(id))) continue;
         drawings++;
-        for (const item of drawingWithDiagonals([...cellsRef.current.values()], draftContext.overlayCells ?? [], cell.x, cell.y)) picked.set(cellKey(item), item);
+        for (const item of drawing.cells) picked.set(cellKey(item), item);
+        for (const id of drawing.strokeIds) pickedStrokes.add(id);
       }
       const selection = [...picked.values()];
-      setSelectedArea(selection.length ? selection : undefined); setSelectionPreview(undefined);
-      setStatus(selection.length ? `נבחרו ${drawings} ציורים (${selection.length} משבצות). אפשר לגרור, להעתיק או למחוק.` : "לא נמצא ציור בתוך אזור הבחירה.");
+      const lone = [...pickedStrokes].filter((id) => !strokesOfDrawings(boardCells, overlays, selection).includes(id));
+      setSelectedArea(selection.length || lone.length ? selection : undefined); setLoneStrokeIds(lone); setSelectionPreview(undefined);
+      setStatus(selection.length || lone.length ? `נבחרו ${drawings} ציורים (${selection.length} משבצות). אפשר לגרור, להעתיק או למחוק.` : "לא נמצא ציור בתוך אזור הבחירה.");
     }
     else if (drag?.kind === "shapeMove") {
       const dx = drag.currentDelta.x; const dy = drag.currentDelta.y;
@@ -1441,8 +1493,8 @@ export function App() {
       } else if (drag.blocked) {
         setStatus("אי אפשר להעביר את הציור למקום תפוס.");
       } else {
-        setSelectedArea(drag.sourceCells);
-        setStatus(`הציור נבחר (${drag.sourceCells.length} משבצות). אפשר לגרור להזזה או להעתיק.`);
+        setSelectedArea(drag.sourceCells); setLoneStrokeIds(drag.strokeIds);
+        setStatus(drag.overlayIds.size ? "הציור נבחר עם האלכסונים שלו. אפשר לגרור להזזה, להעתיק או למחוק." : `הציור נבחר (${drag.sourceCells.length} משבצות). אפשר לגרור להזזה או להעתיק.`);
       }
     }
     else if (drag?.kind === "courtyard") {
@@ -1556,7 +1608,7 @@ export function App() {
 
   /** Moves the selected cells (and the overlays/texts inside their frame) by whole cells, as one undo step. */
   const moveSelectedArea = (dx: number, dy: number) => {
-    if (!selectedArea?.length) return;
+    if (!selectedArea || (!selectedArea.length && !selectedStrokeIds.length)) return;
     const sourceKeys = new Set(selectedArea.map((item) => cellKey(item)));
     const before = cellsRef.current;
     if (selectedArea.some((item) => { const key = cellKey({ x: item.x + dx, y: item.y + dy }); return before.has(key) && !sourceKeys.has(key); })) {
@@ -1572,13 +1624,11 @@ export function App() {
       const b = before.get(key); const a = next.get(key);
       return JSON.stringify(b) === JSON.stringify(a) ? [] : [{ key, ...(b ? { before: b } : {}), ...(a ? { after: a } : {}) }];
     });
-    const minX = Math.min(...selectedArea.map((item) => item.x)); const maxX = Math.max(...selectedArea.map((item) => item.x + 1));
-    const minY = Math.min(...selectedArea.map((item) => item.y)); const maxY = Math.max(...selectedArea.map((item) => item.y + 1));
-    const inside = (item: { x: number; y: number }) => item.x >= minX && item.x <= maxX && item.y >= minY && item.y <= maxY;
+    const layers = drawingLayers(selectedArea, selectedStrokeIds);
     const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
     const layersAfter = {
-      overlayCells: layersBefore.overlayCells.map((item) => inside(item) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
-      annotations: layersBefore.annotations.map((item) => inside(item) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+      overlayCells: layersBefore.overlayCells.map((item) => layers.pieceIds.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
+      annotations: layersBefore.annotations.map((item) => layers.annotationIds.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item),
     };
     const layersChanged = JSON.stringify(layersBefore) !== JSON.stringify(layersAfter);
     updateCells(next);
@@ -1941,11 +1991,27 @@ export function App() {
     catch (error) { setStatus(error instanceof Error ? error.message : "מחיקת הטיוטה נכשלה"); }
   };
 
-  const contextDrawing = cellContextMenu
-    ? selectedArea?.some((cell) => cell.x === cellContextMenu.cell.x && cell.y === cellContextMenu.cell.y)
-      ? selectedArea
-      : drawingWithDiagonals(cellList, draftContext.overlayCells ?? [], cellContextMenu.cell.x, cellContextMenu.cell.y)
-    : [];
+  // The diagonal cell under the right-click (none when a wall cell is there), and the drawing it or the wall belongs to (D-126).
+  const contextPiece = cellContextMenu && !cells.has(cellKey(cellContextMenu.cell)) ? overlayCellAtPoint(diagonalAnalysis.visible, cellContextMenu.point) : undefined;
+  const contextPick = cellContextMenu
+    ? (selectedArea?.some((cell) => cell.x === cellContextMenu.cell.x && cell.y === cellContextMenu.cell.y) || (contextPiece && selectedPieceIds.has(contextPiece.id)))
+      ? { cells: selectedArea!, strokeIds: selectedStrokeIds }
+      : drawingAtPoint(cellList, draftContext.overlayCells ?? [], cellContextMenu.point) ?? { cells: [], strokeIds: [] }
+    : { cells: [], strokeIds: [] };
+  const contextDrawing = contextPick.cells;
+  const contextHasDrawing = contextPick.cells.length > 0 || contextPick.strokeIds.length > 0;
+  const selectContextDrawing = () => {
+    setSelectedArea(contextPick.cells);
+    setLoneStrokeIds(contextPick.strokeIds.filter((id) => !strokesOfDrawings(cellList, draftContext.overlayCells ?? [], contextPick.cells).includes(id)));
+  };
+  /** Sets the type of diagonal cells (one cell, or a whole diagonal) from the right-click menu. */
+  const setDiagonalType = (ids: Set<string>, typeId: string, label: string) => {
+    const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+    const after = { ...before, overlayCells: before.overlayCells.map((item) => ids.has(item.id) ? { ...item, typeId } : item) };
+    setDraftContext((current) => ({ ...current, ...after }));
+    commitAction(label, [], { before, after });
+    setStatus(typeId === "open" ? "האלכסון סומן כפרוץ." : "האלכסון סומן כעומד.");
+  };
   const activePart = (() => {
     const hovered = hoveredPartId ? [...partByCell.values()].find((info) => info.explanationId === hoveredPartId) : undefined;
     if (hovered) return hovered;
@@ -1962,7 +2028,7 @@ export function App() {
       return { title: part?.title || automaticPartTitle(draftContext.title ?? "", index), cells: drawing.cells, overlayCells: drawing.overlayCells, annotations: drawing.annotations, geometryVersion: drawing.overlayCells.length || drawing.annotations.length ? 2 : 1 };
     });
   })();
-  const contextPart = cellContextMenu ? partByCell.get(cellKey(cellContextMenu.cell)) : undefined;
+  const contextPart = cellContextMenu ? partByCell.get(cellKey(cellContextMenu.cell)) ?? (contextPick.cells[0] ? partByCell.get(cellKey(contextPick.cells[0])) : undefined) : undefined;
   const legendGroup = <div className="ribbon-group legend-group"><div className="ribbon-group-actions"><div className="legend" aria-label="מקרא סוגי משבצות">{CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}<span><i className="legend-swatch empty" />ריק</span><span><i className="legend-swatch built-not-counted" />בנוי, לא נספר</span><span><i className="legend-swatch open-not-counted" />פרוץ, לא נספר</span></div></div><span className="ribbon-group-title">מקרא</span></div>
   if (showLibrary) return <LibraryScreen
     onBack={() => setShowLibrary(false)}
@@ -2137,19 +2203,29 @@ export function App() {
       {cellContextMenu && <>
         <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />
         <div className="cell-context-menu" role="menu" style={{ left: cellContextMenu.left, top: cellContextMenu.top }}>
-          {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { setTool("select"); setSelectedArea(contextDrawing); setStatus("הציור נבחר. פקודות העריכה בלשונית בית."); setCellContextMenu(undefined); }}>בחר ציור</button>}
-          {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { setSelectedArea(contextDrawing); copySelectedArea(contextDrawing); setCellContextMenu(undefined); }}>העתק <kbd>Ctrl+C</kbd></button>}
-          {contextDrawing.length > 0 && <button type="button" role="menuitem" onClick={() => { cutSelectedArea(contextDrawing); setCellContextMenu(undefined); }}>גזור <kbd>Ctrl+X</kbd></button>}
+          {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { setTool("select"); selectContextDrawing(); setStatus("הציור נבחר. פקודות העריכה בלשונית בית."); setCellContextMenu(undefined); }}>בחר ציור</button>}
+          {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { selectContextDrawing(); copySelectedArea(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>העתק <kbd>Ctrl+C</kbd></button>}
+          {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { cutSelectedArea(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>גזור <kbd>Ctrl+X</kbd></button>}
           {hasCanvasClipboard && <button type="button" role="menuitem" onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); setCellContextMenu(undefined); }}>הדבק <kbd>Ctrl+V</kbd></button>}
           {contextPart && <><hr />
             <button type="button" role="menuitem" onClick={() => { setCellContextMenu(undefined); void openCardById(contextPart.explanationId, true); }}>פתח ככרטיס בפני עצמו</button>
             <button type="button" role="menuitem" onClick={() => { setCellContextMenu(undefined); const card = cardContext.current && cardContext.titles.has(contextPart.explanationId) ? contextPart.explanationId : undefined; if (card) void loadLibrary().then((library) => { const found = library.explanations.find((item) => item.id === card); if (found) setPartDetails({ card: found, containerTitle: cardContext.current?.title ?? "" }); }); }}>פרטי הכרטיס…</button>
             <button type="button" role="menuitem" onClick={() => { setCellContextMenu(undefined); void detachDrawing(contextPart.explanationId); }}>נתק מהכרטיס המרובה</button>
           </>}
-          {contextDrawing.length > 0 && <hr />}
-          {cells.has(cellKey(cellContextMenu.cell)) && <button type="button" role="menuitem" onClick={() => { const cell = cellContextMenu.cell; setTool("select"); setSelectedArea(contextDrawing); setCountEditMode(true); setCountEditor({ cell, left: Math.min(cellContextMenu.left - (viewportRef.current?.getBoundingClientRect().left ?? 0) + 12, canvasSize.width - 290), top: Math.min(cellContextMenu.top - (viewportRef.current?.getBoundingClientRect().top ?? 0) + 12, canvasSize.height - 190) }); setCellContextMenu(undefined); }}>ספירה ידנית למשבצת…</button>}
+          {contextPiece && (() => {
+            const strokeKey = contextPiece.strokeId ?? contextPiece.id;
+            const strokePieces = new Set((draftContext.overlayCells ?? []).filter((item) => (item.strokeId ?? item.id) === strokeKey).map((item) => item.id));
+            const otherType = contextPiece.typeId === "open" ? "built" : "open";
+            return <><hr />
+              <button type="button" role="menuitem" onClick={() => { setDiagonalType(new Set([contextPiece.id]), otherType, "החלפת סוג אלכסון"); setCellContextMenu(undefined); }}>{otherType === "open" ? "משבצת זו פרוצה" : "משבצת זו עומדת"}</button>
+              <button type="button" role="menuitem" onClick={() => { setDiagonalType(strokePieces, "built", "אלכסון עומד"); setCellContextMenu(undefined); }}>כל האלכסון עומד</button>
+              <button type="button" role="menuitem" onClick={() => { setDiagonalType(strokePieces, "open", "אלכסון פרוץ"); setCellContextMenu(undefined); }}>כל האלכסון פרוץ</button>
+            </>;
+          })()}
+          {contextHasDrawing && <hr />}
+          {cells.has(cellKey(cellContextMenu.cell)) && <button type="button" role="menuitem" onClick={() => { const cell = cellContextMenu.cell; setTool("select"); selectContextDrawing(); setCountEditMode(true); setCountEditor({ cell, left: Math.min(cellContextMenu.left - (viewportRef.current?.getBoundingClientRect().left ?? 0) + 12, canvasSize.width - 290), top: Math.min(cellContextMenu.top - (viewportRef.current?.getBoundingClientRect().top ?? 0) + 12, canvasSize.height - 190) }); setCellContextMenu(undefined); }}>ספירה ידנית למשבצת…</button>}
           {cells.has(cellKey(cellContextMenu.cell)) && <button type="button" role="menuitem" onClick={() => { setSubdivisionCell(cellContextMenu.cell); setCellContextMenu(undefined); }}>חלוקת משבצת…</button>}
-          {contextDrawing.length > 0 && <><hr /><button type="button" role="menuitem" className="danger-text" onClick={() => { deleteSelectedArea(contextDrawing); setCellContextMenu(undefined); }}>מחק ציור <kbd>Delete</kbd></button></>}
+          {contextHasDrawing && <><hr /><button type="button" role="menuitem" className="danger-text" onClick={() => { deleteSelectedArea(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>מחק ציור <kbd>Delete</kbd></button></>}
         </div>
       </>}
       {subdivisionCell && <SubdivisionDialog

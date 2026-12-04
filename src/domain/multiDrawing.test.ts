@@ -14,7 +14,9 @@ describe("splitting a board into drawings", () => {
     expect(drawings).toHaveLength(2);
     expect(drawings[0]!.cells.map((cell) => cell.x)).toEqual([0, 1]);
     expect(drawings[0]!.annotations.map((item) => item.id)).toEqual(["near-first"]);
-    expect(drawings[1]!.overlayCells.map((item) => item.id)).toEqual(["d"]);
+    // The old diagonal touches the second wall, so it is rebuilt as a stroke from that wall (D-126) and goes with it.
+    expect(new Set(drawings[1]!.overlayCells.map((item) => item.strokeId))).toEqual(new Set(["d"]));
+    expect(drawings[0]!.overlayCells).toEqual([]);
     expect(drawings[1]!.annotations.map((item) => item.id)).toEqual(["far"]);
     expect(drawings[1]!.origin).toEqual({ x: 10, y: 5 });
   });

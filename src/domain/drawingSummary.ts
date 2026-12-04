@@ -64,9 +64,10 @@ function uniqueLength(horizontal: CellRun[], vertical: CellRun[]): LengthSummary
  * corner (D-126).
  * `boardCells` are all the wall cells on the board (default: the selection): a
  * diagonal's far end may meet a wall outside the selection, and is a corner there.
+ * `selectedStrokeIds` are diagonals selected directly (a drawing made of diagonals only).
  */
-export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays: readonly OverlayCell[] = [], boardCells: readonly CellRecord[] = rawSelection): DrawingSummary | undefined {
-  if (!rawSelection.length) return undefined;
+export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays: readonly OverlayCell[] = [], boardCells: readonly CellRecord[] = rawSelection, selectedStrokeIds: readonly string[] = []): DrawingSummary | undefined {
+  if (!rawSelection.length && !selectedStrokeIds.length) return undefined;
   const board = new Map(boardCells.map((cell) => [key(cell.x, cell.y), cell]));
   for (const cell of rawSelection) if (!board.has(key(cell.x, cell.y))) board.set(key(cell.x, cell.y), cell);
   const analysis = analyzeDiagonals([...board.values()], overlays);
@@ -74,6 +75,8 @@ export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays:
   const selection = rawSelection.map((cell) => counted.get(key(cell.x, cell.y)) ?? cell);
   const groups = diagonalDrawingGroups([...board.values()], analysis);
   const selectedGroups = new Set(selection.map((cell) => groups.cellGroup.get(key(cell.x, cell.y))!));
+  for (const strokeId of selectedStrokeIds) { const group = groups.strokeGroup.get(strokeId); if (group !== undefined) selectedGroups.add(group); }
+  if (!selectedGroups.size) return undefined;
   const attachedSides = analysis.sides.filter((side) => selectedGroups.has(groups.strokeGroup.get(side.strokeId)!));
   const remaining = new Map(selection.map((cell) => [key(cell.x, cell.y), cell]));
   const total: LengthSummary = { ...diagonalTotals(attachedSides) };
@@ -92,6 +95,11 @@ export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays:
 
   // One drawing may be several wall pieces joined by diagonals: its sides are measured over all of them.
   const outline = attachedSides.length ? perimeterCells(selection) : perimeterCells(single);
+  if (!outline.length) {
+    const strokes = [...new Set(attachedSides.map((side) => side.strokeId))];
+    const sides = strokes.map((strokeId, index) => ({ name: strokes.length > 1 ? `אלכסון ${index + 1}` : "אלכסון", ...diagonalTotals(attachedSides.filter((side) => side.strokeId === strokeId)) }));
+    return { drawings: 1, total, sides, isRectangle: false };
+  }
   const horizontal = computeRuns(outline, "horizontal");
   const vertical = computeRuns(outline, "vertical");
   const rectangle = findRectangleOutlines(outline).find((item) => {

@@ -94,6 +94,66 @@ export function withoutDiagonalPiece(overlays: readonly OverlayCell[], id: strin
   return strokeLeft.some((piece) => !piece.cap) ? rest : rest.filter((piece) => (piece.strokeId ?? piece.id) !== strokeKey);
 }
 
+/**
+ * Diagonals saved before D-126 have no end cells: whole cells of length 1 laid
+ * from a point on the half-cell lattice. Each such stroke is rebuilt as a
+ * stroke between two cell centres, so it joins walls and counts like a new one.
+ * An end that touches a wall cell starts at that cell (a corner); a free end
+ * starts at the cell under its first cell, so the count stays about the same.
+ * Types are copied from the nearest old cell. Ids are derived from the old ids,
+ * so rebuilding the same data again gives the same pieces. New strokes are
+ * returned unchanged.
+ */
+export function upgradeLegacyDiagonals(cells: readonly CellRecord[], overlays: readonly OverlayCell[]): OverlayCell[] {
+  if (!overlays.length) return [...overlays];
+  const capped = new Set(overlays.filter((piece) => piece.cap).map((piece) => piece.strokeId ?? piece.id));
+  const legacy = overlays.filter((piece) => !capped.has(piece.strokeId ?? piece.id) && !piece.cap);
+  if (!legacy.length) return [...overlays];
+  const walls = new Set(cells.filter((cell) => cell.regions.length > 0).map((cell) => cellKeyAt(cell.x, cell.y)));
+  // Old pieces without a stroke id: chain neighbours of the same direction into one stroke.
+  const parent = new Map(legacy.map((piece) => [piece.id, piece.id]));
+  const find = (id: string): string => { let root = id; while (parent.get(root) !== root) root = parent.get(root)!; return root; };
+  const sameLine = (a: OverlayCell, b: OverlayCell) => {
+    if (Math.abs(Math.sin(a.angle - b.angle)) > 1e-6) return false;
+    const dx = b.x - a.x; const dy = b.y - a.y;
+    const along = dx * Math.cos(a.angle) + dy * Math.sin(a.angle); const across = -dx * Math.sin(a.angle) + dy * Math.cos(a.angle);
+    return Math.abs(across) < 1e-3 && Math.abs(Math.abs(along) - (pieceLength(a) + pieceLength(b)) / 2) < 1e-3;
+  };
+  for (const a of legacy) for (const b of legacy) {
+    const linked = a.strokeId ? a.strokeId === b.strokeId : !b.strokeId && sameLine(a, b);
+    if (a !== b && linked) parent.set(find(a.id), find(b.id));
+  }
+  const groups = new Map<string, OverlayCell[]>();
+  for (const piece of legacy) { const root = find(piece.id); groups.set(root, [...(groups.get(root) ?? []), piece]); }
+  const rebuilt = new Map<string, OverlayCell[]>();
+  for (const pieces of groups.values()) {
+    const dir = { x: Math.cos(pieces[0]!.angle), y: Math.sin(pieces[0]!.angle) };
+    if (Math.abs(dir.x) < EPSILON || Math.abs(dir.y) < EPSILON) continue; // a straight old line: left as it was
+    const along = (point: Pt) => point.x * dir.x + point.y * dir.y;
+    const ordered = [...pieces].sort((left, right) => along(left) - along(right));
+    const first = ordered[0]!; const last = ordered.at(-1)!;
+    const startPoint = { x: first.x - dir.x * pieceLength(first) / 2, y: first.y - dir.y * pieceLength(first) / 2 };
+    const endPoint = { x: last.x + dir.x * pieceLength(last) / 2, y: last.y + dir.y * pieceLength(last) / 2 };
+    const endCell = (point: Pt, outward: number, inner: OverlayCell): Pt => {
+      const behind = { x: Math.floor(point.x + dir.x * outward * 0.3), y: Math.floor(point.y + dir.y * outward * 0.3) };
+      if (walls.has(cellKeyAt(behind.x, behind.y))) return behind;
+      return { x: Math.floor(inner.x), y: Math.floor(inner.y) };
+    };
+    const from = endCell(startPoint, -1, first); const to = endCell(endPoint, 1, last);
+    const baseId = first.strokeId ?? first.id;
+    let counter = 0;
+    const stroke = buildDiagonalStroke(from, to, first.typeId, () => counter++ === 0 ? baseId : `${baseId}~${counter - 1}`);
+    if (!stroke.length) continue;
+    const typed = stroke.map((piece) => {
+      const nearest = ordered.reduce((best, item) => Math.abs(along(item) - along(piece)) < Math.abs(along(best) - along(piece)) ? item : best);
+      return { ...piece, typeId: nearest.typeId };
+    });
+    for (const piece of pieces) rebuilt.set(piece.id, []);
+    rebuilt.set(first.id, typed);
+  }
+  return overlays.flatMap((piece) => rebuilt.get(piece.id) ?? [piece]);
+}
+
 export interface DiagonalStroke {
   id: string;
   /** Pieces in order from the start of the stroke to its end. */
@@ -158,7 +218,8 @@ export interface DiagonalAnalysis {
   sides: DiagonalSide[];
 }
 
-export function analyzeDiagonals(cells: readonly CellRecord[], overlays: readonly OverlayCell[]): DiagonalAnalysis {
+export function analyzeDiagonals(cells: readonly CellRecord[], savedOverlays: readonly OverlayCell[]): DiagonalAnalysis {
+  const overlays = upgradeLegacyDiagonals(cells, savedOverlays);
   const byPosition = new Map<string, CellRecord>();
   for (const cell of cells) if (cell.regions.length > 0) byPosition.set(cellKeyAt(cell.x, cell.y), cell);
   const strokes = groupStrokes(overlays);
@@ -368,4 +429,45 @@ export function diagonalDrawingGroups(cells: readonly CellRecord[], analysis: Di
     cellGroup: new Map([...componentOf.entries()].map(([key, node]) => [key, numberOf(node)])),
     strokeGroup: new Map(analysis.strokes.map((stroke) => [stroke.id, numberOf(`stroke:${stroke.id}`)])),
   };
+}
+
+/** A whole drawing on the board: its wall cells and the diagonal strokes joined to them (D-126). */
+export interface DrawingPick {
+  cells: CellRecord[];
+  strokeIds: string[];
+}
+
+/**
+ * The drawing under a board point (in cells, fractions allowed): a wall cell, or
+ * a drawn diagonal cell. A diagonal is part of the drawing of the walls it
+ * meets, exactly like a straight wall, so selecting either picks all of it.
+ */
+export function drawingAtPoint(cells: readonly CellRecord[], overlays: readonly OverlayCell[], point: Pt): DrawingPick | undefined {
+  const analysis = analyzeDiagonals(cells, overlays);
+  const { cellGroup, strokeGroup } = diagonalDrawingGroups(cells, analysis);
+  let group = cellGroup.get(cellKeyAt(Math.floor(point.x), Math.floor(point.y)));
+  if (group === undefined) {
+    const hit = [...analysis.visible].reverse().find((piece) => pieceContains(piece, point));
+    if (hit) group = strokeGroup.get(hit.strokeId ?? hit.id);
+  }
+  if (group === undefined) return undefined;
+  return {
+    cells: cells.filter((cell) => cellGroup.get(cellKeyAt(cell.x, cell.y)) === group).sort((left, right) => left.y - right.y || left.x - right.x),
+    strokeIds: analysis.strokes.filter((stroke) => strokeGroup.get(stroke.id) === group).map((stroke) => stroke.id),
+  };
+}
+
+/** The diagonal strokes that belong to the drawings of the given wall cells. */
+export function strokesOfDrawings(cells: readonly CellRecord[], overlays: readonly OverlayCell[], selected: readonly Pt[]): string[] {
+  if (!overlays.length || !selected.length) return [];
+  const analysis = analyzeDiagonals(cells, overlays);
+  const { cellGroup, strokeGroup } = diagonalDrawingGroups(cells, analysis);
+  const groups = new Set(selected.map((cell) => cellGroup.get(cellKeyAt(cell.x, cell.y))));
+  return analysis.strokes.filter((stroke) => groups.has(strokeGroup.get(stroke.id))).map((stroke) => stroke.id);
+}
+
+/** Every saved piece (end cells included) of the given strokes. */
+export function piecesOfStrokes(overlays: readonly OverlayCell[], strokeIds: Iterable<string>): OverlayCell[] {
+  const wanted = new Set(strokeIds);
+  return overlays.filter((piece) => wanted.has(piece.strokeId ?? piece.id));
 }

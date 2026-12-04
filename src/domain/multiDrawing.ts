@@ -1,5 +1,4 @@
-import { componentIndexByCell } from "./dimensionLabels";
-import { analyzeDiagonals } from "./diagonals";
+import { analyzeDiagonals, diagonalDrawingGroups } from "./diagonals";
 import type { CanvasText, CellRecord, DiagramExplanation, DiagramGeometry, DiagramPart, OverlayCell } from "./model";
 import { strokesTouchingCells, type FreeStroke } from "./freeStrokes";
 
@@ -55,27 +54,28 @@ export function drawingOrigin(layers: BoardLayers): { x: number; y: number } | u
 
 /**
  * Splits a board into separate drawings: every orthogonally connected group of
- * cells is one drawing. A diagonal cell or a text belongs to the smallest
+ * cells is one drawing, and walls joined by a diagonal are one drawing with it
+ * (D-126); diagonals that meet no wall are a drawing of their own. A text belongs to the smallest
  * drawing whose outline, widened by one cell, contains it (the floating-note
  * rule, D-093); otherwise to the nearest drawing. A board with diagonals or
  * texts but no cells is one drawing. Drawings are ordered top to bottom, then
  * right to left (Hebrew reading order).
  */
 export function splitBoardIntoDrawings(layers: BoardLayers): BoardDrawing[] {
-  const byIndex = componentIndexByCell(layers.cells);
-  const groups = new Map<number, CellRecord[]>();
+  const diagonals = analyzeDiagonals(layers.cells, layers.overlayCells);
+  const { cellGroup, strokeGroup } = diagonalDrawingGroups(layers.cells, diagonals);
+  const groups = new Map<number, { cells: CellRecord[]; overlayCells: OverlayCell[] }>();
+  const groupOf = (index: number) => { let group = groups.get(index); if (!group) { group = { cells: [], overlayCells: [] }; groups.set(index, group); } return group; };
   for (const cell of layers.cells) {
-    const index = byIndex.get(`${cell.x},${cell.y}`);
-    if (index === undefined) continue;
-    const list = groups.get(index) ?? [];
-    list.push(cell);
-    groups.set(index, list);
+    const index = cellGroup.get(`${cell.x},${cell.y}`);
+    if (index !== undefined) groupOf(index).cells.push(cell);
   }
+  for (const stroke of diagonals.strokes) groupOf(strokeGroup.get(stroke.id)!).overlayCells.push(...stroke.pieces);
   if (groups.size === 0) {
-    if (!layers.overlayCells.length && !layers.annotations.length) return [];
-    return [finishDrawing({ cells: [], overlayCells: [...layers.overlayCells], annotations: [...layers.annotations] })];
+    if (!layers.annotations.length) return [];
+    return [finishDrawing({ cells: [], overlayCells: [], annotations: [...layers.annotations] })];
   }
-  const drawings = [...groups.values()].map((cells) => ({ cells, overlayCells: [] as OverlayCell[], annotations: [] as CanvasText[], box: cellBox(cells) }));
+  const drawings = [...groups.values()].map(({ cells, overlayCells }) => ({ cells, overlayCells, annotations: [] as CanvasText[], box: cellBox([...cells, ...overlayCells.map((item) => ({ x: Math.floor(item.x), y: Math.floor(item.y), regions: [] }))]) }));
   const owner = (x: number, y: number) => {
     let best: { drawing: typeof drawings[number]; area: number } | undefined;
     for (const drawing of drawings) {
@@ -95,16 +95,6 @@ export function splitBoardIntoDrawings(layers: BoardLayers): BoardDrawing[] {
     }
     return nearest;
   };
-  // A diagonal goes whole to one drawing: the one whose wall it meets, otherwise the one around its middle (D-126).
-  const diagonals = analyzeDiagonals(layers.cells, layers.overlayCells);
-  for (const stroke of diagonals.strokes) {
-    const joint = diagonals.joints.find((item) => item.cellKey && item.arms.some((arm) => arm.strokeId === stroke.id));
-    const anchor = joint?.cellKey ? (() => { const [x, y] = joint.cellKey!.split(",").map(Number); return { x: x!, y: y! }; })() : (() => {
-      const first = stroke.pieces[0]!; const last = stroke.pieces.at(-1)!;
-      return { x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 };
-    })();
-    owner(anchor.x, anchor.y).overlayCells.push(...stroke.pieces);
-  }
   for (const item of layers.annotations) owner(item.x, item.y).annotations.push(item);
   return drawings
     .sort((left, right) => left.box.minY - right.box.minY || right.box.maxX - left.box.maxX)
