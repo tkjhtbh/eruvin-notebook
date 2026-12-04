@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { fullCell, type CanvasText, type CellRecord } from "./model";
 import { perimeterCells, summarizeDrawings } from "./drawingSummary";
 import { commentOwnership } from "./commentNotes";
-import { snapDiagonalEnd, snapDiagonalStart } from "./diagonalSnap";
 
 const outline = (width: number, height: number, top: "built" | "open" = "built", dx = 0): CellRecord[] => {
   const cells: CellRecord[] = [];
@@ -49,18 +48,5 @@ describe("floating notes (note 4)", () => {
     expect(ownerByNote.get("a")).toBe(drawingByCell.get("0,0"));
     expect(ownerByNote.get("b")).toBe(drawingByCell.get("10,0"));
     expect(ownerByNote.has("far")).toBe(false);
-  });
-});
-
-describe("diagonal snapping (notes 10, 11)", () => {
-  it("starts on the half-cell lattice", () => {
-    expect(snapDiagonalStart({ x: 3.2, y: 4.74 })).toEqual({ x: 3, y: 4.5 });
-  });
-
-  it("snaps to 45° and whole cells of true size", () => {
-    const end = snapDiagonalEnd({ x: 0, y: 0 }, { x: 2.3, y: 1.9 });
-    expect(Math.hypot(end.x, end.y)).toBeCloseTo(3);
-    expect(end.x).toBeCloseTo(end.y);
-    expect(snapDiagonalEnd({ x: 1, y: 1 }, { x: 1.2, y: 5.1 })).toEqual({ x: 1, y: 5 });
   });
 });

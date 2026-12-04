@@ -137,7 +137,7 @@ describe("renderVectorSceneToSvg", () => {
     const labels = buildVectorScene({ cells }).primitives.filter((item) => item.kind === "label");
     for (const label of labels) {
       if (label.kind !== "label") continue;
-      const along = label.direction === "horizontal" ? label.position.x : label.position.y;
+      const along = label.direction === "horizontal" ? label.position!.x : label.position!.y;
       expect(Math.abs(along.n / along.d - 3.5)).toBeGreaterThan(0.9);
     }
   });
@@ -212,7 +212,7 @@ describe("renderVectorSceneToSvg", () => {
     expect(metadata.annotations[0]!.text).toBe("מבוי");
     const lineOnly = renderVectorSceneToSvg(scene, { cells, overlayCells, annotations, diagramMode: "lines" });
     expect(lineOnly).not.toContain('id="region-overlay-diagonal-1"');
-    expect(lineOnly).toContain('id="overlay-diagonal-1-edge-0"');
+    expect(lineOnly).toContain('id="overlay-diagonal-1-0"');
     expect(lineOnly).toContain('id="annotation-note-1"');
   });
 

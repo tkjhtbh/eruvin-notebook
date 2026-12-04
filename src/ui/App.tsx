@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
 import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
-import { computeRuns, cornerCellKeys, excludedCellKeys, findDrawingComponent, isFullRegion, openCornerCellKeys, rectanglePerimeter } from "../domain/geometry";
+import { computeRuns, cornerCellKeys, excludedCellKeys, isFullRegion, openCornerCellKeys, rectanglePerimeter } from "../domain/geometry";
 import { fullCell, type CanvasText, type CellRecord, type CountMode, type OverlayCell } from "../domain/model";
 import type { DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { DEFAULT_TAGS } from "../domain/tagRegistry";
@@ -19,11 +19,10 @@ import { layoutRunLabels, toInsideCellLabels } from "./runLabels";
 import { findRectangleOutlines } from "../domain/rectangleOutlines";
 import { summarizeDrawings } from "../domain/drawingSummary";
 import { commentIconSize, commentOwnership } from "../domain/commentNotes";
-import { snapDiagonalEnd, snapDiagonalStart } from "../domain/diagonalSnap";
+import { analyzeDiagonals, buildDiagonalStroke, drawingWithDiagonals, jointIsBuiltCorner, jointPolygon, pieceContains, pieceLength, snapCellTo45, withoutDiagonalPiece } from "../domain/diagonals";
 import { buildSequenceCells } from "../domain/sequenceGeometry";
 import { ENABLE_TEXT_DIAGRAM_EXPERIMENT } from "../features/text-diagram-experiment/featureFlag";
 import type { ExperimentSegment } from "../features/text-diagram-experiment/types";
-import { layoutOverlayRunLabels } from "./overlayRunLabels";
 import { canvasTextHitTest } from "./canvasTextHitTest";
 import { BackupDialog } from "./BackupDialog";
 import { createNotebookBackup, importNotebookBackup, replaceNotebookWithBackup } from "../storage/backupStorage";
@@ -51,9 +50,9 @@ type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text" | "paste" | "s
 type Drag =
   | { kind: "stroke"; stroke: FreeStroke }
   | { kind: "strokeMove"; id: string; startWorld: { x: number; y: number }; dx: number; dy: number }
-  | { kind: "paint"; target: CellValue; lastCell: Point; startCell: Point; startPoint: Point; lastPoint: Point; direction?: DragDirection; changes: Map<string, CellChange> }
+  | { kind: "paint"; target: CellValue; lastCell: Point; startCell: Point; startPoint: Point; lastPoint: Point; direction?: DragDirection; changes: Map<string, CellChange>; capToggle?: string }
   | { kind: "courtyard"; startCell: Point; currentCell: Point }
-  | { kind: "diagonal"; start: Point; current: Point; typeId: string }
+  | { kind: "diagonal"; start: Point; current: Point; typeId: string; exact45?: boolean }
   | { kind: "overlayMove"; ids: Set<string>; startWorld: Point; currentOverlayCells: OverlayCell[]; layersBefore: CanvasLayerState; moved: boolean }
   | { kind: "textMove"; annotation: CanvasText; currentAnnotation: CanvasText; startWorld: Point; startPoint: Point; moved: boolean; layersBefore: CanvasLayerState }
   | { kind: "selection"; startCell: Point; currentCell: Point }
@@ -99,31 +98,25 @@ function SummaryNumbers({ value }: { value: { total: number; built: number; open
   return <span className="summary-numbers"><b>{formatRunLength(value.total)}</b> – <span className="summary-pair"><i className="summary-built" title="עומד">{formatRunLength(value.built)}</i>\<i className="summary-open" title="פרוץ">{formatRunLength(value.open)}</i></span></span>;
 }
 
-function overlayCellsForDrag(start: Point, end: Point, typeId: string): OverlayCell[] {
-  const dx = end.x - start.x;
-  const dy = end.y - start.y;
-  const distance = Math.hypot(dx, dy);
-  const count = Math.max(1, Math.round(distance));
-  const angle = Math.atan2(dy, dx);
-  const firstCenter = (distance - (count - 1)) / 2;
-  const strokeId = crypto.randomUUID();
-  return Array.from({ length: count }, (_, index) => ({
-    id: crypto.randomUUID(),
-    strokeId,
-    x: start.x + Math.cos(angle) * (firstCenter + index),
-    y: start.y + Math.sin(angle) * (firstCenter + index),
-    angle,
-    typeId,
-  }));
+/** Cells of a diagonal dragged from grid cell `start` towards grid cell `end`; Shift keeps it at exactly 45° (D-126). */
+function diagonalForDrag(start: Point, end: Point, typeId: string, exact45: boolean): OverlayCell[] {
+  return buildDiagonalStroke(start, exact45 ? snapCellTo45(start, end) : end, typeId);
 }
 
-function overlayStrokeAtPoint(cells: OverlayCell[], point: Point): OverlayCell[] {
-  const hit = [...cells].reverse().find((item) => {
-    const dx = point.x - item.x; const dy = point.y - item.y;
-    const cosine = Math.cos(item.angle); const sine = Math.sin(item.angle);
-    return Math.abs(dx * cosine + dy * sine) <= 0.5 && Math.abs(-dx * sine + dy * cosine) <= 0.5;
-  });
+/** The diagonal stroke whose drawn cell is under the pointer (corner caps hidden at a joint are not hit). */
+function overlayStrokeAtPoint(cells: OverlayCell[], visible: OverlayCell[], point: Point): OverlayCell[] {
+  const hit = [...visible].reverse().find((item) => pieceContains(item, point));
   return hit ? (hit.strokeId ? cells.filter((item) => item.strokeId === hit.strokeId) : [hit]) : [];
+}
+
+/** The single diagonal cell under the pointer, so one cell can change type like a straight cell. */
+function overlayCellAtPoint(visible: OverlayCell[], point: Point): OverlayCell | undefined {
+  return [...visible].reverse().find((item) => pieceContains(item, point));
+}
+
+/** True when grid cell `cell` is the start or end point of a diagonal: a new diagonal may start there. */
+function isDiagonalEndCell(cells: OverlayCell[], cell: Point): boolean {
+  return cells.some((item) => item.cap && Math.floor(item.x) === cell.x && Math.floor(item.y) === cell.y);
 }
 
 function drawRunLabel(context: CanvasRenderingContext2D, text: string, centerX: number, centerY: number): void {
@@ -291,10 +284,14 @@ export function App() {
 
   const camera: Camera = { offsetX: offset.x, offsetY: offset.y, cellSize };
   const cellList = useMemo(() => [...cells.values()], [cells]);
-  const horizontalRuns = useMemo(() => computeRuns(cellList, "horizontal"), [cellList]);
-  const verticalRuns = useMemo(() => computeRuns(cellList, "vertical"), [cellList]);
-  const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns, cellList), [cellList, horizontalRuns, verticalRuns]);
-  const drawingSummary = useMemo(() => summarizeDrawings(selectedArea ?? []), [selectedArea]);
+  // Diagonals (D-126): where a diagonal meets a wall the wall cell is a corner, so counting uses `countedCells`.
+  const boardOverlays = useMemo(() => [...(draftContext.overlayCells ?? []), ...diagonalPreview], [draftContext.overlayCells, diagonalPreview]);
+  const diagonalAnalysis = useMemo(() => analyzeDiagonals(cellList, boardOverlays), [cellList, boardOverlays]);
+  const countedCells = diagonalAnalysis.effectiveCells;
+  const horizontalRuns = useMemo(() => computeRuns(countedCells, "horizontal"), [countedCells]);
+  const verticalRuns = useMemo(() => computeRuns(countedCells, "vertical"), [countedCells]);
+  const runLabels = useMemo(() => layoutRunLabels(horizontalRuns, verticalRuns, countedCells), [countedCells, horizontalRuns, verticalRuns]);
+  const drawingSummary = useMemo(() => summarizeDrawings(selectedArea ?? [], draftContext.overlayCells ?? [], cellList), [selectedArea, draftContext.overlayCells, cellList]);
   const noteOwnership = useMemo(() => commentOwnership(cellList, draftContext.annotations ?? []), [cellList, draftContext.annotations]);
   /** Which part of the multi-drawing card on the board every cell belongs to (matched by shared cells). */
   const partByCell = useMemo(() => {
@@ -311,9 +308,8 @@ export function App() {
     return result;
   }, [cardContext, cellList]);
   const selectedOverrides = selectedArea?.filter((cell) => cell.count).length ?? 0;
-  const cornerKeys = useMemo(() => cornerCellKeys(cellList), [cellList]);
-  const openCornerKeys = useMemo(() => openCornerCellKeys(cellList), [cellList]);
-  const diagonalRunLabels = useMemo(() => layoutOverlayRunLabels(draftContext.overlayCells ?? [], cellList), [draftContext.overlayCells, cellList]);
+  const cornerKeys = useMemo(() => cornerCellKeys(countedCells), [countedCells]);
+  const openCornerKeys = useMemo(() => openCornerCellKeys(countedCells), [countedCells]);
   const rectangleOutlines = useMemo(() => findRectangleOutlines(cellList), [cellList]);
   const canvasScrollRange = useMemo(() => {
     const points = [
@@ -686,12 +682,40 @@ export function App() {
     const startY = Math.floor(-offset.y / cellSize) - 1;
     const endY = Math.ceil((canvasSize.height - offset.y) / cellSize) + 1;
 
+    // Diagonals (D-126) go under the wall cells: where a diagonal leaves a wall at a sharp angle it slips
+    // under the wall instead of being painted over it.
+    for (const overlay of diagonalAnalysis.visible) {
+      const centerX = overlay.x * cellSize + offset.x;
+      const centerY = overlay.y * cellSize + offset.y;
+      if (centerX < -cellSize * 2 || centerX > canvasSize.width + cellSize * 2 || centerY < -cellSize * 2 || centerY > canvasSize.height + cellSize * 2) continue;
+      const type = CELL_TYPES.find((entry) => entry.id === overlay.typeId);
+      if (!type) continue;
+      const along = pieceLength(overlay) * cellSize;
+      context.save();
+      context.translate(centerX, centerY);
+      context.rotate(overlay.angle);
+      context.fillStyle = type.color;
+      context.fillRect(-along / 2, -cellSize / 2, along, cellSize);
+      if (type.pattern === "dots") {
+        context.fillStyle = "rgba(85, 95, 100, .62)";
+        const dotStep = Math.max(5, cellSize * 0.32);
+        for (let y = -cellSize / 2 + dotStep / 2; y < cellSize / 2; y += dotStep) for (let x = -along / 2 + dotStep / 2; x < along / 2; x += dotStep) {
+          context.beginPath(); context.arc(x, y, Math.max(0.7, cellSize * 0.035), 0, Math.PI * 2); context.fill();
+        }
+      }
+      context.strokeStyle = "#344858"; context.lineWidth = Math.max(1, cellSize * 0.035);
+      context.strokeRect(-along / 2, -cellSize / 2, along, cellSize);
+      context.restore();
+    }
+
     for (let y = startY; y <= endY; y++) {
       for (let x = startX; x <= endX; x++) {
         const left = x * cellSize + offset.x;
         const top = y * cellSize + offset.y;
         const record = cells.get(cellKey({ x, y }));
-        for (const region of record?.regions ?? []) {
+        // A wall cell where a diagonal joins is painted as the mitred corner piece below.
+        const isJoint = diagonalAnalysis.gridJointKeys.has(`${x},${y}`);
+        for (const region of isJoint ? [] : record?.regions ?? []) {
           const type = CELL_TYPES.find((entry) => entry.id === region.typeId);
           if (!type) continue;
           const regionLeft = left + fractionValue(region.xStart) * cellSize;
@@ -713,7 +737,9 @@ export function App() {
             }
           }
         }
-        if (record && cornerKeys.has(`${x},${y}`)) {
+        if (isJoint) {
+          // painted with the corner piece
+        } else if (record && cornerKeys.has(`${x},${y}`)) {
           context.fillStyle = "#25292d";
           context.fillRect(left, top, cellSize, cellSize);
         } else if (record && openCornerKeys.has(`${x},${y}`)) {
@@ -742,27 +768,30 @@ export function App() {
       }
     }
 
-    for (const overlay of [...(draftContext.overlayCells ?? []), ...diagonalPreview]) {
-      const centerX = overlay.x * cellSize + offset.x;
-      const centerY = overlay.y * cellSize + offset.y;
-      if (centerX < -cellSize * 2 || centerX > canvasSize.width + cellSize * 2 || centerY < -cellSize * 2 || centerY > canvasSize.height + cellSize * 2) continue;
-      const type = CELL_TYPES.find((entry) => entry.id === overlay.typeId);
-      if (!type) continue;
-      context.save();
-      context.translate(centerX, centerY);
-      context.rotate(overlay.angle);
-      context.fillStyle = type.color;
-      context.fillRect(-cellSize / 2, -cellSize / 2, cellSize, cellSize);
-      if (type.pattern === "dots") {
-        context.fillStyle = "rgba(85, 95, 100, .62)";
-        const dotStep = Math.max(5, cellSize * 0.32);
-        for (let y = -cellSize / 2 + dotStep / 2; y < cellSize / 2; y += dotStep) for (let x = -cellSize / 2 + dotStep / 2; x < cellSize / 2; x += dotStep) {
-          context.beginPath(); context.arc(x, y, Math.max(0.7, cellSize * 0.035), 0, Math.PI * 2); context.fill();
-        }
+    // Corners where diagonals meet a wall or each other (D-126): a mitred corner piece painted over both,
+    // so the outside of the corner is one sharp point. Dark when it is an uncounted built corner.
+    for (const joint of diagonalAnalysis.joints) {
+      const record = joint.cellKey ? cells.get(joint.cellKey) : undefined;
+      const dark = joint.cellKey ? cornerKeys.has(joint.cellKey) : jointIsBuiltCorner(joint);
+      const typeId = joint.cellKey ? record?.regions[0]?.typeId : "open";
+      const color = dark ? "#25292d" : CELL_TYPES.find((entry) => entry.id === typeId)?.color;
+      if (!color) continue;
+      context.beginPath();
+      jointPolygon(joint).forEach((corner, index) => {
+        const px = corner.x * cellSize + offset.x; const py = corner.y * cellSize + offset.y;
+        if (index === 0) context.moveTo(px, py); else context.lineTo(px, py);
+      });
+      context.closePath();
+      context.fillStyle = color;
+      context.fill();
+      if (!dark && (joint.cellKey ? openCornerKeys.has(joint.cellKey) : true)) {
+        const cx = joint.vertex.x * cellSize + offset.x; const cy = joint.vertex.y * cellSize + offset.y; const inset = cellSize * 0.25;
+        context.beginPath();
+        context.moveTo(cx - inset, cy - inset); context.lineTo(cx + inset, cy + inset);
+        context.moveTo(cx + inset, cy - inset); context.lineTo(cx - inset, cy + inset);
+        context.strokeStyle = "rgba(65, 76, 82, .78)"; context.lineWidth = Math.max(1.1, cellSize * 0.045); context.lineCap = "round";
+        context.stroke();
       }
-      context.strokeStyle = "#344858"; context.lineWidth = Math.max(1, cellSize * 0.035);
-      context.strokeRect(-cellSize / 2, -cellSize / 2, cellSize, cellSize);
-      context.restore();
     }
 
     for (const annotation of draftContext.annotations ?? []) {
@@ -846,11 +875,12 @@ export function App() {
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
       drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
     }
-    for (const label of showRunNumbers ? diagonalRunLabels : []) {
-      const centerX = (label.centerX - label.normalX * 0.75) * cellSize + offset.x;
-      const centerY = (label.centerY - label.normalY * 0.75) * cellSize + offset.y;
+    // One number per diagonal side, on the side itself like the straight walls (D-126).
+    for (const side of showRunNumbers ? diagonalAnalysis.sides : []) {
+      const centerX = (side.start.x + side.end.x) / 2 * cellSize + offset.x;
+      const centerY = (side.start.y + side.end.y) / 2 * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
-      drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
+      drawRunLabel(context, String(side.length), centerX, centerY);
     }
     for (const outline of rectangleOutlines) {
       const left = outline.minX * cellSize + offset.x; const right = (outline.maxX + 1) * cellSize + offset.x;
@@ -864,7 +894,7 @@ export function App() {
       drawFreeStroke(context, stroke, cellSize, offset, strokeMove?.id === stroke.id ? strokeMove : undefined, stroke.id === selectedStrokeId);
     }
     if (liveStroke) drawFreeStroke(context, liveStroke, cellSize, offset);
-  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalPreview, diagonalRunLabels, draftContext.annotations, draftContext.overlayCells, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
+  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectionPreview, showRunNumbers, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -1100,7 +1130,7 @@ export function App() {
         return;
       }
       if (countEditMode && !selectedHit) { setCountEditMode(false); setCountEditor(undefined); }
-      const component = selectedHit ? selectedArea! : findDrawingComponent(cellsRef.current.values(), cell.x, cell.y);
+      const component = selectedHit ? selectedArea! : drawingWithDiagonals([...cellsRef.current.values()], draftContext.overlayCells ?? [], cell.x, cell.y);
       if (component.length > 0) {
         const minX = Math.min(...component.map((item) => item.x)); const maxX = Math.max(...component.map((item) => item.x + 1));
         const minY = Math.min(...component.map((item) => item.y)); const maxY = Math.max(...component.map((item) => item.y + 1));
@@ -1147,7 +1177,11 @@ export function App() {
       event.preventDefault(); return;
     }
     if (tool === "diagonal") {
-      const stroke = overlayStrokeAtPoint(draftContext.overlayCells ?? [], worldPoint);
+      const startCell = screenToWorld(point, camera);
+      // A diagonal starts from the centre of a cell. From a wall's end cell, or from the end of another
+      // diagonal, that cell becomes the corner (D-126). Pressing on the body of a diagonal moves it instead.
+      const startsHere = cellsRef.current.has(cellKey(startCell)) || isDiagonalEndCell(draftContext.overlayCells ?? [], startCell);
+      const stroke = startsHere ? [] : overlayStrokeAtPoint(draftContext.overlayCells ?? [], diagonalAnalysis.visible, worldPoint);
       if (stroke.length > 0) {
         dragRef.current = { kind: "overlayMove", ids: new Set(stroke.map((item) => item.id)), startWorld: worldPoint, currentOverlayCells: draftContext.overlayCells ?? [], layersBefore: { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] }, moved: false };
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -1155,12 +1189,10 @@ export function App() {
         event.preventDefault();
         return;
       }
-      const lastType = draftContext.overlayCells?.at(-1)?.typeId ?? null;
-      const start = snapDiagonalStart(worldPoint);
-      dragRef.current = { kind: "diagonal", start, current: start, typeId: nextQuickType(lastType) };
+      dragRef.current = { kind: "diagonal", start: startCell, current: startCell, typeId: "built" };
       event.currentTarget.setPointerCapture(event.pointerId);
       setDiagonalPreview([]);
-      setStatus("גררו לכיוון הרצוי: האלכסון מתחיל בנקודת רשת ונצמד לזוויות של 45°. Shift — זווית חופשית.");
+      setStatus("גררו עד שהמספר על האלכסון מראה את מספר המשבצות הרצוי. Shift — זווית של 45° בדיוק.");
       event.preventDefault();
       return;
     }
@@ -1180,14 +1212,10 @@ export function App() {
     const temporaryErase = event.ctrlKey || event.metaKey;
     const erasing = tool === "erase" || temporaryErase;
     if (erasing) {
-      const overlay = [...(draftContext.overlayCells ?? [])].reverse().find((item) => {
-        const dx = worldPoint.x - item.x; const dy = worldPoint.y - item.y;
-        const cosine = Math.cos(item.angle); const sine = Math.sin(item.angle);
-        return Math.abs(dx * cosine + dy * sine) <= 0.5 && Math.abs(-dx * sine + dy * cosine) <= 0.5;
-      });
+      const overlay = overlayCellAtPoint(diagonalAnalysis.visible, worldPoint);
       if (overlay) {
         const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
-        const after = { ...before, overlayCells: before.overlayCells.filter((item) => item.id !== overlay.id) };
+        const after = { ...before, overlayCells: withoutDiagonalPiece(before.overlayCells, overlay.id) };
         setDraftContext((current) => ({ ...current, ...after }));
         commitAction("מחיקת משבצת אלכסונית", [], { before, after });
         setStatus("המשבצת האלכסונית נמחקה");
@@ -1205,16 +1233,24 @@ export function App() {
       return;
     }
     if ((tool === "quick" || erasing) && !cellsRef.current.has(cellKey(cell))) {
-      // Note 11: a diagonal switches built ↔ open (or is erased) by clicking it, like a grid cell.
-      const stroke = overlayStrokeAtPoint(draftContext.overlayCells ?? [], worldPoint);
-      if (stroke.length) {
-        const ids = new Set(stroke.map((item) => item.id));
+      // A diagonal switches built ↔ open (or is erased) one cell at a time, like a grid cell, so each side can be set separately.
+      const hitCell = overlayCellAtPoint(diagonalAnalysis.visible, worldPoint);
+      if (hitCell?.cap && !erasing && Math.floor(hitCell.x) === cell.x && Math.floor(hitCell.y) === cell.y) {
+        // The free end of a diagonal: dragging from it draws a wall that starts at that corner; a plain click
+        // switches the end cell built ↔ open like any other diagonal cell (decided on release, D-126).
+        dragRef.current = { kind: "paint", target: "built", lastCell: cell, startCell: cell, startPoint: point, lastPoint: point, changes: new Map(), capToggle: hitCell.id };
+        event.currentTarget.setPointerCapture(event.pointerId);
+        event.preventDefault();
+        return;
+      }
+      if (hitCell) {
+        const id = hitCell.id;
         const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
-        const nextType = nextQuickType(stroke[0]!.typeId) ?? "built";
-        const after = { ...before, overlayCells: erasing ? before.overlayCells.filter((item) => !ids.has(item.id)) : before.overlayCells.map((item) => ids.has(item.id) ? { ...item, typeId: nextType } : item) };
+        const nextType = nextQuickType(hitCell.typeId) ?? "built";
+        const after = { ...before, overlayCells: erasing ? withoutDiagonalPiece(before.overlayCells, id) : before.overlayCells.map((item) => item.id === id ? { ...item, typeId: nextType } : item) };
         setDraftContext((current) => ({ ...current, ...after }));
         commitAction(erasing ? "מחיקת אלכסון" : "החלפת סוג אלכסון", [], { before, after });
-        setStatus(erasing ? "האלכסון נמחק." : `האלכסון הוא עכשיו ${nextType === "open" ? "פרוץ" : "עומד"}.`);
+        setStatus(erasing ? "האלכסון נמחק." : `המשבצת האלכסונית היא עכשיו ${nextType === "open" ? "פרוצה" : "עומדת"}.`);
         event.preventDefault();
         return;
       }
@@ -1314,16 +1350,16 @@ export function App() {
       return;
     }
     if (drag.kind === "diagonal") {
-      const raw = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
-      drag.current = event.shiftKey ? raw : snapDiagonalEnd(drag.start, raw);
-      if (Math.hypot(drag.current.x - drag.start.x, drag.current.y - drag.start.y) < 0.5) { setDiagonalPreview([]); return; }
-      setDiagonalPreview(overlayCellsForDrag(drag.start, drag.current, drag.typeId));
+      drag.current = screenToWorld(point, camera);
+      drag.exact45 = event.shiftKey;
+      setDiagonalPreview(diagonalForDrag(drag.start, drag.current, drag.typeId, event.shiftKey));
       return;
     }
     if (drag.kind === "overlayMove") {
       const world = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
-      const dx = world.x - drag.startWorld.x; const dy = world.y - drag.startWorld.y;
-      if (Math.hypot(dx, dy) > 0.08) drag.moved = true;
+      // Whole cells only, so the ends stay on cell centres and keep joining walls exactly (D-126).
+      const dx = Math.round(world.x - drag.startWorld.x); const dy = Math.round(world.y - drag.startWorld.y);
+      if (dx !== 0 || dy !== 0) drag.moved = true;
       if (drag.moved) {
         drag.currentOverlayCells = drag.layersBefore.overlayCells.map((item) => drag.ids.has(item.id) ? { ...item, x: item.x + dx, y: item.y + dy } : item);
         setDraftContext((current) => ({ ...current, overlayCells: drag.currentOverlayCells }));
@@ -1349,6 +1385,11 @@ export function App() {
     const cell = drag.direction
       ? constrainCellToDragDirection(drag.startCell, pointerCell, drag.direction)
       : drag.startCell;
+    if (drag.capToggle) {
+      if (cell.x === drag.startCell.x && cell.y === drag.startCell.y) return;
+      drag.capToggle = undefined;
+      setCell(drag.startCell, drag.target, drag.changes);
+    }
     paintSegment(drag.lastCell, cell, drag.target, drag.changes);
     drag.lastCell = cell;
     drag.lastPoint = point;
@@ -1379,7 +1420,7 @@ export function App() {
       for (const cell of touched) {
         if (picked.has(cellKey(cell))) continue;
         drawings++;
-        for (const item of findDrawingComponent(cellsRef.current.values(), cell.x, cell.y)) picked.set(cellKey(item), item);
+        for (const item of drawingWithDiagonals([...cellsRef.current.values()], draftContext.overlayCells ?? [], cell.x, cell.y)) picked.set(cellKey(item), item);
       }
       const selection = [...picked.values()];
       setSelectedArea(selection.length ? selection : undefined); setSelectionPreview(undefined);
@@ -1428,19 +1469,19 @@ export function App() {
       }
       setCourtyardBounds(undefined);
     }
-    else if (drag?.kind === "diagonal" && Math.hypot(drag.current.x - drag.start.x, drag.current.y - drag.start.y) < 0.5) {
-      setDiagonalPreview([]);
-      setStatus("גררו מנקודת הרשת לכיוון האלכסון.");
-    }
     else if (drag?.kind === "diagonal") {
-      const cellsToAdd = overlayCellsForDrag(drag.start, drag.current, drag.typeId);
-      const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
-      const after = { ...before, overlayCells: [...before.overlayCells, ...cellsToAdd] };
-      setDraftContext((current) => ({ ...current, ...after }));
-      commitAction("ציור משבצות אלכסוניות", [], { before, after });
+      const cellsToAdd = diagonalForDrag(drag.start, drag.current, drag.typeId, Boolean(drag.exact45));
       setDiagonalPreview([]);
-      setTool("quick");
-      setStatus(`נוספו ${cellsToAdd.length} משבצות אלכסוניות כשכבת-על`);
+      if (!cellsToAdd.length) {
+        setStatus(drag.current.x === drag.start.x && drag.current.y === drag.start.y ? "גררו מהמשבצת לכיוון האלכסון." : "זה קו ישר — ציירו אותו בכלי הציור הרגיל.");
+      } else {
+        const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+        const after = { ...before, overlayCells: [...before.overlayCells, ...cellsToAdd] };
+        setDraftContext((current) => ({ ...current, ...after }));
+        commitAction("ציור אלכסון", [], { before, after });
+        const side = analyzeDiagonals([...cellsRef.current.values()], after.overlayCells).sides.filter((item) => item.strokeId === cellsToAdd[0]!.strokeId);
+        setStatus(`נוסף אלכסון של ${side.reduce((sum, item) => sum + item.length, 0)} משבצות. אפשר להמשיך אלכסון נוסף מהקצה שלו.`);
+      }
     }
     else if (drag?.kind === "overlayMove") {
       if (drag.moved) {
@@ -1457,6 +1498,16 @@ export function App() {
         commitAction("הזזת כיתוב", [], { before: drag.layersBefore, after });
         setStatus("הכיתוב הוזז");
       }
+    }
+    else if (drag?.kind === "paint" && drag.capToggle) {
+      const id = drag.capToggle;
+      const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+      const piece = before.overlayCells.find((item) => item.id === id);
+      const nextType = nextQuickType(piece?.typeId ?? null) ?? "built";
+      const after = { ...before, overlayCells: before.overlayCells.map((item) => item.id === id ? { ...item, typeId: nextType } : item) };
+      setDraftContext((current) => ({ ...current, ...after }));
+      commitAction("החלפת סוג אלכסון", [], { before, after });
+      setStatus(`המשבצת האלכסונית היא עכשיו ${nextType === "open" ? "פרוצה" : "עומדת"}.`);
     }
     else if (drag?.kind === "paint") {
       const changes = [...drag.changes.values()].filter((change) => JSON.stringify(change.before) !== JSON.stringify(change.after));
@@ -1893,7 +1944,7 @@ export function App() {
   const contextDrawing = cellContextMenu
     ? selectedArea?.some((cell) => cell.x === cellContextMenu.cell.x && cell.y === cellContextMenu.cell.y)
       ? selectedArea
-      : findDrawingComponent(cellList, cellContextMenu.cell.x, cellContextMenu.cell.y)
+      : drawingWithDiagonals(cellList, draftContext.overlayCells ?? [], cellContextMenu.cell.x, cellContextMenu.cell.y)
     : [];
   const activePart = (() => {
     const hovered = hoveredPartId ? [...partByCell.values()].find((info) => info.explanationId === hoveredPartId) : undefined;

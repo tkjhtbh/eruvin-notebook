@@ -100,7 +100,7 @@ describe("buildVectorScene", () => {
       annotations: [{ id: "note-1", x: 2, y: 1, text: "מבוי", fontSize: 18, bold: true, italic: false, underline: true, color: "#123456" }],
     });
     expect(scene.primitives.filter((item) => item.kind === "polygon")).toHaveLength(2);
-    expect(scene.primitives.filter((item) => item.kind === "line" && item.id.startsWith("overlay-"))).toHaveLength(4);
+    expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "polygon", id: "overlay-diagonal-1", layer: "diagonal" }));
     expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "text", text: "מבוי", bold: true, underline: true }));
     expect(scene.bounds?.minY).toBeLessThan(0);
   });

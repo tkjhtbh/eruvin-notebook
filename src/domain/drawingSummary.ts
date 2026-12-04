@@ -1,9 +1,10 @@
 import { computeRuns, findDrawingComponent, isFullRegion, type CellRun } from "./geometry";
-import type { CellRecord } from "./model";
+import type { CellRecord, OverlayCell } from "./model";
+import { analyzeDiagonals, diagonalDrawingGroups, diagonalTotals } from "./diagonals";
 import { findRectangleOutlines } from "./rectangleOutlines";
 
 export interface LengthSummary { total: number; built: number; open: number }
-export interface SideSummary extends LengthSummary { name: "צפון" | "מזרח" | "דרום" | "מערב" }
+export interface SideSummary extends LengthSummary { name: string }
 export interface DrawingSummary {
   /** Number of separate drawings in the selection. */
   drawings: number;
@@ -56,25 +57,41 @@ function uniqueLength(horizontal: CellRun[], vertical: CellRun[]): LengthSummary
   }), { total: 0, built: 0, open: 0 });
 }
 
-export function summarizeDrawings(selection: readonly CellRecord[]): DrawingSummary | undefined {
-  if (!selection.length) return undefined;
+/**
+ * `overlays` are the board's diagonal cells. A diagonal that meets a selected
+ * wall (directly or through other diagonals) is part of that drawing: its
+ * number joins the total, and the wall cell where it meets is an uncounted
+ * corner (D-126).
+ * `boardCells` are all the wall cells on the board (default: the selection): a
+ * diagonal's far end may meet a wall outside the selection, and is a corner there.
+ */
+export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays: readonly OverlayCell[] = [], boardCells: readonly CellRecord[] = rawSelection): DrawingSummary | undefined {
+  if (!rawSelection.length) return undefined;
+  const board = new Map(boardCells.map((cell) => [key(cell.x, cell.y), cell]));
+  for (const cell of rawSelection) if (!board.has(key(cell.x, cell.y))) board.set(key(cell.x, cell.y), cell);
+  const analysis = analyzeDiagonals([...board.values()], overlays);
+  const counted = new Map(analysis.effectiveCells.map((cell) => [key(cell.x, cell.y), cell]));
+  const selection = rawSelection.map((cell) => counted.get(key(cell.x, cell.y)) ?? cell);
+  const groups = diagonalDrawingGroups([...board.values()], analysis);
+  const selectedGroups = new Set(selection.map((cell) => groups.cellGroup.get(key(cell.x, cell.y))!));
+  const attachedSides = analysis.sides.filter((side) => selectedGroups.has(groups.strokeGroup.get(side.strokeId)!));
   const remaining = new Map(selection.map((cell) => [key(cell.x, cell.y), cell]));
-  const total: LengthSummary = { total: 0, built: 0, open: 0 };
-  let drawings = 0;
+  const total: LengthSummary = { ...diagonalTotals(attachedSides) };
   let single: CellRecord[] = [];
   while (remaining.size) {
     const first = remaining.values().next().value as CellRecord;
     const drawing = findDrawingComponent(remaining.values(), first.x, first.y);
     for (const cell of drawing) remaining.delete(key(cell.x, cell.y));
-    drawings++;
     single = drawing;
     const outline = perimeterCells(drawing);
     const part = uniqueLength(computeRuns(outline, "horizontal"), computeRuns(outline, "vertical"));
     total.total += part.total; total.built += part.built; total.open += part.open;
   }
+  const drawings = selectedGroups.size;
   if (drawings !== 1) return { drawings, total, isRectangle: false };
 
-  const outline = perimeterCells(single);
+  // One drawing may be several wall pieces joined by diagonals: its sides are measured over all of them.
+  const outline = attachedSides.length ? perimeterCells(selection) : perimeterCells(single);
   const horizontal = computeRuns(outline, "horizontal");
   const vertical = computeRuns(outline, "vertical");
   const rectangle = findRectangleOutlines(outline).find((item) => {
@@ -94,5 +111,30 @@ export function summarizeDrawings(selection: readonly CellRecord[]): DrawingSumm
     { name: "דרום", ...measure(horizontal.filter((run) => run.line === bounds.maxY)) },
     { name: "מערב", ...measure(vertical.filter((run) => run.line === bounds.minX)) },
   ];
-  return { drawings: 1, total, sides, isRectangle: Boolean(rectangle) };
+  // Every diagonal is its own wall, listed after the directions that have a wall (D-126).
+  const strokeIds = [...new Set(attachedSides.map((side) => side.strokeId))];
+  if (strokeIds.length) {
+    // Without a rectangle the compass bounds may catch the end cell of a perpendicular wall
+    // (a "side" of 1 that is already counted in that wall): such a side is dropped.
+    const runCells = (runs: CellRun[], horizontalRuns: boolean) => new Set(runs.flatMap((run) => {
+      const out: string[] = [];
+      for (let p = Math.floor(run.start); p <= Math.ceil(run.start + run.length) - 1; p++) out.push(horizontalRuns ? key(p, run.line) : key(run.line, p));
+      return out;
+    }));
+    const sideCells = [
+      runCells(horizontal.filter((run) => run.line === bounds.minY), true),
+      runCells(vertical.filter((run) => run.line === bounds.maxX), false),
+      runCells(horizontal.filter((run) => run.line === bounds.maxY), true),
+      runCells(vertical.filter((run) => run.line === bounds.minX), false),
+    ];
+    const allRuns = [...horizontal.map((run) => runCells([run], true)), ...vertical.map((run) => runCells([run], false))];
+    const keep = sides.map((side, index) => side.total > 0 && ![...sideCells[index]!].every((cellKey) =>
+      allRuns.some((cells) => cells.size > sideCells[index]!.size && cells.has(cellKey))));
+    sides.splice(0, sides.length, ...sides.filter((_, index) => keep[index]));
+  }
+  strokeIds.forEach((strokeId, index) => {
+    const totals = diagonalTotals(attachedSides.filter((side) => side.strokeId === strokeId));
+    sides.push({ name: strokeIds.length > 1 ? `אלכסון ${index + 1}` : "אלכסון", ...totals });
+  });
+  return { drawings: 1, total, sides, isRectangle: Boolean(rectangle) && strokeIds.length === 0 };
 }

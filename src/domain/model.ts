@@ -46,6 +46,10 @@ export interface OverlayCell {
   y: number;
   angle: number;
   typeId: CellTypeId;
+  /** Length along the stroke, in cells (D-126). Absent = 1, as in older drawings. */
+  length?: number;
+  /** Marks the cell centred on a stroke's start or end point (D-126). Hidden and not counted where the end meets a wall or another diagonal. */
+  cap?: "start" | "end";
 }
 
 export interface CanvasText {

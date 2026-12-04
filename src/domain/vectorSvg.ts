@@ -1,6 +1,7 @@
 import type { CanvasText, CellRecord, OverlayCell } from "./model";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys, type CellRun } from "./geometry";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
+import { analyzeDiagonals, diagonalDrawingGroups, jointIsBuiltCorner, jointPolygon, type DiagonalAnalysis } from "./diagonals";
 
 export type SvgStyle = "monochrome" | "color";
 export type DiagramMode = "cells" | "lines";
@@ -46,10 +47,12 @@ function point(value: VectorPoint): string { return `${formatNumber(world(value.
 
 function polygonMarkup(item: VectorPolygonPrimitive, style: SvgStyle): string {
   const points = item.points.map(point).join(" ");
+  // A diagonal cell carries its own outline: it lies under the wall cells, which then cover it where they overlap (D-126).
+  const outline = item.layer === "diagonal" ? ` stroke="${style === "monochrome" ? "#000000" : "#344858"}" stroke-width="0.03" stroke-linejoin="miter"` : "";
   const fill = style === "monochrome"
     ? item.typeId === "built" ? "#222222" : item.typeId === "open" ? "url(#open-hatch)" : "#ffffff"
     : item.typeId === "built" ? "#536579" : item.typeId === "open" ? "url(#open-dots)" : "#e5e9ec";
-  return `<polygon id="region-${escapeXml(item.id)}" points="${points}" fill="${fill}"/>`;
+  return `<polygon id="region-${escapeXml(item.id)}" points="${points}" fill="${fill}"${outline}/>`;
 }
 
 function lineMarkup(item: VectorLinePrimitive): string {
@@ -71,8 +74,17 @@ function coveredByPerpendicular(run: CellRun, perpendicularRuns: CellRun[], requ
   });
 }
 
-function centerlineMarkup(cells: CellRecord[]): string {
-  if (cells.length === 0) return "";
+/** A centerline piece in the lines export. `overlay` marks diagonal strokes (D-062). */
+interface JoinSegment { id: string; x1: number; y1: number; x2: number; y2: number; typeId: string; overlay: boolean }
+
+const LINE_HALF_WIDTH = 0.013;
+
+function segmentMarkup(segment: JoinSegment): string {
+  return typedLineMarkup(segment.id, segment.x1, segment.y1, segment.x2, segment.y2, segment.typeId);
+}
+
+function centerlineSegments(cells: CellRecord[], jointKeys: ReadonlySet<string> = new Set()): JoinSegment[] {
+  if (cells.length === 0) return [];
   const horizontal = computeRuns(cells, "horizontal", { includeCorners: true });
   const vertical = computeRuns(cells, "vertical", { includeCorners: true });
   const minX = Math.min(...cells.map((cell) => cell.x));
@@ -106,7 +118,8 @@ function centerlineMarkup(cells: CellRecord[]): string {
   // there) keeps reaching the cell's outer edge.
   const isFull = (x: number, y: number) => byPosition.get(`${x},${y}`)?.regions.some(isFullRegion) ?? false;
   const occupied = (x: number, y: number) => byPosition.has(`${x},${y}`);
-  const turnsAt = (x: number, y: number, axis: "horizontal" | "vertical") => isFull(x, y) && (axis === "horizontal"
+  // A wall cell where a diagonal joins is a corner too: the wall stops at its centre, where the diagonal starts (D-126).
+  const turnsAt = (x: number, y: number, axis: "horizontal" | "vertical") => jointKeys.has(`${x},${y}`) || isFull(x, y) && (axis === "horizontal"
     ? occupied(x, y - 1) || occupied(x, y + 1)
     : occupied(x - 1, y) || occupied(x + 1, y));
   for (const h of horizontalLines) {
@@ -121,24 +134,49 @@ function centerlineMarkup(cells: CellRecord[]): string {
   }
 
   return [
-    ...horizontalLines.filter((line) => line.x2 - line.x1 > 1e-9).map((line) => typedLineMarkup(line.id, line.x1, line.y, line.x2, line.y, line.run.typeId)),
-    ...verticalLines.filter((line) => line.y2 - line.y1 > 1e-9).map((line) => typedLineMarkup(line.id, line.x, line.y1, line.x, line.y2, line.run.typeId)),
-  ].join("");
+    ...horizontalLines.filter((line) => line.x2 - line.x1 > 1e-9).map((line) => ({ id: line.id, x1: line.x1, y1: line.y, x2: line.x2, y2: line.y, typeId: line.run.typeId, overlay: false })),
+    ...verticalLines.filter((line) => line.y2 - line.y1 > 1e-9).map((line) => ({ id: line.id, x1: line.x, y1: line.y1, x2: line.x, y2: line.y2, typeId: line.run.typeId, overlay: false })),
+  ];
 }
 
-function diagonalCenterlinesMarkup(overlays: OverlayCell[]): string {
-  const strokes = new Map<string, OverlayCell[]>();
-  for (const overlay of overlays) {
-    const id = overlay.strokeId ?? overlay.id;
-    const stroke = strokes.get(id) ?? []; stroke.push(overlay); strokes.set(id, stroke);
-  }
-  return [...strokes.entries()].map(([id, stroke]) => {
-    const angle = stroke[0]!.angle; const dx = Math.cos(angle); const dy = Math.sin(angle);
-    const ordered = [...stroke].sort((left, right) => (left.x * dx + left.y * dy) - (right.x * dx + right.y * dy));
-    const first = ordered[0]!; const last = ordered.at(-1)!;
-    const lineId = stroke.length === 1 ? `overlay-${first.id}-edge-0` : `overlay-stroke-${id}`;
-    return typedLineMarkup(lineId, first.x - dx * 0.5, first.y - dy * 0.5, last.x + dx * 0.5, last.y + dy * 0.5, first.typeId);
-  }).join("");
+/** Each diagonal side is its own centerline, with its own type, like a straight wall (D-126). At a corner it reaches the corner point. */
+function diagonalCenterlineSegments(analysis: DiagonalAnalysis): JoinSegment[] {
+  return analysis.sides.map((side) => ({ id: `overlay-${side.id}`, x1: side.start.x, y1: side.start.y, x2: side.end.x, y2: side.end.y, typeId: side.typeId, overlay: true }));
+}
+
+function polygonPoints(points: Array<{ x: number; y: number }>): string {
+  return points.map((item) => `${formatNumber(item.x)},${formatNumber(item.y)}`).join(" ");
+}
+
+/** In the lines export: a thin mitred corner where built lines meet a diagonal, so the angle is sharp and closed (D-126). */
+function lineJointMarkup(analysis: DiagonalAnalysis, darkCorners: Set<string>): string {
+  return analysis.joints
+    .filter((joint) => joint.cellKey ? darkCorners.has(joint.cellKey) : jointIsBuiltCorner(joint))
+    .map((joint, index) => `<polygon id="line-joint-${index}" points="${polygonPoints(jointPolygon(joint, LINE_HALF_WIDTH))}" fill="#222222"/>`).join("");
+}
+
+/** One number per diagonal side, placed outside its own drawing (D-126). */
+function diagonalSideLabels(cells: CellRecord[], analysis: DiagonalAnalysis): VectorLabelPrimitive[] {
+  if (analysis.sides.length === 0) return [];
+  const groups = diagonalDrawingGroups(cells, analysis);
+  const centres = new Map<number, { x: number; y: number; count: number }>();
+  const add = (group: number | undefined, x: number, y: number) => {
+    if (group === undefined) return;
+    const centre = centres.get(group) ?? { x: 0, y: 0, count: 0 };
+    centre.x += x; centre.y += y; centre.count++;
+    centres.set(group, centre);
+  };
+  for (const cell of cells) add(groups.cellGroup.get(`${cell.x},${cell.y}`), cell.x + 0.5, cell.y + 0.5);
+  for (const piece of analysis.visible) add(groups.strokeGroup.get(piece.strokeId ?? piece.id), piece.x, piece.y);
+  return analysis.sides.map((side) => {
+    const mid = { x: (side.start.x + side.end.x) / 2, y: (side.start.y + side.end.y) / 2 };
+    const centre = centres.get(groups.strokeGroup.get(side.strokeId)!);
+    const dx = side.end.x - side.start.x; const dy = side.end.y - side.start.y;
+    const length = Math.hypot(dx, dy) || 1;
+    let nx = -dy / length; let ny = dx / length;
+    if (centre && (mid.x - centre.x / centre.count) * nx + (mid.y - centre.y / centre.count) * ny < 0) { nx = -nx; ny = -ny; }
+    return { kind: "label", id: `diagonal-side-${side.id}`, text: String(side.length), role: "dimension", anchor: { x: mid.x, y: mid.y, nx, ny } };
+  });
 }
 
 function labelWidth(item: VectorLabelPrimitive): number { return Math.max(0.5, item.text.length * LABEL_FONT_SIZE * 0.72); }
@@ -151,8 +189,12 @@ function labelWidth(item: VectorLabelPrimitive): number { return Math.max(0.5, i
  */
 function labelPosition(item: VectorLabelPrimitive, diagramMode: DiagramMode): { x: number; y: number } {
   const edge = diagramMode === "lines" ? LINE_LABEL_CLEARANCE : 0.5;
-  const x = world(item.position.x);
-  const y = world(item.position.y);
+  if (item.anchor) {
+    const distance = edge + LABEL_GAP + LABEL_HEIGHT / 2;
+    return { x: item.anchor.x + item.anchor.nx * distance, y: item.anchor.y + item.anchor.ny * distance };
+  }
+  const x = world(item.position!.x);
+  const y = world(item.position!.y);
   const vertical = item.direction === "vertical" || item.side === "left" || item.side === "right";
   if (vertical) {
     const distance = edge + LABEL_GAP + labelWidth(item) / 2;
@@ -209,7 +251,11 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const title = options.title?.trim() || "תרשים עירובין";
   const description = options.description?.trim() || "תרשים שנוצר מנתוני גאומטריה מובנים במחברת עירובין.";
   const { minX, minY, maxX, maxY } = scene.bounds;
-  const sceneLabels = options.showDimensions === false ? [] : scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label");
+  const diagonals = analyzeDiagonals(options.cells, options.overlayCells ?? []);
+  const sceneLabels = options.showDimensions === false ? [] : [
+    ...scene.primitives.filter((item): item is VectorLabelPrimitive => item.kind === "label"),
+    ...diagonalSideLabels(options.cells, diagonals),
+  ];
   const labelBounds = sceneLabels.map((item) => {
     const { x, y } = labelPosition(item, diagramMode);
     const width = labelWidth(item);
@@ -234,10 +280,10 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const widthMm = viewWidth * millimetersPerUnit;
   const heightMm = viewHeight * millimetersPerUnit;
   const polygons = scene.primitives.filter((item): item is VectorPolygonPrimitive => item.kind === "polygon");
-  const corners = cornerCellKeys(options.cells);
-  const openCorners = openCornerCellKeys(options.cells);
+  const corners = cornerCellKeys(diagonals.effectiveCells);
+  const openCorners = openCornerCellKeys(diagonals.effectiveCells);
   const lines = scene.primitives.filter((item): item is VectorLinePrimitive => item.kind === "line");
-  const overlayLineMarkup = diagonalCenterlinesMarkup(options.overlayCells ?? []);
+  const overlaySegments = diagonalCenterlineSegments(diagonals);
   const labels = sceneLabels;
   const annotations = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "text" }> => item.kind === "text");
   // Free strokes are drawn last, above the figure and its notes, and carry no meaning (D-103).
@@ -252,8 +298,8 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   }).join("");
   const metadataText = escapeXml(metadata(scene, options));
   const drawingMarkup = diagramMode === "cells"
-    ? `${polygons.map((item) => corners.has(`${item.cellX},${item.cellY}`) ? `<polygon id="region-${escapeXml(item.id)}" points="${item.points.map(point).join(" ")}" fill="#000000"/>` : polygonMarkup(item, style)).join("")}${[...openCorners].map((key) => { const [x, y] = key.split(",").map(Number); return `<path d="M ${formatNumber(x + 0.25)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.75)} ${formatNumber(y + 0.75)} M ${formatNumber(x + 0.75)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.25)} ${formatNumber(y + 0.75)}" fill="none" stroke="#46545b" stroke-opacity="0.82" stroke-width="0.045" stroke-linecap="round"/>`; }).join("")}${lines.map(lineMarkup).join("")}`
-    : `${centerlineMarkup(options.cells)}${overlayLineMarkup}`;
+    ? `${polygons.map((item) => (item.layer === "corner" ? item.dark : !item.layer && corners.has(`${item.cellX},${item.cellY}`)) ? `<polygon id="region-${escapeXml(item.id)}" points="${item.points.map(point).join(" ")}" fill="#000000"/>` : polygonMarkup(item, style)).join("")}${[...openCorners].map((key) => { const [x, y] = key.split(",").map(Number); return `<path d="M ${formatNumber(x + 0.25)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.75)} ${formatNumber(y + 0.75)} M ${formatNumber(x + 0.75)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.25)} ${formatNumber(y + 0.75)}" fill="none" stroke="#46545b" stroke-opacity="0.82" stroke-width="0.045" stroke-linecap="round"/>`; }).join("")}${lines.map(lineMarkup).join("")}`
+    : `${centerlineSegments(options.cells, diagonals.gridJointKeys).map(segmentMarkup).join("")}${overlaySegments.map(segmentMarkup).join("")}${lineJointMarkup(diagonals, corners)}`;
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
     `<svg xmlns="${SVG_NS}" lang="he" xml:lang="he" dir="rtl" role="img" aria-labelledby="title desc" width="${formatNumber(widthMm)}mm" height="${formatNumber(heightMm)}mm" viewBox="${formatNumber(viewMinX)} ${formatNumber(viewMinY)} ${formatNumber(viewWidth)} ${formatNumber(viewHeight)}">`,

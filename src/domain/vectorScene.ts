@@ -3,6 +3,8 @@ import { dimensionLabels } from "./dimensionLabels";
 import { compareFractions, normalizeFraction } from "./geometry";
 import type { CanvasText, CellRecord, DiagramGeometry, Fraction, OverlayCell } from "./model";
 import type { FreeStroke } from "./freeStrokes";
+import { analyzeDiagonals, jointIsBuiltCorner, jointPolygon, pieceCorners } from "./diagonals";
+import { cornerCellKeys } from "./geometry";
 
 /** Screen pixels per cell at the default zoom: free-stroke widths are converted with it (D-103). */
 const STROKE_CELL_PX = 32;
@@ -15,6 +17,10 @@ export interface VectorPolygonPrimitive {
   cellY: number;
   typeId: CellTypeId;
   points: VectorPoint[];
+  /** "diagonal" = a diagonal cell; "corner" = the mitred corner where a diagonal joins (D-126). Absent = a grid cell region. */
+  layer?: "diagonal" | "corner";
+  /** On a corner: an uncounted built corner, drawn dark like a corner cell. */
+  dark?: boolean;
 }
 export interface VectorLinePrimitive {
   kind: "line";
@@ -26,7 +32,10 @@ export interface VectorLinePrimitive {
 export interface VectorLabelPrimitive {
   kind: "label";
   id: string;
-  position: VectorPoint;
+  /** Used by axis-aligned walls. Diagonal sides use `anchor` instead. */
+  position?: VectorPoint;
+  /** A point on a diagonal side (cell units) and the unit normal pointing away from the figure. */
+  anchor?: { x: number; y: number; nx: number; ny: number };
   text: string;
   role: "dimension" | "note" | "marker";
   direction?: "horizontal" | "vertical";
@@ -56,18 +65,6 @@ function key(value: Fraction): string {
   return `${normalized.n}/${normalized.d}`;
 }
 
-function preciseVectorKey(value: Fraction): string {
-  // Rotated overlay corners can have high precision denominators; these are
-  // export coordinates, not fractions entered on the drawing grid.
-  if (!Number.isSafeInteger(value.n) || !Number.isSafeInteger(value.d) || value.d < 1) {
-    throw new Error("הקואורדינטה אינה מתאימה לייצוג וקטורי.");
-  }
-  let left = Math.abs(value.n);
-  let right = value.d;
-  while (right) [left, right] = [right, left % right];
-  const divisor = left || 1;
-  return `${value.n / divisor}/${value.d / divisor}`;
-}
 
 function edgeGroupKey(axis: Edge["axis"], fixed: Fraction): string { return `${axis}:${key(fixed)}`; }
 function numeric(value: Fraction): number { return value.n / value.d; }
@@ -91,6 +88,17 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   let maxX = Number.NEGATIVE_INFINITY;
   let maxY = Number.NEGATIVE_INFINITY;
   const sortedCells = [...geometry.cells].sort((a, b) => a.y - b.y || a.x - b.x);
+  // Diagonals (D-126): drawn first so the wall cells lie over them; a wall cell where a diagonal joins
+  // is replaced by the mitred corner piece; the counting sees that cell as a corner.
+  const diagonals = analyzeDiagonals(sortedCells, options.overlayCells ?? []);
+  const countedCells = diagonals.effectiveCells;
+  const darkCorners = cornerCellKeys(countedCells);
+  const grow = (point: { x: number; y: number }) => { minX = Math.min(minX, point.x); minY = Math.min(minY, point.y); maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y); };
+  for (const overlay of diagonals.visible) {
+    const corners = pieceCorners(overlay);
+    corners.forEach(grow);
+    polygons.push({ kind: "polygon", id: `overlay-${overlay.id}`, cellX: Math.floor(overlay.x), cellY: Math.floor(overlay.y), typeId: overlay.typeId, layer: "diagonal", points: corners.map((point) => ({ x: fractionFromNumber(point.x), y: fractionFromNumber(point.y) })) });
+  }
 
   const addEdge = (edge: Edge) => {
     const id = edgeGroupKey(edge.axis, edge.fixed);
@@ -104,6 +112,7 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   };
 
   for (const cell of sortedCells) {
+    if (diagonals.gridJointKeys.has(`${cell.x},${cell.y}`)) continue;
     for (const [regionIndex, region] of cell.regions.entries()) {
       const x0 = fractionAtCell(cell.x, region.xStart);
       const x1 = fractionAtCell(cell.x, region.xEnd);
@@ -120,25 +129,18 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     }
   }
 
-  const overlayLineEdges = new Map<string, VectorLinePrimitive>();
-  for (const overlay of options.overlayCells ?? []) {
-    const cosine = Math.cos(overlay.angle); const sine = Math.sin(overlay.angle);
-    const corners = [[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]].map(([dx, dy]) => ({
-      x: fractionFromNumber(overlay.x + dx! * cosine - dy! * sine),
-      y: fractionFromNumber(overlay.y + dx! * sine + dy! * cosine),
-    }));
-    polygons.push({ kind: "polygon", id: `overlay-${overlay.id}`, cellX: Math.floor(overlay.x), cellY: Math.floor(overlay.y), typeId: overlay.typeId, points: corners });
-    corners.forEach((point) => { minX = Math.min(minX, numeric(point.x)); minY = Math.min(minY, numeric(point.y)); maxX = Math.max(maxX, numeric(point.x)); maxY = Math.max(maxY, numeric(point.y)); });
-    for (let index = 0; index < corners.length; index++) {
-      const from = corners[index]!; const to = corners[(index + 1) % corners.length]!;
-      const endpoints = [`${preciseVectorKey(from.x)},${preciseVectorKey(from.y)}`, `${preciseVectorKey(to.x)},${preciseVectorKey(to.y)}`].sort();
-      const group = overlay.strokeId ?? overlay.id;
-      const edgeKey = `${group}:${endpoints.join("|")}`;
-      if (overlayLineEdges.has(edgeKey)) overlayLineEdges.delete(edgeKey);
-      else overlayLineEdges.set(edgeKey, { kind: "line", id: `overlay-${overlay.id}-edge-${index}`, from, to, role: "boundary" });
-    }
-  }
-  const overlayLines = [...overlayLineEdges.values()];
+  // The mitred corners where diagonals join, painted over the walls and the diagonals (D-126).
+  diagonals.joints.forEach((joint, index) => {
+    const points = jointPolygon(joint);
+    points.forEach(grow);
+    const cell = joint.cellKey ? sortedCells.find((item) => `${item.x},${item.y}` === joint.cellKey) : undefined;
+    polygons.push({
+      kind: "polygon", id: `joint-${index}`, cellX: Math.floor(joint.vertex.x), cellY: Math.floor(joint.vertex.y),
+      typeId: cell?.regions[0]?.typeId ?? (jointIsBuiltCorner(joint) ? "built" : "open"), layer: "corner",
+      dark: joint.cellKey ? darkCorners.has(joint.cellKey) : jointIsBuiltCorner(joint),
+      points: points.map((point) => ({ x: fractionFromNumber(point.x), y: fractionFromNumber(point.y) })),
+    });
+  });
 
   const texts: VectorTextPrimitive[] = (options.annotations ?? []).map((item) => {
     minX = Math.min(minX, item.x); minY = Math.min(minY, item.y - item.fontSize / 32);
@@ -177,7 +179,7 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   // One number per wall, outside its own drawing (D-090). Identical runs on
   // adjacent lines (a thick wall) are collapsed to the outer one; opposite
   // walls of a courtyard each keep their own number.
-  const labels: VectorLabelPrimitive[] = dimensionLabels(sortedCells, { collapseParallel: true }).map(({ run, direction, side, along }) => {
+  const labels: VectorLabelPrimitive[] = dimensionLabels(countedCells, { collapseParallel: true }).map(({ run, direction, side, along }) => {
     const center = fractionFromNumber(along);
     const fixed = fractionFromNumber(run.line + 0.5);
     const position = direction === "horizontal" ? { x: center, y: fixed } : { x: fixed, y: center };
@@ -194,6 +196,6 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   return {
     sceneVersion: 1,
     bounds: { minX, minY, maxX, maxY },
-    primitives: [...polygons, ...lines, ...overlayLines, ...labels, ...texts, ...strokes],
+    primitives: [...polygons, ...lines, ...labels, ...texts, ...strokes],
   };
 }

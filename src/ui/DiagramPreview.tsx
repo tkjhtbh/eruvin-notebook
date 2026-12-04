@@ -3,6 +3,7 @@ import { CELL_TYPES } from "../domain/cellTypes";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys } from "../domain/geometry";
 import type { DiagramGeometry } from "../domain/model";
 import { visibleRunLabels } from "./runLabels";
+import { analyzeDiagonals, jointIsBuiltCorner, jointPolygon, pieceCorners } from "../domain/diagonals";
 
 const fraction = (value: { n: number; d: number }) => value.n / value.d;
 
@@ -18,16 +19,19 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
     maxX = Math.max(maxX, cell.x + 1);
     maxY = Math.max(maxY, cell.y + 1);
   }
-  for (const item of geometry.overlayCells ?? []) { minX = Math.min(minX, item.x - 0.71); minY = Math.min(minY, item.y - 0.71); maxX = Math.max(maxX, item.x + 0.71); maxY = Math.max(maxY, item.y + 0.71); }
+  // Diagonals (D-126): same corners and counting as on the board.
+  const diagonals = analyzeDiagonals(geometry.cells, geometry.overlayCells ?? []);
+  const jointShapes = diagonals.joints.map((joint) => ({ joint, points: jointPolygon(joint) }));
+  for (const point of [...diagonals.visible.flatMap(pieceCorners), ...jointShapes.flatMap((item) => item.points)]) { minX = Math.min(minX, point.x); minY = Math.min(minY, point.y); maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y); }
   for (const item of geometry.annotations ?? []) { minX = Math.min(minX, item.x); minY = Math.min(minY, item.y - item.fontSize / 32); maxX = Math.max(maxX, item.x + item.text.length * item.fontSize / 32 * 0.28); maxY = Math.max(maxY, item.y + item.fontSize / 32 * 1.25); }
   // Free strokes (D-104) widen the picture too; their width is in pixels, so 32 px = one cell.
   for (const stroke of geometry.strokes ?? []) for (const point of stroke.points) { const pad = stroke.width / 64; minX = Math.min(minX, point.x - pad); minY = Math.min(minY, point.y - pad); maxX = Math.max(maxX, point.x + pad); maxY = Math.max(maxY, point.y + pad); }
   const width = maxX - minX;
   const height = maxY - minY;
   const patternId = `dots-${geometry.id.replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const corners = cornerCellKeys(geometry.cells);
-  const openCorners = openCornerCellKeys(geometry.cells);
-  const runs = showNumbers ? visibleRunLabels(computeRuns(geometry.cells, "horizontal"), computeRuns(geometry.cells, "vertical")) : undefined;
+  const corners = cornerCellKeys(diagonals.effectiveCells);
+  const openCorners = openCornerCellKeys(diagonals.effectiveCells);
+  const runs = showNumbers ? visibleRunLabels(computeRuns(diagonals.effectiveCells, "horizontal"), computeRuns(diagonals.effectiveCells, "vertical")) : undefined;
   const runLabels = runs ? [
     ...runs.horizontal.map((run) => ({
       x: run.start + run.length / 2,
@@ -39,11 +43,18 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
       y: run.start + run.length / 2 + 0.25,
       text: String(run.length),
     })),
+    ...diagonals.sides.map((side) => ({ x: (side.start.x + side.end.x) / 2, y: (side.start.y + side.end.y) / 2, text: String(side.length) })),
   ] : [];
+  const polygonPoints = (points: Array<{ x: number; y: number }>) => points.map((point) => `${point.x},${point.y}`).join(" ");
   return (
     <svg className={`diagram-preview ${className}`} viewBox={`${minX - 0.18} ${minY - 0.18} ${width + 0.36} ${height + 0.36}`} role="img" aria-label={`תצוגה מקדימה של תרשים בן ${geometry.cells.length} משבצות`} preserveAspectRatio="xMidYMid meet">
       <defs><pattern id={patternId} width="0.22" height="0.22" patternUnits="userSpaceOnUse"><circle cx="0.11" cy="0.11" r="0.035" fill="#667176" /></pattern></defs>
-      {geometry.cells.flatMap((cell) => cell.regions.map((region, index) => {
+      {diagonals.visible.map((item) => {
+        const color = CELL_TYPES.find((type) => type.id === item.typeId)?.color ?? "#536579";
+        const points = polygonPoints(pieceCorners(item));
+        return <g key={item.id}><polygon points={points} fill={color} stroke="#344858" strokeWidth={Math.min(width, height) * 0.012} />{item.typeId === "open" && <polygon points={points} fill={`url(#${patternId})`} />}</g>;
+      })}
+      {geometry.cells.filter((cell) => !diagonals.gridJointKeys.has(`${cell.x},${cell.y}`)).flatMap((cell) => cell.regions.map((region, index) => {
         const x = cell.x + fraction(region.xStart);
         const y = cell.y + fraction(region.yStart);
         const regionWidth = fraction(region.xEnd) - fraction(region.xStart);
@@ -57,9 +68,10 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
           {isFullRegion(region) && <title>{region.typeId === "open" ? "פרוץ" : "בנוי"}</title>}
         </g>;
       }))}
-      {(geometry.overlayCells ?? []).map((item) => {
-        const color = CELL_TYPES.find((type) => type.id === item.typeId)?.color ?? "#536579";
-        return <g key={item.id} transform={`rotate(${item.angle * 180 / Math.PI} ${item.x} ${item.y})`}><rect x={item.x - 0.5} y={item.y - 0.5} width="1" height="1" fill={color} stroke="#344858" strokeWidth={Math.min(width, height) * 0.012} />{item.typeId === "open" && <rect x={item.x - 0.5} y={item.y - 0.5} width="1" height="1" fill={`url(#${patternId})`} />}</g>;
+      {jointShapes.map(({ joint, points }, index) => {
+        const dark = joint.cellKey ? corners.has(joint.cellKey) : jointIsBuiltCorner(joint);
+        const typeId = joint.cellKey ? geometry.cells.find((cell) => `${cell.x},${cell.y}` === joint.cellKey)?.regions[0]?.typeId : "open";
+        return <polygon key={`joint-${index}`} points={polygonPoints(points)} fill={dark ? "#25292d" : CELL_TYPES.find((type) => type.id === typeId)?.color ?? "#aeb8c0"} />;
       })}
       {(geometry.annotations ?? []).map((item) => <text key={item.id} x={item.x} y={item.y} fill={item.color} fontSize={item.fontSize / 32} fontWeight={item.bold ? 700 : 400} fontStyle={item.italic ? "italic" : "normal"} textDecoration={item.underline ? "underline" : "none"}>{item.text}</text>)}
       {(geometry.strokes ?? []).map((stroke) => {

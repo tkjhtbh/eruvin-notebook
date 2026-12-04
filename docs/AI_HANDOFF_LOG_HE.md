@@ -308,3 +308,20 @@
 - שונה: `src/ui/App.tsx` (זיהוי קיצורי אותיות לפי event.code).
 - נבדק: typecheck נקי; vitest עבר; בדפדפן: Ctrl+Z (מדומה בפריסה עברית) מבטל צביעה.
 - פתוח: בדיקה במקלדת עברית אמיתית.
+
+# 2026-12-04 — Claude (מקומי): חיבור אלכסון לקיר בייצוא ובלוח
+- שונה: `src/domain/vectorSvg.ts` (פונקציות `joinPolygons`, `boardJoinPolygons`; מחברים פינה בזווית בין קו עומד/פרוץ לאלכסון, בייצוא קווים ובייצוא משבצות); `src/ui/App.tsx` (ציור אותה פינה על הלוח); `src/domain/diagonalJoin.test.ts` (בדיקות חדשות).
+- נבדק: typecheck נקי; vitest 204/204; build עבר; ייצוא קווים ומשבצות נבדק ויזואלית מ-SVG; על הלוח נבדק חיבור קיר-אלכסון בתצוגה רגילה (לא בהגדלה).
+- פתוח: עריכה/בחירה של האלכסון עצמו לא נבדקה מחדש; המשתמש ציין שהאלכסון "לא שמיש" — צריך לאשר מה בדיוק נכשל. לא נוצר קומיט.
+
+# 2026-12-04 — Claude (מקומי): אלכסון כדופן רגילה (D-125, טיוטה)
+- שונה: `src/domain/diagonalSides.ts` (חדש: כל רצף משבצות אלכסוניות עם אותו סוג הוא דופן); `src/domain/vectorSvg.ts` (כל דופן אלכסונית בקו משלה עם הסוג שלה, ומספר בייצוא מחוץ לציור); `src/domain/vectorScene.ts` (תווית עם נקודת עוגן); `src/ui/App.tsx` (לחיצה מחליפה משבצת אלכסונית אחת, לא את כל האלכסון); בדיקות חדשות ב-`diagonalSides.test.ts` ו-`diagonalJoin.test.ts`.
+- נבדק: typecheck נקי; vitest 208/208; ייצוא קווי עם אלכסון מעורב נבדק ויזואלית.
+- פתוח: סיכום הציור (`summarizeDrawings`) עדיין לא סופר דופנות אלכסוניות ולא ממספר דופנות בצורה כללית; לחיצה על משבצת אלכסונית בלוח לא נבדקה בדפדפן; תוויות הלוח לאלכסון עדיין מחושבות ב-`overlayRunLabels.ts` ולא מהמודל החדש.
+
+# 2026-12-04 — Claude (מקומי): אלכסון כקיר ישר (D-126, מחליף את D-125)
+- נמחקו: `domain/diagonalSnap.ts`, `ui/overlayRunLabels.ts` (+בדיקה), הטיוטות `diagonalSides.ts`, `diagonalSides.test.ts`, `diagonalJoin.test.ts`, ו-`joinPolygons`/`boardJoinPolygons` ב-`vectorSvg.ts`.
+- חדש: `domain/diagonals.ts` (בניית משיכה, ניתוח פינות, `effectiveCells`, מצולע פינה, קבוצות ציור) ו-`domain/diagonals.test.ts`.
+- שונה: `model.ts` (`length?`, `cap?`), `drawingSummary.ts`, `vectorScene.ts`, `vectorSvg.ts`, `multiDrawing.ts`, `libraryStorage.ts`, `ui/App.tsx`, `ui/DiagramPreview.tsx`, בדיקות קיימות.
+- נבדק: typecheck; vitest 207/207; build; בדפדפן — ראה D-126.
+- פתוח: כרטיס מרובה ציורים לא מאחד קירות שמחוברים רק באלכסון; אלכסונים שנשמרו לפני השינוי צריך לצייר מחדש כדי לקבל פינות.

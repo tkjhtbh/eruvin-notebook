@@ -63,8 +63,9 @@ function normalizeDiagramData(cells: CellRecord[], extras: { overlayCells?: Over
     ...(extras.annotations ?? []).map(({ x, y }) => ({ x, y })),
   ];
   if (!coordinates.length) return undefined;
-  const minX = Math.min(...coordinates.map((point) => point.x));
-  const minY = Math.min(...coordinates.map((point) => point.y));
+  // Whole cells only: a diagonal's end may lie on a cell centre left of every wall, and the walls must stay on the grid (D-126).
+  const minX = Math.floor(Math.min(...coordinates.map((point) => point.x)));
+  const minY = Math.floor(Math.min(...coordinates.map((point) => point.y)));
   const canonicalCells = canonicalizeGeometry(cells, 2).cells;
   const minCellX = cells.length ? Math.min(...cells.map((cell) => cell.x)) : minX;
   const minCellY = cells.length ? Math.min(...cells.map((cell) => cell.y)) : minY;
@@ -80,7 +81,7 @@ async function fingerprintDiagram(cells: CellRecord[], version: number, extras: 
   if (version === 1) return fingerprintGeometry(cells, version);
   const normalized = normalizeDiagramData(cells, extras);
   if (!normalized) return undefined;
-  const normalizedOverlays = normalized.overlayCells.map(({ id: _id, x, y, angle, typeId }) => ({ x, y, angle: Number(angle.toFixed(6)), typeId })).sort((a, b) => a.y - b.y || a.x - b.x || a.angle - b.angle || a.typeId.localeCompare(b.typeId));
+  const normalizedOverlays = normalized.overlayCells.map(({ id: _id, x, y, angle, typeId, length, cap }) => ({ x, y, angle: Number(angle.toFixed(6)), typeId, ...(length !== undefined ? { length: Number(length.toFixed(6)) } : {}), ...(cap ? { cap } : {}) })).sort((a, b) => a.y - b.y || a.x - b.x || a.angle - b.angle || a.typeId.localeCompare(b.typeId));
   const normalizedAnnotations = normalized.annotations.map(({ id: _id, x, y, text, fontSize, bold, italic, underline, color, fontId, isComment }) => ({ x, y, text, fontSize, bold, italic, underline, color, ...(fontId ? { fontId } : {}), ...(isComment ? { isComment: true } : {}) })).sort((a, b) => a.y - b.y || a.x - b.x || a.text.localeCompare(b.text));
   // Strokes enter the fingerprint only when present, so drawings without strokes keep their old fingerprints.
   const normalizedStrokes = normalized.strokes.length ? normalized.strokes.map(({ kind, color, width, points }) => ({ kind, color, width, points })) : undefined;

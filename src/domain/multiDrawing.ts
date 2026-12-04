@@ -1,4 +1,5 @@
 import { componentIndexByCell } from "./dimensionLabels";
+import { analyzeDiagonals } from "./diagonals";
 import type { CanvasText, CellRecord, DiagramExplanation, DiagramGeometry, DiagramPart, OverlayCell } from "./model";
 import { strokesTouchingCells, type FreeStroke } from "./freeStrokes";
 
@@ -49,7 +50,7 @@ export function drawingOrigin(layers: BoardLayers): { x: number; y: number } | u
   const xs = [...layers.cells.map((cell) => cell.x), ...layers.overlayCells.map((item) => item.x), ...layers.annotations.map((item) => item.x)];
   const ys = [...layers.cells.map((cell) => cell.y), ...layers.overlayCells.map((item) => item.y), ...layers.annotations.map((item) => item.y)];
   if (!xs.length) return undefined;
-  return { x: Math.min(...xs), y: Math.min(...ys) };
+  return { x: Math.floor(Math.min(...xs)), y: Math.floor(Math.min(...ys)) };
 }
 
 /**
@@ -94,7 +95,16 @@ export function splitBoardIntoDrawings(layers: BoardLayers): BoardDrawing[] {
     }
     return nearest;
   };
-  for (const item of layers.overlayCells) owner(item.x, item.y).overlayCells.push(item);
+  // A diagonal goes whole to one drawing: the one whose wall it meets, otherwise the one around its middle (D-126).
+  const diagonals = analyzeDiagonals(layers.cells, layers.overlayCells);
+  for (const stroke of diagonals.strokes) {
+    const joint = diagonals.joints.find((item) => item.cellKey && item.arms.some((arm) => arm.strokeId === stroke.id));
+    const anchor = joint?.cellKey ? (() => { const [x, y] = joint.cellKey!.split(",").map(Number); return { x: x!, y: y! }; })() : (() => {
+      const first = stroke.pieces[0]!; const last = stroke.pieces.at(-1)!;
+      return { x: (first.x + last.x) / 2, y: (first.y + last.y) / 2 };
+    })();
+    owner(anchor.x, anchor.y).overlayCells.push(...stroke.pieces);
+  }
   for (const item of layers.annotations) owner(item.x, item.y).annotations.push(item);
   return drawings
     .sort((left, right) => left.box.minY - right.box.minY || right.box.maxX - left.box.maxX)
