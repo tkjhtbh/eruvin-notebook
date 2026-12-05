@@ -195,12 +195,23 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
 
   const resizePreview = (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
+    const handle = event.currentTarget;
+    handle.setPointerCapture(event.pointerId);
     const startX = event.clientX;
     const startWidth = previewWidth;
+    // While dragging, nothing else on the page is selected or highlighted.
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
     const move = (moveEvent: PointerEvent) => setPreviewWidth(clampPreviewWidth(startWidth + moveEvent.clientX - startX, masterRef.current?.clientWidth ?? 0));
-    const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", stop);
+      window.removeEventListener("pointercancel", stop);
+      document.body.style.userSelect = previousUserSelect;
+    };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
+    window.addEventListener("pointercancel", stop);
   };
 
   const nudgePreview = (event: ReactKeyboardEvent<HTMLDivElement>) => {
