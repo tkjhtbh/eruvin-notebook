@@ -30,7 +30,6 @@
 html[data-otzaria-plugin="true"] body { color: var(--color-on-surface, #263544); background: var(--surface-panel, var(--color-surface, #f3f5f7)); }
 html[data-otzaria-plugin="true"] .app-shell { color: var(--color-on-surface, #263544); background: var(--surface-panel, var(--color-surface, #f3f5f7)); }
 html[data-otzaria-plugin="true"] .topbar { background: var(--surface-top-bar, var(--color-surface-container-high, #fff)); color: var(--color-on-surface, #263544); border-bottom-color: var(--color-outline-variant, #e2e7eb); }
-html[data-otzaria-plugin="true"] .brand-mark { background: var(--color-primary, #315b78); color: var(--color-on-primary, #fff); }
 html[data-otzaria-plugin="true"] .brand-copy .eyebrow { color: var(--color-on-surface-variant, #556573); }
 html[data-otzaria-plugin="true"] .document-title { color: var(--color-on-surface, #263544); }
 html[data-otzaria-plugin="true"] .toolbar { color: var(--color-on-surface, #263544); background: var(--surface-panel, var(--color-surface, #fff)); }
@@ -101,7 +100,7 @@ html[data-otzaria-plugin="true"] .canvas-viewport { background-color: var(--surf
 .visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; padding: 0 !important; margin: -1px !important; overflow: hidden !important; clip: rect(0,0,0,0) !important; white-space: nowrap !important; border: 0 !important; }
 @media (max-width: 700px) {
   .topbar { height: 58px; gap: 6px; }
-  .brand-mark { width: 32px; height: 32px; flex-basis: 32px; font-size: 1.25rem; }
+  .brand-mark { width: 32px; height: 32px; flex-basis: 32px; }
   .brand-copy h1 { font-size: 0.875rem; }
   .workspace-tabs { margin-inline-start: auto; }
   .workspace-tab { min-width: 54px; padding-inline: 8px; font-size: 0.75rem; }
@@ -202,7 +201,7 @@ body { margin: 0; min-width: 360px; min-height: 100vh; }
 button { font: inherit; }
 .app-shell { min-height: 100vh; display: flex; flex-direction: column; padding: 0 34px; }
 .topbar { height: 82px; display: flex; align-items: center; gap: 13px; max-width: 1440px; width: 100%; margin: 0 auto; }
-.brand-mark { width: 39px; height: 39px; border-radius: var(--radius); display: grid; place-items: center; background: #315b78; color: white; font-size: 1.5rem; font-weight: 700; box-shadow: 0 4px 10px #315b7827; }
+.brand-mark { width: 39px; height: 39px; display: block; object-fit: contain; }
 .brand-copy h1 { font-size: 1.188rem; line-height: 1; margin: 0; font-weight: 700; letter-spacing: -.2px; }
 .eyebrow { color: #83909d; margin: 0 0 4px; font-size: 0.688rem; line-height: 1; }
 .draft-badge { margin-inline-start: auto; border: 1px solid #e5e9ed; background: #fff; color: #75818d; border-radius: var(--radius); font-size: 0.75rem; padding: 7px 12px; }

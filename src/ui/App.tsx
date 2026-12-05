@@ -2093,7 +2093,7 @@ export function App() {
   return (
     <main className={`app-shell${isFullscreen ? " is-fullscreen" : ""}`}>
       <header className="topbar">
-        <div className="brand-mark" aria-hidden="true">ע</div>
+        <img className="brand-mark" src={`${import.meta.env.BASE_URL}icon/icon.png`} alt="" />
         <div className="brand-copy"><p className="eyebrow">מחברת עירובין</p><textarea rows={2} maxLength={240} className="document-title" aria-label="שם הציור" placeholder="ציור ללא שם" value={draftContext.title ?? ""} style={{ fontSize: `${Math.max(12, 16 - Math.max(0, (draftContext.title?.length ?? 0) - 24) * 0.08)}px` }} onChange={(event) => setDraftContext((current) => ({ ...current, title: event.target.value }))} /></div>
         <div className={`draft-badge save-${saveState}`} role="status" aria-label={saveState === "loading" ? "טוען" : saveState === "saving" ? "שומר" : saveState === "error" ? "שגיאת שמירה" : "נשמר"} title={saveState === "error" ? status : undefined}><span /></div>
         <ToolbarIconButton icon="backup" label={`${backupStatus.shouldBackup ? "מומלץ לגבות" : "גיבוי והעברה"} · גיבוי אחרון: ${formatBackupDate(backupStatus.lastBackupAt)}`} className={backupStatus.shouldBackup ? "backup-due-button" : ""} onClick={() => setShowBackupDialog(true)} />
