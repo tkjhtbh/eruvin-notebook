@@ -47,6 +47,8 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
   const [pendingCollectionDelete, setPendingCollectionDelete] = useState<string>();
   const [status, setStatus] = useState("טוען את הספריה…");
   const [showMerge, setShowMerge] = useState(false);
+  // D-128: the row picked in the list; its drawing and details show in the preview on the left.
+  const [selectedId, setSelectedId] = useState<string>();
 
   const refresh = () => loadLibrary().then((next) => { setData(next); setStatus(""); }).catch((error: unknown) => setStatus(error instanceof Error ? error.message : "טעינת הספריה נכשלה."));
   useEffect(() => { void refresh(); }, []);
@@ -179,6 +181,10 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
     finally { setPendingDelete(undefined); }
   };
 
+  const previewRows = entries.flatMap(({ geometry, explanations, allExplanations }) => explanations.map((explanation) => ({ geometry, explanation, allExplanations })));
+  const previewRow = previewRows.find((row) => row.explanation.id === selectedId) ?? previewRows[0];
+  const previewNote = previewRow ? data.notes.find((note) => note.explanationId === previewRow.explanation.id)?.content : undefined;
+
   return (
     <main className={`app-shell library-shell ${mode === "drawer" ? "library-drawer" : ""}`} dir="rtl">
       <header className="topbar library-topbar"><div className="brand-mark" aria-hidden="true">ע</div><div className="brand-copy"><h1>מחברת עירובין</h1></div><WorkspaceTabs active="library" onBoard={onBack} onLibrary={() => undefined} onRecent={onRecent} /><span className="library-top-spacer" />{mode === "page" && <ToolbarIconButton icon="new" label="ציור חדש" onClick={onNew} />}{mode === "page" && onBackup && <ToolbarIconButton icon="backup" label="גיבוי והעברה" onClick={onBackup} />}<FeedbackButton variant="toolbar" label="הערה על הספריה" context={{ location: "הספריה", targetLabel: selectedCollection?.title ?? "כל הספריה", details: `חיפוש: ${query || "ללא"}; מיון: ${sortBy}` }} /></header>
@@ -193,14 +199,14 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
           <ol className="collection-order-list">{collectionItems.map(({ explanation, geometry }, index) => <li key={explanation.id} className={index === activeCollectionIndex ? "active" : ""}><button className="collection-order-open" onClick={() => setCollectionIndex(index)}><DiagramPreview geometry={geometry} /><span>{index + 1}. {explanation.title}</span></button><div><button className="text-button" disabled={index === 0} aria-label={`העבר את ${explanation.title} למעלה`} onClick={() => void moveInCollection(explanation.id, -1)}>↑</button><button className="text-button" disabled={index === collectionItems.length - 1} aria-label={`העבר את ${explanation.title} למטה`} onClick={() => void moveInCollection(explanation.id, 1)}>↓</button></div></li>)}</ol></> : <div className="collection-empty">האוסף עדיין ריק. בחר הסברים מספריית הציורים כדי לצרף אותם.</div>}
         </section>}
         {!status && entries.length === 0 && <div className="library-empty"><strong>{query ? "לא נמצאו תוצאות" : collectionFilter ? "עדיין לא צורפו ציורים לאוסף הזה" : "הספריה עדיין ריקה"}</strong><p>{query ? "נסה מילת חיפוש אחרת." : collectionFilter ? "הצג את כל הספריה ושייך הסברים לאוסף." : "שמור ציור מהלוח כדי להוסיף אותו לכאן."}</p>{collectionFilter ? <button className="primary-button" onClick={() => setCollectionFilter("")}>הצג את כל הספריה</button> : <button className="primary-button" onClick={onNew}>{query ? "ציור חדש" : "התחלת ציור"}</button>}</div>}
+        {entries.length > 0 && <div className="library-master-detail">
         <div className="library-list">
-          {entries.map(({ geometry, explanations, allExplanations }) => (
+          {entries.map(({ geometry, explanations }) => (
             <article className="library-card" key={geometry.id}>
-              <div className="library-card-heading"><div><DiagramPreview geometry={geometry} /></div><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: geometry.id, targetLabel: allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /></div>
               <div className="explanation-list">
                 {explanations.map((explanation) => (
-                  <div className="explanation-row" key={explanation.id}>
-                    <div className="explanation-details"><label className="export-selection"><input type="checkbox" aria-label={`בחר לייצוא: ${explanation.title}`} checked={selectedForExport.has(explanation.id)} onChange={() => toggleExportSelection(explanation.id)} /></label><div><strong>{explanation.title}</strong><CardBadges explanation={explanation} explanations={data.explanations} onView={viewCard} /><p><SourceCitation explanation={explanation} /></p>{explanation.content && <ExplanationExcerpt content={explanation.content} expanded={expandedExplanations.has(explanation.id)} onToggle={() => toggleExplanation(explanation.id)} />}</div></div>
+                  <div className={`explanation-row${previewRow?.explanation.id === explanation.id ? " selected" : ""}`} key={explanation.id} onClick={() => setSelectedId(explanation.id)}>
+                    <div className="explanation-details"><label className="export-selection"><input type="checkbox" aria-label={`בחר לייצוא: ${explanation.title}`} checked={selectedForExport.has(explanation.id)} onChange={() => toggleExportSelection(explanation.id)} /></label><div><strong>{explanation.title}</strong><CardBadges explanation={explanation} explanations={data.explanations} onView={viewCard} /><p><SourceCitation explanation={explanation} /></p></div></div>
                     <div className="explanation-actions"><label className="collection-assignment">אוסף<select aria-label={`אוסף עבור ${explanation.title}`} value={explanation.collectionId ?? ""} onChange={(event) => void changeMembership(explanation.id, event.target.value)}><option value="">ללא אוסף</option>{data.collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>{pendingDelete?.id === explanation.id ? <><span className="delete-confirm-text">{deleteQuestion(explanation, data.explanations)}</span><button className="text-button danger-text" onClick={() => void remove(explanation)}>אישור מחיקה</button><button className="text-button" onClick={() => setPendingDelete(undefined)}>ביטול</button></> : <><button type="button" className="icon-button view-icon-button" aria-label={`צפה: ${explanation.title}`} title="צפה" onClick={() => setViewing({ geometry, explanation })}><EyeIcon /></button><button type="button" className="icon-button delete-icon-button" aria-label={`מחק: ${explanation.title}`} title="מחק" onClick={() => setPendingDelete(explanation)}><TrashIcon /></button></>}</div>
                   </div>
                 ))}
@@ -208,6 +214,18 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
             </article>
           ))}
         </div>
+        {previewRow && <aside className="library-preview" aria-label="תצוגה מקדימה של הציור הנבחר">
+          <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: previewRow.geometry.id, targetLabel: previewRow.allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /></div>
+          <DiagramPreview geometry={previewRow.geometry} className="library-preview-drawing" showNumbers />
+          <h3>{previewRow.explanation.title}</h3>
+          <CardBadges explanation={previewRow.explanation} explanations={data.explanations} onView={viewCard} />
+          <p><strong>מקור: </strong><SourceCitation explanation={previewRow.explanation} /></p>
+          {previewRow.explanation.tags.length > 0 && <p><strong>תגיות: </strong>{previewRow.explanation.tags.join(", ")}</p>}
+          {previewRow.explanation.content && <div className="diagram-view-text"><strong>הסבר</strong><p>{previewRow.explanation.content}</p></div>}
+          {previewNote && <div className="diagram-view-text private-view-note"><strong>הערה אישית — פרטית</strong><p>{previewNote}</p></div>}
+          <div className="library-preview-actions"><button type="button" className="primary-button" onClick={() => setViewing({ geometry: previewRow.geometry, explanation: previewRow.explanation })}>פרטים ועריכה <EyeIcon /></button></div>
+        </aside>}
+        </div>}
       </section>
       {showCollectionDialog && <CollectionDialog key={editingCollection?.id ?? "new-collection"} collection={editingCollection} onCancel={() => { setShowCollectionDialog(false); setEditingCollection(undefined); }} onSave={saveCollectionFromDialog} />}
       {showBatchExport && selectedForExport.size > 0 && <BatchExportDialog buildRows={buildExportRows} hasMulti={selectionHasMulti} onClose={() => setShowBatchExport(false)} />}

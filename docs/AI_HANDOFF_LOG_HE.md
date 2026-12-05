@@ -330,3 +330,9 @@
 - שונה: `domain/diagonals.ts` (`drawingAtPoint`, `strokesOfDrawings`, `piecesOfStrokes`, `upgradeLegacyDiagonals`), `domain/multiDrawing.ts` (חלוקה לציורים לפי קבוצות עם אלכסונים), `domain/drawingSummary.ts` (ציור של אלכסונים בלבד), `ui/App.tsx` (בחירה, מסגרת, הזזה, חיצים, העתקה, הדבקה, מחיקה, תפריט מקש ימני, סימון כחול, שדרוג אוטומטי של אלכסונים ישנים), בדיקות.
 - נבדק: typecheck; vitest 211/211; build; בדפדפן — ראה D-127.
 - פתוח: טעינת ציור ישן בדפדפן לא נבדקה.
+
+## D-128 — ספרייה: שורות צרות ותצוגה מקדימה משמאל (5.12.2026, Claude מקומי)
+- בקשת המשתמש: שורות הספרייה רחבות מדי (ציור + תוכן יחד). השינוי: השורות צרות ובהן רק בחירה, שם, מקור, תגים ופעולות; תצוגה מקדימה בצד שמאל מציגה את הציור הנבחר ואת פרטיו.
+- קבצים: `src/ui/LibraryScreen.tsx` (בחירת שורה, מבנה master-detail, `previewRow`), `src/ui/styles.css` (סוף הקובץ: `.library-master-detail`, `.library-preview`), `docs/DECISIONS_LOG_HE.md`, `PROGRESS.md`.
+- נבדק: typecheck; vitest 211/211; build; בדפדפן ברוחב 1024 וב-768 — ראה D-128.
+- פתוח: חלון הספרייה הצדדי ב-Otzaria ועיצוב כהה של התוסף לא נבדקו.
