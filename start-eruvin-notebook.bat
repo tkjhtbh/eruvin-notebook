@@ -22,7 +22,8 @@ if not exist node_modules (
 )
 
 echo פותח את מחברת עירובין בכתובת הקבועה http://localhost:5173
-start "" "http://localhost:5173"
+rem Open the browser only after the server answers; opening it at once showed an error page that needed a manual refresh.
+start "" powershell -NoProfile -WindowStyle Hidden -Command "for ($i = 0; $i -lt 120; $i++) { try { Invoke-WebRequest -UseBasicParsing -Uri http://localhost:5173/ -TimeoutSec 2 | Out-Null; Start-Process 'http://localhost:5173/'; break } catch { Start-Sleep -Milliseconds 500 } }"
 call "%NPM_CMD%" run dev
 if errorlevel 1 (
   echo.
