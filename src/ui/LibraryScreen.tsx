@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { DiagramCollection, DiagramExplanation, DiagramGeometry } from "../domain/model";
 import { containersOf, isMultiCard } from "../domain/multiDrawing";
 import { exportEntries, partCards } from "../domain/multiExport";
@@ -30,6 +30,26 @@ function sourceText(explanation: DiagramExplanation): string {
 
 const EXPLANATION_PREVIEW_LENGTH = 180;
 
+// D-129: the preview width is set by dragging the divider; it is remembered between sessions.
+const PREVIEW_WIDTH_KEY = "eruvin.libraryPreviewWidth";
+const DEFAULT_PREVIEW_WIDTH = 380;
+const MIN_PREVIEW_WIDTH = 260;
+const MIN_LIST_WIDTH = 320;
+
+function readPreviewWidth(): number {
+  const saved = Number(window.localStorage.getItem(PREVIEW_WIDTH_KEY));
+  return Number.isFinite(saved) && saved >= MIN_PREVIEW_WIDTH ? saved : DEFAULT_PREVIEW_WIDTH;
+}
+
+function clampPreviewWidth(value: number, masterWidth: number): number {
+  const max = masterWidth > 0 ? Math.max(MIN_PREVIEW_WIDTH, masterWidth - MIN_LIST_WIDTH) : Number.POSITIVE_INFINITY;
+  return Math.round(Math.min(max, Math.max(MIN_PREVIEW_WIDTH, value)));
+}
+
+function parseTags(text: string): string[] {
+  return text.split(",").map((tag) => tag.trim()).filter(Boolean);
+}
+
 export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode = "page" }: Props) {
   const [data, setData] = useState<LibraryData>({ geometries: [], explanations: [], notes: [], collections: [], customTags: [], links: [] });
   const [query, setQuery] = useState("");
@@ -49,6 +69,9 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
   const [showMerge, setShowMerge] = useState(false);
   // D-128: the row picked in the list; its drawing and details show in the preview on the left.
   const [selectedId, setSelectedId] = useState<string>();
+  const [previewWidth, setPreviewWidth] = useState(readPreviewWidth);
+  const masterRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(previewWidth)); }, [previewWidth]);
 
   const refresh = () => loadLibrary().then((next) => { setData(next); setStatus(""); }).catch((error: unknown) => setStatus(error instanceof Error ? error.message : "טעינת הספריה נכשלה."));
   useEffect(() => { void refresh(); }, []);
@@ -61,6 +84,12 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
     setViewing((current) => current?.explanation.id === updated.id ? { ...current, explanation: updated } : current);
     return updated;
   }, [viewing?.explanation.id]);
+
+  const updateExplanation = useCallback(async (explanationId: string, input: ExplanationDetailsInput) => {
+    const updated = await updateExplanationDetails(explanationId, input);
+    setData(await loadLibrary());
+    return updated;
+  }, []);
 
   const entries = useMemo(() => {
     const needle = query.trim().toLocaleLowerCase("he");
@@ -161,6 +190,27 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
     if (explanation && geometry) setViewing({ explanation, geometry });
   };
 
+  /** D-129: a card badge or a part of a multi-drawing card shows that card in the preview on the left. */
+  const selectCard = (id: string) => setSelectedId(id);
+
+  const resizePreview = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = previewWidth;
+    const move = (moveEvent: PointerEvent) => setPreviewWidth(clampPreviewWidth(startWidth + startX - moveEvent.clientX, masterRef.current?.clientWidth ?? 0));
+    const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", stop);
+  };
+
+  const nudgePreview = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    // Moving the divider left makes the preview (on the left side of the screen) smaller.
+    const step = event.key === "ArrowLeft" ? -20 : 20;
+    setPreviewWidth((current) => clampPreviewWidth(current + step, masterRef.current?.clientWidth ?? 0));
+  };
+
   const mergeSelected = async (title: string) => {
     const created = await mergeIntoMultiCard([...selectedForExport], { title });
     setShowMerge(false);
@@ -199,32 +249,23 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
           <ol className="collection-order-list">{collectionItems.map(({ explanation, geometry }, index) => <li key={explanation.id} className={index === activeCollectionIndex ? "active" : ""}><button className="collection-order-open" onClick={() => setCollectionIndex(index)}><DiagramPreview geometry={geometry} /><span>{index + 1}. {explanation.title}</span></button><div><button className="text-button" disabled={index === 0} aria-label={`העבר את ${explanation.title} למעלה`} onClick={() => void moveInCollection(explanation.id, -1)}>↑</button><button className="text-button" disabled={index === collectionItems.length - 1} aria-label={`העבר את ${explanation.title} למטה`} onClick={() => void moveInCollection(explanation.id, 1)}>↓</button></div></li>)}</ol></> : <div className="collection-empty">האוסף עדיין ריק. בחר הסברים מספריית הציורים כדי לצרף אותם.</div>}
         </section>}
         {!status && entries.length === 0 && <div className="library-empty"><strong>{query ? "לא נמצאו תוצאות" : collectionFilter ? "עדיין לא צורפו ציורים לאוסף הזה" : "הספריה עדיין ריקה"}</strong><p>{query ? "נסה מילת חיפוש אחרת." : collectionFilter ? "הצג את כל הספריה ושייך הסברים לאוסף." : "שמור ציור מהלוח כדי להוסיף אותו לכאן."}</p>{collectionFilter ? <button className="primary-button" onClick={() => setCollectionFilter("")}>הצג את כל הספריה</button> : <button className="primary-button" onClick={onNew}>{query ? "ציור חדש" : "התחלת ציור"}</button>}</div>}
-        {entries.length > 0 && <div className="library-master-detail">
+        {entries.length > 0 && <div className="library-master-detail" ref={masterRef} style={{ "--preview-w": `${previewWidth}px` } as CSSProperties}>
         <div className="library-list">
           {entries.map(({ geometry, explanations }) => (
             <article className="library-card" key={geometry.id}>
               <div className="explanation-list">
                 {explanations.map((explanation) => (
                   <div className={`explanation-row${previewRow?.explanation.id === explanation.id ? " selected" : ""}`} key={explanation.id} onClick={() => setSelectedId(explanation.id)}>
-                    <div className="explanation-details"><label className="export-selection"><input type="checkbox" aria-label={`בחר לייצוא: ${explanation.title}`} checked={selectedForExport.has(explanation.id)} onChange={() => toggleExportSelection(explanation.id)} /></label><div><strong>{explanation.title}</strong><CardBadges explanation={explanation} explanations={data.explanations} onView={viewCard} /><p><SourceCitation explanation={explanation} /></p></div></div>
-                    <div className="explanation-actions"><label className="collection-assignment">אוסף<select aria-label={`אוסף עבור ${explanation.title}`} value={explanation.collectionId ?? ""} onChange={(event) => void changeMembership(explanation.id, event.target.value)}><option value="">ללא אוסף</option>{data.collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>{pendingDelete?.id === explanation.id ? <><span className="delete-confirm-text">{deleteQuestion(explanation, data.explanations)}</span><button className="text-button danger-text" onClick={() => void remove(explanation)}>אישור מחיקה</button><button className="text-button" onClick={() => setPendingDelete(undefined)}>ביטול</button></> : <><button type="button" className="icon-button view-icon-button" aria-label={`צפה: ${explanation.title}`} title="צפה" onClick={() => setViewing({ geometry, explanation })}><EyeIcon /></button><button type="button" className="icon-button delete-icon-button" aria-label={`מחק: ${explanation.title}`} title="מחק" onClick={() => setPendingDelete(explanation)}><TrashIcon /></button></>}</div>
+                    <div className="explanation-details"><label className="export-selection"><input type="checkbox" aria-label={`בחר לייצוא: ${explanation.title}`} checked={selectedForExport.has(explanation.id)} onChange={() => toggleExportSelection(explanation.id)} /></label><div><strong>{explanation.title}</strong><CardBadges explanation={explanation} explanations={data.explanations} onView={selectCard} /><p><SourceCitation explanation={explanation} /></p></div></div>
+                    <div className="explanation-actions"><label className="collection-assignment">אוסף<select aria-label={`אוסף עבור ${explanation.title}`} value={explanation.collectionId ?? ""} onChange={(event) => void changeMembership(explanation.id, event.target.value)}><option value="">ללא אוסף</option>{data.collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>{pendingDelete?.id === explanation.id ? <><span className="delete-confirm-text">{deleteQuestion(explanation, data.explanations)}</span><button className="text-button danger-text" onClick={() => void remove(explanation)}>אישור מחיקה</button><button className="text-button" onClick={() => setPendingDelete(undefined)}>ביטול</button></> : <><button type="button" className="icon-button delete-icon-button" aria-label={`מחק: ${explanation.title}`} title="מחק" onClick={() => setPendingDelete(explanation)}><TrashIcon /></button></>}</div>
                   </div>
                 ))}
               </div>
             </article>
           ))}
         </div>
-        {previewRow && <aside className="library-preview" aria-label="תצוגה מקדימה של הציור הנבחר">
-          <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: previewRow.geometry.id, targetLabel: previewRow.allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /></div>
-          <DiagramPreview geometry={previewRow.geometry} className="library-preview-drawing" showNumbers />
-          <h3>{previewRow.explanation.title}</h3>
-          <CardBadges explanation={previewRow.explanation} explanations={data.explanations} onView={viewCard} />
-          <p><strong>מקור: </strong><SourceCitation explanation={previewRow.explanation} /></p>
-          {previewRow.explanation.tags.length > 0 && <p><strong>תגיות: </strong>{previewRow.explanation.tags.join(", ")}</p>}
-          {previewRow.explanation.content && <div className="diagram-view-text"><strong>הסבר</strong><p>{previewRow.explanation.content}</p></div>}
-          {previewNote && <div className="diagram-view-text private-view-note"><strong>הערה אישית — פרטית</strong><p>{previewNote}</p></div>}
-          <div className="library-preview-actions"><button type="button" className="primary-button" onClick={() => setViewing({ geometry: previewRow.geometry, explanation: previewRow.explanation })}>פרטים ועריכה <EyeIcon /></button></div>
-        </aside>}
+        <div className="library-splitter" role="separator" aria-orientation="vertical" aria-label="שינוי רוחב התצוגה המקדימה" aria-valuenow={previewWidth} tabIndex={0} title="גררו כדי לשנות את רוחב התצוגה המקדימה" onPointerDown={resizePreview} onKeyDown={nudgePreview} />
+        {previewRow && <LibraryPreviewPane key={previewRow.explanation.id} geometry={previewRow.geometry} explanation={previewRow.explanation} allExplanations={previewRow.allExplanations} personalNote={previewNote} explanations={data.explanations} geometries={data.geometries} onSelectCard={selectCard} onUpdate={updateExplanation} onDissolve={() => void dissolve(previewRow.explanation)} onEdit={onOpen} />}
         </div>}
       </section>
       {showCollectionDialog && <CollectionDialog key={editingCollection?.id ?? "new-collection"} collection={editingCollection} onCancel={() => { setShowCollectionDialog(false); setEditingCollection(undefined); }} onSave={saveCollectionFromDialog} />}
@@ -242,6 +283,71 @@ function ExplanationExcerpt({ content, expanded, onToggle }: { content: string; 
     <p className="explanation-excerpt">{expanded || !canExpand ? content : `${excerpt}…`}</p>
     {canExpand && <button type="button" className="text-button explanation-expand" aria-expanded={expanded} onClick={onToggle}>{expanded ? "הצג פחות" : "הצג עוד"}</button>}
   </div>;
+}
+
+/** D-129: the preview on the left. Shows everything about the drawing; the details are edited here and saved automatically. */
+function LibraryPreviewPane({ geometry, explanation, allExplanations, personalNote, explanations, geometries, onSelectCard, onUpdate, onDissolve, onEdit }: {
+  geometry: DiagramGeometry; explanation: DiagramExplanation; allExplanations: DiagramExplanation[]; personalNote?: string;
+  explanations: DiagramExplanation[]; geometries: DiagramGeometry[];
+  onSelectCard: (id: string) => void;
+  onUpdate: (explanationId: string, input: ExplanationDetailsInput) => Promise<DiagramExplanation>;
+  onDissolve: () => void;
+  onEdit: (geometry: DiagramGeometry, explanation: DiagramExplanation) => void;
+}) {
+  const [form, setForm] = useState({ title: explanation.title, source: explanation.source, tagsText: explanation.tags.join(", "), content: explanation.content, personalNote: personalNote ?? "" });
+  const [status, setStatus] = useState("השינויים נשמרים אוטומטית.");
+  const formSignature = JSON.stringify(form);
+  const savedRef = useRef(formSignature);
+  const latestRef = useRef(form);
+  latestRef.current = form;
+  const toInput = (value: typeof form): ExplanationDetailsInput => ({ title: value.title, source: value.source, tags: parseTags(value.tagsText), content: value.content, personalNote: value.personalNote });
+
+  const save = useCallback(async () => {
+    const current = latestRef.current;
+    const signature = JSON.stringify(current);
+    if (signature === savedRef.current) return;
+    setStatus("שומר שינויים…");
+    try { await onUpdate(explanation.id, toInput(current)); savedRef.current = signature; setStatus("השינויים נשמרו אוטומטית."); }
+    catch (error) { setStatus(error instanceof Error ? error.message : "שמירת הפרטים נכשלה."); }
+  }, [explanation.id, onUpdate]);
+
+  useEffect(() => {
+    if (formSignature === savedRef.current) return;
+    const timer = window.setTimeout(() => { void save(); }, 500);
+    return () => window.clearTimeout(timer);
+  }, [formSignature, save]);
+
+  // Edits still waiting for the timer are saved when the user picks another drawing.
+  useEffect(() => () => {
+    if (JSON.stringify(latestRef.current) !== savedRef.current) void onUpdate(explanation.id, toInput(latestRef.current)).catch(() => undefined);
+  }, [explanation.id, onUpdate]);
+
+  const multi = isMultiCard(explanation);
+  const parts = explanation.parts ?? [];
+  const exportParts = multi ? partCards(explanation, explanations).flatMap((card) => {
+    const cardGeometry = geometries.find((item) => item.id === card.geometryId);
+    return cardGeometry ? [{ title: card.title, source: card.source, cells: cardGeometry.cells, overlayCells: cardGeometry.overlayCells, annotations: cardGeometry.annotations, geometryId: cardGeometry.id, geometryVersion: cardGeometry.geometryVersion }] : [];
+  }) : undefined;
+
+  return <aside className="library-preview" aria-label="תצוגה מקדימה של הציור הנבחר">
+    <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><div className="library-preview-tools"><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: geometry.id, targetLabel: allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /><button type="button" className="secondary-button" onClick={() => { void save().then(() => onEdit(geometry, explanation)).catch(() => undefined); }}>ערוך בלוח</button></div></div>
+    <DiagramPreview geometry={geometry} className="library-preview-drawing" showNumbers />
+    <CardBadges explanation={explanation} explanations={explanations} onView={onSelectCard} />
+    {multi && <section className="multi-parts" aria-label="הציורים בכרטיס"><h3>הציורים בכרטיס ({parts.length})</h3><ol>{parts.map((part) => {
+      const partCard = explanations.find((item) => item.id === part.explanationId);
+      const partGeometry = partCard && geometries.find((item) => item.id === partCard.geometryId);
+      return partCard ? <li key={part.explanationId}><button type="button" className="multi-part-open" onClick={() => onSelectCard(partCard.id)}>{partGeometry && <DiagramPreview geometry={partGeometry} />}<span><strong>{partCard.title}</strong></span></button></li> : null;
+    })}</ol></section>}
+    <div className="library-preview-details">
+      <label>שם<input value={form.title} onChange={(event) => setForm((current) => ({ ...current, title: event.target.value }))} /></label>
+      <label>מקור<input value={form.source} onChange={(event) => setForm((current) => ({ ...current, source: event.target.value }))} /></label>
+      <label>תגיות, מופרדות בפסיקים<input value={form.tagsText} onChange={(event) => setForm((current) => ({ ...current, tagsText: event.target.value }))} /></label>
+      <label>הסבר<textarea rows={4} value={form.content} onChange={(event) => setForm((current) => ({ ...current, content: event.target.value }))} /></label>
+      <label>הערה אישית — פרטית<textarea rows={3} value={form.personalNote} onChange={(event) => setForm((current) => ({ ...current, personalNote: event.target.value }))} /></label>
+      <p className="library-status" role="status" aria-live="polite">{status}</p>
+    </div>
+    <div className="library-preview-actions">{multi && <button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}<DiagramExportActions parts={exportParts} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /></div>
+  </aside>;
 }
 
 function EyeIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg>; }

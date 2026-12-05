@@ -336,3 +336,10 @@
 - קבצים: `src/ui/LibraryScreen.tsx` (בחירת שורה, מבנה master-detail, `previewRow`), `src/ui/styles.css` (סוף הקובץ: `.library-master-detail`, `.library-preview`), `docs/DECISIONS_LOG_HE.md`, `PROGRESS.md`.
 - נבדק: typecheck; vitest 211/211; build; בדפדפן ברוחב 1024 וב-768 — ראה D-128.
 - פתוח: חלון הספרייה הצדדי ב-Otzaria ועיצוב כהה של התוסף לא נבדקו.
+
+## D-129 — ספרייה: תצוגה מקדימה חיה, רוחב מתכוונן, בלי עין (5.12.2026, Claude מקומי)
+- בקשת המשתמש: החלון של התצוגה המקדימה ניתן להגדלה בגרירת הקו שביניו לבין הרשימה; כפתור העין בוטל וכל מה שהיה בחלון הפרטים נמצא עכשיו בתצוגה; הפרטים נערכים במקום; כפתור „ערוך בלוח”.
+- קבצים: `src/ui/LibraryScreen.tsx` (`LibraryPreviewPane`, קו ההפרדה `library-splitter`, `resizePreview`, `nudgePreview`, שמירת הרוחב ב-localStorage), `src/ui/styles.css` (סוף הקובץ וכלל `.library-master-detail`), `docs/DECISIONS_LOG_HE.md`, `PROGRESS.md`.
+- חלון „פרטי הציור” נשאר רק לחלון האוסף.
+- נבדק: typecheck; vitest 211/211; build; בדפדפן ברוחב 1280 — ראה D-129.
+- פתוח: כרטיס מרובה ציורים בתצוגה לא נבדק בדפדפן.
