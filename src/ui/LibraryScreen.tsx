@@ -197,7 +197,7 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
     event.preventDefault();
     const startX = event.clientX;
     const startWidth = previewWidth;
-    const move = (moveEvent: PointerEvent) => setPreviewWidth(clampPreviewWidth(startWidth + startX - moveEvent.clientX, masterRef.current?.clientWidth ?? 0));
+    const move = (moveEvent: PointerEvent) => setPreviewWidth(clampPreviewWidth(startWidth + moveEvent.clientX - startX, masterRef.current?.clientWidth ?? 0));
     const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
@@ -234,6 +234,26 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
   const previewRows = entries.flatMap(({ geometry, explanations, allExplanations }) => explanations.map((explanation) => ({ geometry, explanation, allExplanations })));
   const previewRow = previewRows.find((row) => row.explanation.id === selectedId) ?? previewRows[0];
   const previewNote = previewRow ? data.notes.find((note) => note.explanationId === previewRow.explanation.id)?.content : undefined;
+
+  // D-131: ArrowUp / ArrowDown move the selection to the card above / below (not while a text field or a dialog has focus).
+  const previewIndex = previewRows.findIndex((row) => row.explanation.id === previewRow?.explanation.id);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+      if (document.querySelector(".modal-overlay")) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      const next = previewRows[previewIndex + (event.key === "ArrowUp" ? -1 : 1)];
+      if (!next) return;
+      event.preventDefault();
+      setSelectedId(next.explanation.id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewRows, previewIndex]);
+  useEffect(() => {
+    document.querySelector(".explanation-row.selected")?.scrollIntoView({ block: "nearest" });
+  }, [previewRow?.explanation.id]);
 
   return (
     <main className={`app-shell library-shell ${mode === "drawer" ? "library-drawer" : ""}`} dir="rtl">
@@ -330,7 +350,7 @@ function LibraryPreviewPane({ geometry, explanation, allExplanations, personalNo
   }) : undefined;
 
   return <aside className="library-preview" aria-label="תצוגה מקדימה של הציור הנבחר">
-    <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><div className="library-preview-tools"><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: geometry.id, targetLabel: allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /><DiagramExportActions parts={exportParts} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void save().then(() => onEdit(geometry, explanation)).catch(() => undefined); }} /></div></div>
+    <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><div className="library-preview-tools"><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: geometry.id, targetLabel: allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /><DiagramExportActions parts={exportParts} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void save().then(() => onEdit(geometry, explanation)).catch(() => undefined); }} />{multi && <button type="button" className="secondary-button" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}</div></div>
     <DiagramPreview geometry={geometry} className="library-preview-drawing" showNumbers />
     <CardBadges explanation={explanation} explanations={explanations} onView={onSelectCard} />
     {multi && <section className="multi-parts" aria-label="הציורים בכרטיס"><h3>הציורים בכרטיס ({parts.length})</h3><ol>{parts.map((part) => {
@@ -346,8 +366,7 @@ function LibraryPreviewPane({ geometry, explanation, allExplanations, personalNo
       <label>הערה אישית — פרטית<textarea rows={3} value={form.personalNote} onChange={(event) => setForm((current) => ({ ...current, personalNote: event.target.value }))} /></label>
       <p className="library-status" role="status" aria-live="polite">{status}</p>
     </div>
-    {multi && <div className="library-preview-actions"><button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button></div>}
-  </aside>;
+      </aside>;
 }
 
 function EyeIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z" /><circle cx="12" cy="12" r="3" /></svg>; }

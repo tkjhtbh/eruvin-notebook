@@ -348,3 +348,11 @@
 - הבעיה: המפריד `library-splitter` נשאר בגובה אפס (`align-items: start`), ולכן לא נראה ולא נגרר. תוקן ב-`src/ui/styles.css` (`align-self: stretch`).
 - `LibraryPreviewPane` ב-`src/ui/LibraryScreen.tsx`: `DiagramExportActions` ו-`ToolbarIconButton` (עריכה בלוח) בשורה העליונה; בתחתית נשאר רק פירוק כרטיס מרובה.
 - נבדק: typecheck; vitest 211/211; build; גרירה אמיתית בעכבר בדפדפן. פרטים: D-130.
+
+## D-131 — תיקוני ספרייה: כיוון גרירה, ציור שגדל, פעולות למעלה, חיצים (5.12.2026, Claude מקומי)
+- `resizePreview` ב-`LibraryScreen.tsx`: רוחב = רוחב התחלתי + (מיקום עכשיו − מיקום התחלה). גרירה ימינה מגדילה.
+- `.library-preview .diagram-preview.library-preview-drawing` ב-`styles.css`: `aspect-ratio: 4 / 3`, כדי שהציור יגדל עם התצוגה.
+- כל הפעולות בשורה העליונה של `LibraryPreviewPane` (הערה, ייצוא, עריכה בלוח, פירוק כרטיס מרובה). אין עוד שורת פעולות בתחתית.
+- חיצי מעלה/מטה: `useEffect` עם `keydown` על החלון ב-`LibraryScreen`, שמתעלם משדות טקסט ומחלונות פתוחים.
+- נבדק: typecheck; vitest 211/211; build; גרירה אמיתית וחיצים בדפדפן. פרטים: D-131.
+- פתוח: פירוק כרטיס מרובה לא נבדק בדפדפן.

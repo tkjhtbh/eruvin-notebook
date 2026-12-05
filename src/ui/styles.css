@@ -714,7 +714,7 @@ button.part-badge:hover { background: #dde9f2; }
 .library-preview-top .eyebrow { margin: 0; }
 .library-preview h3 { margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .library-preview p { margin: 0; font-size: 0.75rem; color: #556573; overflow-wrap: anywhere; }
-.library-preview .diagram-preview.library-preview-drawing { height: 240px; }
+.library-preview .diagram-preview.library-preview-drawing { height: auto; aspect-ratio: 4 / 3; }
 .library-preview .diagram-view-text { font-size: 0.75rem; }
 .library-preview-actions { display: flex; justify-content: flex-end; }
 .library-drawer .library-master-detail { grid-template-columns: minmax(0, 1fr); }
@@ -723,7 +723,7 @@ button.part-badge:hover { background: #dde9f2; }
 /* D-129: divider between the list and the preview; drag it (or use the arrow keys) to change the preview width. */
 .library-splitter { align-self: stretch; min-height: 240px; cursor: col-resize; touch-action: none; border-radius: 4px; background: linear-gradient(to right, transparent 5px, #d5dee6 5px, #d5dee6 7px, transparent 7px); }
 .library-splitter:hover, .library-splitter:focus-visible { background: linear-gradient(to right, transparent 4px, #9fb5c6 4px, #9fb5c6 8px, transparent 8px); outline: none; }
-.library-preview-tools { display: flex; align-items: center; gap: 8px; }
+.library-preview-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .library-preview-details { display: grid; gap: 8px; }
 .library-preview-details label { display: grid; gap: 4px; color: #556573; font-size: 0.75rem; }
 .library-preview-details input, .library-preview-details textarea { width: 100%; box-sizing: border-box; border: 1px solid #dce3e8; border-radius: var(--radius); background: #fff; color: #263544; padding: 7px 9px; font: inherit; font-size: 0.813rem; }
