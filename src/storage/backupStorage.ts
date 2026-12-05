@@ -18,8 +18,13 @@ const ACTIVE_DRAFT_ID = "active-board";
  * Versions 1 and 2 have no such fields and load unchanged. Older app versions
  * reject version 3 instead of silently dropping the parts lists.
  */
-export const BACKUP_SCHEMA_VERSION = 4;
-const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2, 3, 4]);
+/**
+ * 5 (D-133): the tzurat hapetach cell type, and cells may carry `post`. Older
+ * files load unchanged; older app versions reject version 5 instead of silently
+ * not showing those cells.
+ */
+export const BACKUP_SCHEMA_VERSION = 5;
+const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2, 3, 4, 5]);
 const STORE_NAMES = ["drafts", "geometries", "explanations", "collections", "customTags", "personalNotes", "links"] as const;
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
@@ -85,6 +90,8 @@ function validCell(value: unknown, typeIds: Set<string>): value is CellRecord {
   if (!isObject(value) || !Number.isInteger(value.x) || !Number.isInteger(value.y) || !Array.isArray(value.regions)) return false;
   const countMode = (mode: unknown) => mode === undefined || mode === "count" || mode === "skip";
   if (value.count !== undefined && (!isObject(value.count) || !countMode(value.count.horizontal) || !countMode(value.count.vertical))) return false;
+  const flag = (value: unknown) => value === undefined || typeof value === "boolean";
+  if (value.post !== undefined && (!isObject(value.post) || !flag(value.post.horizontal) || !flag(value.post.vertical))) return false;
   const fractionValue = (fraction: unknown): number | undefined => {
     if (!isObject(fraction) || !Number.isInteger(fraction.n) || !Number.isInteger(fraction.d)
       || (fraction.d as number) <= 0 || (fraction.n as number) < 0 || (fraction.n as number) > (fraction.d as number)) return undefined;

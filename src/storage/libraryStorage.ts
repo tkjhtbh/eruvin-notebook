@@ -2,7 +2,7 @@ import type { FreeStroke } from "../domain/freeStrokes";
 import { canonicalizeGeometry, fingerprintGeometry } from "../domain/geometry";
 import type { CanvasText, CellRecord, DiagramCollection, DiagramExplanation, DiagramGeometry, DiagramLink, DiagramPart, DiagramSourceReference, DiagramTag, OverlayCell, PersonalNote } from "../domain/model";
 import { automaticPartTitle, composeParts, containersOf, isMultiCard, planMerge, resolvePartCollisions, type BoardLayers, type PlacedPart } from "../domain/multiDrawing";
-import { DEFAULT_TAGS, normalizeTagId } from "../domain/tagRegistry";
+import { DEFAULT_TAGS, normalizeTagId, withDrawingTags } from "../domain/tagRegistry";
 import { openNotebookDatabase } from "./draftStorage";
 import { markNotebookChanged } from "./backupReminder";
 
@@ -289,7 +289,7 @@ export async function saveExplanation(
       title: input.title.trim(),
       source: input.source.trim(),
       ...(input.sourceReference ? { sourceReference: input.sourceReference } : {}),
-      tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],
+      tags: withDrawingTags(input.tags, { cells: canonical, overlayCells: extras.overlayCells }),
       content: input.content.trim(),
       visibility: "private",
       createdAt: existing?.createdAt ?? now,
@@ -517,11 +517,11 @@ export async function saveMultiCard(input: ExplanationInput, partInputs: readonl
         : undefined;
       const title = part.title?.trim() || current?.title || automaticPartTitle(input.title, index);
       const card: DiagramExplanation = current && !isMultiCard(current)
-        ? { ...current, geometryId: geometry.id, title, ...(part.content !== undefined ? { content: part.content.trim() } : {}), updatedAt: current.geometryId !== geometry.id || current.title !== title || (part.content !== undefined && part.content.trim() !== current.content) ? now : current.updatedAt }
+        ? { ...current, geometryId: geometry.id, title, tags: withDrawingTags(current.tags, part.layers), ...(part.content !== undefined ? { content: part.content.trim() } : {}), updatedAt: current.geometryId !== geometry.id || current.title !== title || (part.content !== undefined && part.content.trim() !== current.content) ? now : current.updatedAt }
         : {
           id: crypto.randomUUID(), geometryId: geometry.id, title,
           source: input.source.trim(), ...(input.sourceReference ? { sourceReference: input.sourceReference } : {}),
-          tags: [], content: part.content?.trim() ?? "", visibility: "private", createdAt: now, updatedAt: now,
+          tags: withDrawingTags([], part.layers), content: part.content?.trim() ?? "", visibility: "private", createdAt: now, updatedAt: now,
         };
       if (current && current.geometryId !== geometry.id) { oldGeometries.push(current.geometryId); changedPartIds.push(card.id); }
       usedIds.add(card.id);
@@ -537,7 +537,7 @@ export async function saveMultiCard(input: ExplanationInput, partInputs: readonl
       parts: savedParts.map((card, index) => ({ explanationId: card.id, x: partInputs[index]!.origin.x, y: partInputs[index]!.origin.y })),
       title: input.title.trim(),
       source: input.source.trim(),
-      tags: [...new Set(input.tags.map((tag) => tag.trim()).filter(Boolean))],
+      tags: withDrawingTags(input.tags, { cells: partInputs.flatMap((part) => part.layers.cells), overlayCells: partInputs.flatMap((part) => part.layers.overlayCells) }),
       content: input.content.trim(),
       visibility: existing?.visibility ?? "private",
       createdAt: existing?.createdAt ?? now,
@@ -588,7 +588,7 @@ export async function mergeIntoMultiCard(explanationIds: readonly string[], inpu
     const now = new Date().toISOString();
     const container: DiagramExplanation = {
       id: crypto.randomUUID(), geometryId: geometry.id, kind: "multi", parts,
-      title: input.title.trim(), source: input.source?.trim() ?? "", tags: [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter(Boolean))],
+      title: input.title.trim(), source: input.source?.trim() ?? "", tags: withDrawingTags(input.tags ?? [], composeParts(placed)),
       content: input.content?.trim() ?? "", visibility: "private", createdAt: now, updatedAt: now,
     };
     transaction.objectStore(EXPLANATIONS).put(container);

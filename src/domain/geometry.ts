@@ -1,5 +1,6 @@
 import type { CellRecord, Fraction, SubCellRegion } from "./model";
 import type { Point } from "./coordinates";
+import { DOORFRAME } from "./cellTypes";
 
 const MAX_DENOMINATOR = 24;
 const ZERO: Fraction = { n: 0, d: 1 };
@@ -114,6 +115,13 @@ export function normalizeCountOverride(value: CellRecord["count"]): CellRecord["
   return { ...(horizontal ? { horizontal } : {}), ...(vertical ? { vertical } : {}) };
 }
 
+/** A post is kept only on a whole tzurat hapetach cell, and only when set. */
+function normalizePosts(post: CellRecord["post"], regions: SubCellRegion[]): CellRecord["post"] | undefined {
+  if (!post || regions.length !== 1 || regions[0]!.typeId !== DOORFRAME) return undefined;
+  if (!post.horizontal && !post.vertical) return undefined;
+  return { ...(post.horizontal ? { horizontal: true } : {}), ...(post.vertical ? { vertical: true } : {}) };
+}
+
 export interface CanonicalGeometry {
   cells: CellRecord[];
   canonicalJson: string;
@@ -129,7 +137,8 @@ export function canonicalizeGeometry(cells: CellRecord[], geometryVersion = 1): 
     seen.add(key);
     const regions = normalizeCellRegions(cell.regions);
     const count = normalizeCountOverride(cell.count);
-    return regions.length === 0 ? [] : [{ x: cell.x, y: cell.y, regions, ...(count ? { count } : {}) }];
+    const post = normalizePosts(cell.post, regions);
+    return regions.length === 0 ? [] : [{ x: cell.x, y: cell.y, regions, ...(count ? { count } : {}), ...(post ? { post } : {}) }];
   });
 
   if (normalized.length === 0) {
@@ -163,6 +172,7 @@ export function canonicalizeGeometry(cells: CellRecord[], geometryVersion = 1): 
       region.typeId,
     ]),
     ...(cell.count ? [{ h: cell.count.horizontal ?? null, v: cell.count.vertical ?? null }] : []),
+    ...(cell.post ? [{ ph: Boolean(cell.post.horizontal), pv: Boolean(cell.post.vertical) }] : []),
   ]);
   return {
     cells: shifted,
@@ -330,7 +340,9 @@ export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection
     const crossEnd = direction === "horizontal" ? cell.y + region.yEnd.n / region.yEnd.d : cell.x + region.xEnd.n / region.xEnd.d;
     const start = direction === "horizontal" ? cell.x + region.xStart.n / region.xStart.d : cell.y + region.yStart.n / region.yStart.d;
     const end = direction === "horizontal" ? cell.x + region.xEnd.n / region.xEnd.d : cell.y + region.yEnd.n / region.yEnd.d;
-    return { typeId: region.typeId, crossStart, crossEnd, start, end };
+    // A hand-added post starts a new tzurat hapetach at this cell (D-133).
+    const splits = region.typeId === DOORFRAME && Boolean(cell.post?.[direction]);
+    return { typeId: region.typeId, crossStart, crossEnd, start, end, splits };
   })).sort((left, right) => left.crossStart - right.crossStart || left.crossEnd - right.crossEnd || left.start - right.start || left.typeId.localeCompare(right.typeId));
   const runs: CellRun[] = [];
   let active: { typeId: string; crossStart: number; crossEnd: number; start: number; end: number } | undefined;
@@ -342,9 +354,10 @@ export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection
 
   for (const segment of segments) {
     const sameBand = active && Math.abs(active.crossStart - segment.crossStart) < epsilon && Math.abs(active.crossEnd - segment.crossEnd) < epsilon;
-    if (active && sameBand && active.typeId === segment.typeId && segment.start <= active.end + epsilon && segment.end > active.end) {
+    const joins = active && sameBand && !segment.splits && active.typeId === segment.typeId && segment.start <= active.end + epsilon;
+    if (active && joins && segment.end > active.end) {
       active.end = segment.end;
-    } else if (active && sameBand && active.typeId === segment.typeId && segment.start <= active.end + epsilon) {
+    } else if (joins) {
       continue;
     } else {
       finish();

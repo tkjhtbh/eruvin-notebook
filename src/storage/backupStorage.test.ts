@@ -79,11 +79,11 @@ describe("notebook backup validation", () => {
   it("still loads schema 1 and 2 files (no multi-drawing fields) and rejects unknown newer files", () => {
     for (const schemaVersion of [1, 2]) {
       const parsed = validateNotebookBackup({ ...validBackup(), schemaVersion });
-      expect(parsed.schemaVersion).toBe(4);
+      expect(parsed.schemaVersion).toBe(5);
       expect(parsed.explanations.every((item) => item.kind === undefined && item.parts === undefined)).toBe(true);
       expect(parsed.links).toHaveLength(1);
     }
-    expect(() => validateNotebookBackup({ ...validBackup(), schemaVersion: 5 })).toThrow("גרסתו אינה נתמכת");
+    expect(() => validateNotebookBackup({ ...validBackup(), schemaVersion: 6 })).toThrow("גרסתו אינה נתמכת");
   });
 
   it("accepts a multi-drawing card and rejects parts on an ordinary card", () => {

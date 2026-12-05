@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
-import { CELL_TYPES, nextQuickType, type CellValue } from "../domain/cellTypes";
+import { CELL_TYPES, DOORFRAME, nextQuickType, type CellValue } from "../domain/cellTypes";
+import { doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS, postTargetAt, togglePost, type PostTarget } from "../domain/tzuratHapetach";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
 import { computeRuns, cornerCellKeys, excludedCellKeys, isFullRegion, openCornerCellKeys, rectanglePerimeter } from "../domain/geometry";
 import { fullCell, type CanvasText, type CellRecord, type CountMode, type OverlayCell } from "../domain/model";
@@ -46,7 +47,7 @@ import { isOtzariaHost, loadOtzariaBackup, saveOtzariaBackup } from "../otzaria/
 
 const LazyTextDiagramPanel = lazy(() => import("../features/text-diagram-experiment/TextDiagramPanel").then((module) => ({ default: module.TextDiagramPanel })));
 
-type Tool = "quick" | "erase" | "courtyard" | "diagonal" | "text" | "paste" | "select" | "free";
+type Tool = "quick" | "erase" | "doorframe" | "courtyard" | "diagonal" | "text" | "paste" | "select" | "free";
 type Drag =
   | { kind: "stroke"; stroke: FreeStroke }
   | { kind: "strokeMove"; id: string; startWorld: { x: number; y: number }; dx: number; dy: number }
@@ -93,9 +94,14 @@ function formatRunLength(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
-/** Status-bar numbers in the requested form "34 – 20\14": total, then built (dark blue) and open (grey). */
-function SummaryNumbers({ value }: { value: { total: number; built: number; open: number } }) {
-  return <span className="summary-numbers"><b>{formatRunLength(value.total)}</b> – <span className="summary-pair"><i className="summary-built" title="עומד">{formatRunLength(value.built)}</i>\<i className="summary-open" title="פרוץ">{formatRunLength(value.open)}</i></span></span>;
+/** The quick switch and the other wall tools never change a tzurat hapetach; only its own tool and erasing do (D-133). */
+function keepsDoorframe(current: CellValue, target: CellValue): boolean {
+  return current === DOORFRAME && target !== null && target !== DOORFRAME;
+}
+
+/** Status-bar numbers in the requested form "34 – 20\14": total, then built (dark blue), open (grey) and, when there is any, tzurat hapetach (D-133). */
+function SummaryNumbers({ value }: { value: { total: number; built: number; open: number; doorframe?: number } }) {
+  return <span className="summary-numbers"><b>{formatRunLength(value.total)}</b> – <span className="summary-pair"><i className="summary-built" title="עומד">{formatRunLength(value.built)}</i>\<i className="summary-open" title="פרוץ">{formatRunLength(value.open)}</i>{value.doorframe ? <>\<i className="summary-doorframe" title="צורת הפתח">{formatRunLength(value.doorframe)}</i></> : null}</span></span>;
 }
 
 /** Cells of a diagonal dragged from grid cell `start` towards grid cell `end`; Shift keeps it at exactly 45° (D-126). */
@@ -809,7 +815,7 @@ export function App() {
       context.closePath();
       context.fillStyle = color;
       context.fill();
-      if (!dark && (joint.cellKey ? openCornerKeys.has(joint.cellKey) : true)) {
+      if (!dark && (joint.cellKey ? openCornerKeys.has(joint.cellKey) : !joint.arms.every((arm) => arm.typeId === DOORFRAME))) {
         const cx = joint.vertex.x * cellSize + offset.x; const cy = joint.vertex.y * cellSize + offset.y; const inset = cellSize * 0.25;
         context.beginPath();
         context.moveTo(cx - inset, cy - inset); context.lineTo(cx + inset, cy + inset);
@@ -817,6 +823,22 @@ export function App() {
         context.strokeStyle = "rgba(65, 76, 82, .78)"; context.lineWidth = Math.max(1.1, cellSize * 0.045); context.lineCap = "round";
         context.stroke();
       }
+    }
+
+    // Tzurat hapetach (D-133): the beam along each run and its posts, above the cells.
+    const frames = doorframeShapes(cellList, diagonalAnalysis);
+    context.strokeStyle = "#1f2a35"; context.fillStyle = "#1f2a35";
+    context.lineWidth = Math.max(1.5, cellSize * FRAME_LINE_WIDTH); context.lineCap = "butt";
+    for (const line of frames.lines) {
+      context.beginPath();
+      context.moveTo(line.x1 * cellSize + offset.x, line.y1 * cellSize + offset.y);
+      context.lineTo(line.x2 * cellSize + offset.x, line.y2 * cellSize + offset.y);
+      context.stroke();
+    }
+    for (const post of frames.posts) {
+      context.beginPath();
+      context.arc(post.x * cellSize + offset.x, post.y * cellSize + offset.y, Math.max(2.5, cellSize * FRAME_POST_RADIUS), 0, Math.PI * 2);
+      context.fill();
     }
 
     for (const annotation of draftContext.annotations ?? []) {
@@ -1056,7 +1078,20 @@ export function App() {
     const screen = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
     const cell = screenToWorld(screen, camera);
     const point = { x: (screen.x - offset.x) / cellSize, y: (screen.y - offset.y) / cellSize };
-    setCellContextMenu({ cell, point, left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 270) });
+    setCellContextMenu({ cell, point, left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 330) });
+  };
+
+  /** Adds or removes a hand-placed post of a tzurat hapetach, as an undoable step (D-133). */
+  const switchPost = (target: PostTarget) => {
+    const key = cellKey(target);
+    const before = cellsRef.current.get(key);
+    if (!before) return;
+    const after = togglePost(before, target.direction);
+    const next = new Map(cellsRef.current);
+    next.set(key, after);
+    updateCells(next);
+    commitAction(target.present ? "הסרת עמוד" : "הוספת עמוד", [{ key, before, after }]);
+    setStatus(target.present ? "העמוד הוסר." : "נוסף עמוד.");
   };
 
   const applySubdivision = (parts: number, builtParts: number, axis: SplitAxis, position: BuiltPosition) => {
@@ -1078,7 +1113,7 @@ export function App() {
     const key = cellKey(point);
     const currentRecord = cellsRef.current.get(key);
     const current = typeAtCell(currentRecord);
-    if (value === null ? !currentRecord : current === value) return;
+    if (value === null ? !currentRecord : current === value || keepsDoorframe(current, value)) return;
     const next = new Map(cellsRef.current);
     const nextRecord = value === null ? undefined : fullCell(point.x, point.y, value);
     if (nextRecord) next.set(key, nextRecord);
@@ -1102,7 +1137,7 @@ export function App() {
       const key = cellKey({ x, y });
       const currentRecord = next.get(key);
       const current = typeAtCell(currentRecord);
-      if (target === null ? Boolean(currentRecord) : current !== target) {
+      if (target === null ? Boolean(currentRecord) : current !== target && !keepsDoorframe(current, target)) {
         const nextRecord = target === null ? undefined : fullCell(x, y, target);
         if (nextRecord) next.set(key, nextRecord);
         else next.delete(key);
@@ -1273,14 +1308,26 @@ export function App() {
       event.preventDefault();
       return;
     }
-    if ((tool === "quick" || erasing) && !cellsRef.current.has(cellKey(cell))) {
+    if ((tool === "quick" || tool === "doorframe" || erasing) && !cellsRef.current.has(cellKey(cell))) {
       // A diagonal switches built ↔ open (or is erased) one cell at a time, like a grid cell, so each side can be set separately.
       const hitCell = overlayCellAtPoint(diagonalAnalysis.visible, worldPoint);
+      if (hitCell && tool === "doorframe" && !erasing) {
+        // The tzurat hapetach tool marks the whole diagonal (D-133).
+        const strokeKey = hitCell.strokeId ?? hitCell.id;
+        setDiagonalType(new Set((draftContext.overlayCells ?? []).filter((item) => (item.strokeId ?? item.id) === strokeKey).map((item) => item.id)), DOORFRAME, "אלכסון צורת הפתח");
+        event.preventDefault();
+        return;
+      }
       if (hitCell?.cap && !erasing && Math.floor(hitCell.x) === cell.x && Math.floor(hitCell.y) === cell.y) {
         // The free end of a diagonal: dragging from it draws a wall that starts at that corner; a plain click
         // switches the end cell built ↔ open like any other diagonal cell (decided on release, D-126).
         dragRef.current = { kind: "paint", target: "built", lastCell: cell, startCell: cell, startPoint: point, lastPoint: point, changes: new Map(), capToggle: hitCell.id };
         event.currentTarget.setPointerCapture(event.pointerId);
+        event.preventDefault();
+        return;
+      }
+      if (hitCell && !erasing && hitCell.typeId === DOORFRAME) {
+        setStatus("זו צורת הפתח. ההחלפה המהירה אינה משנה אותה.");
         event.preventDefault();
         return;
       }
@@ -1299,7 +1346,7 @@ export function App() {
     const isInsideSelectedArea = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
     if (selectedArea && !isInsideSelectedArea) setSelectedArea(undefined);
     const current = typeAtCell(cellsRef.current.get(cellKey(cell)));
-    const target: CellValue = erasing ? null : nextQuickType(current);
+    const target: CellValue = erasing ? null : tool === "doorframe" ? DOORFRAME : nextQuickType(current);
     const changes = new Map<string, CellChange>();
     dragRef.current = { kind: "paint", target, lastCell: cell, startCell: cell, startPoint: point, lastPoint: point, changes };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -1507,7 +1554,7 @@ export function App() {
         for (const point of perimeter) {
           const key = cellKey(point);
           const before = next.get(key);
-          if (typeAtCell(before) === "built") continue;
+          if (typeAtCell(before) === "built" || typeAtCell(before) === DOORFRAME) continue;
           const after = fullCell(point.x, point.y, "built");
           next.set(key, after);
           changes.push({ key, before, after });
@@ -1550,6 +1597,9 @@ export function App() {
         commitAction("הזזת כיתוב", [], { before: drag.layersBefore, after });
         setStatus("הכיתוב הוזז");
       }
+    }
+    else if (drag?.kind === "paint" && drag.capToggle && (draftContext.overlayCells ?? []).find((item) => item.id === drag.capToggle)?.typeId === DOORFRAME) {
+      setStatus("זו צורת הפתח. ההחלפה המהירה אינה משנה אותה.");
     }
     else if (drag?.kind === "paint" && drag.capToggle) {
       const id = drag.capToggle;
@@ -2010,7 +2060,7 @@ export function App() {
     const after = { ...before, overlayCells: before.overlayCells.map((item) => ids.has(item.id) ? { ...item, typeId } : item) };
     setDraftContext((current) => ({ ...current, ...after }));
     commitAction(label, [], { before, after });
-    setStatus(typeId === "open" ? "האלכסון סומן כפרוץ." : "האלכסון סומן כעומד.");
+    setStatus(typeId === DOORFRAME ? "האלכסון סומן כצורת הפתח." : typeId === "open" ? "האלכסון סומן כפרוץ." : "האלכסון סומן כעומד.");
   };
   const activePart = (() => {
     const hovered = hoveredPartId ? [...partByCell.values()].find((info) => info.explanationId === hoveredPartId) : undefined;
@@ -2063,6 +2113,7 @@ export function App() {
               <div className="ribbon-group draw-tools-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="quick" label="ציור והחלפה מהירה (עומד / פרוץ)" aria-pressed={tool === "quick"} className={tool === "quick" ? "selected" : ""} onClick={() => setTool("quick")} />
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
+                <ToolbarIconButton icon="doorframe" label="צורת הפתח — לחיצה או גרירה מציירות" aria-pressed={tool === "doorframe"} className={tool === "doorframe" ? "selected" : ""} onClick={() => setTool("doorframe")} />
                 <ToolbarIconButton icon="courtyard" label="חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
                 <ToolbarIconButton icon="diagonal" label="קו אלכסוני — מתחיל מנקודת רשת, בזוויות של 45°" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
                 <ToolbarIconButton icon="split" label="חלוקת משבצת — אחרי הלחיצה לחצו על משבצת בציור" aria-pressed={subdividePicking} className={subdividePicking ? "selected" : ""} onClick={() => { setSubdividePicking((on) => !on); setStatus("חלוקת משבצת: לחצו על משבצת בציור."); }} />
@@ -2217,10 +2268,15 @@ export function App() {
             const strokePieces = new Set((draftContext.overlayCells ?? []).filter((item) => (item.strokeId ?? item.id) === strokeKey).map((item) => item.id));
             const otherType = contextPiece.typeId === "open" ? "built" : "open";
             return <><hr />
-              <button type="button" role="menuitem" onClick={() => { setDiagonalType(new Set([contextPiece.id]), otherType, "החלפת סוג אלכסון"); setCellContextMenu(undefined); }}>{otherType === "open" ? "משבצת זו פרוצה" : "משבצת זו עומדת"}</button>
+              {contextPiece.typeId !== DOORFRAME && <button type="button" role="menuitem" onClick={() => { setDiagonalType(new Set([contextPiece.id]), otherType, "החלפת סוג אלכסון"); setCellContextMenu(undefined); }}>{otherType === "open" ? "משבצת זו פרוצה" : "משבצת זו עומדת"}</button>}
+              <button type="button" role="menuitem" onClick={() => { setDiagonalType(strokePieces, DOORFRAME, "אלכסון צורת הפתח"); setCellContextMenu(undefined); }}>כל האלכסון צורת הפתח</button>
               <button type="button" role="menuitem" onClick={() => { setDiagonalType(strokePieces, "built", "אלכסון עומד"); setCellContextMenu(undefined); }}>כל האלכסון עומד</button>
               <button type="button" role="menuitem" onClick={() => { setDiagonalType(strokePieces, "open", "אלכסון פרוץ"); setCellContextMenu(undefined); }}>כל האלכסון פרוץ</button>
             </>;
+          })()}
+          {(() => {
+            const target = postTargetAt(cells, cellContextMenu.cell, cellContextMenu.point);
+            return target && <><hr /><button type="button" role="menuitem" onClick={() => { switchPost(target); setCellContextMenu(undefined); }}>{target.present ? "הסר את העמוד כאן" : "הוסף עמוד כאן"}</button></>;
           })()}
           {contextHasDrawing && <hr />}
           {cells.has(cellKey(cellContextMenu.cell)) && <button type="button" role="menuitem" onClick={() => { const cell = cellContextMenu.cell; setTool("select"); selectContextDrawing(); setCountEditMode(true); setCountEditor({ cell, left: Math.min(cellContextMenu.left - (viewportRef.current?.getBoundingClientRect().left ?? 0) + 12, canvasSize.width - 290), top: Math.min(cellContextMenu.top - (viewportRef.current?.getBoundingClientRect().top ?? 0) + 12, canvasSize.height - 190) }); setCellContextMenu(undefined); }}>ספירה ידנית למשבצת…</button>}

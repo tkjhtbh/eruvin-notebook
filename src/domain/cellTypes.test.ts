@@ -3,7 +3,7 @@ import { CELL_TYPES, nextQuickType } from "./cellTypes";
 
 describe("cell type registry and quick tool", () => {
   it("defines built and open as separate types", () => {
-    expect(CELL_TYPES.map(({ id }) => id)).toEqual(["built", "open"]);
+    expect(CELL_TYPES.map(({ id }) => id)).toEqual(["built", "open", "doorframe"]);
   });
 
   it("cycles empty to built, built to open, and open to built", () => {

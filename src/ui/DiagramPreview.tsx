@@ -1,5 +1,6 @@
 import { memo } from "react";
-import { CELL_TYPES } from "../domain/cellTypes";
+import { CELL_TYPES, hasOpenBackground } from "../domain/cellTypes";
+import { doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS } from "../domain/tzuratHapetach";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys } from "../domain/geometry";
 import type { DiagramGeometry } from "../domain/model";
 import { visibleRunLabels } from "./runLabels";
@@ -45,6 +46,7 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
     })),
     ...diagonals.sides.map((side) => ({ x: (side.start.x + side.end.x) / 2, y: (side.start.y + side.end.y) / 2, text: String(side.length) })),
   ] : [];
+  const frames = doorframeShapes(geometry.cells, diagonals);
   const polygonPoints = (points: Array<{ x: number; y: number }>) => points.map((point) => `${point.x},${point.y}`).join(" ");
   return (
     <svg className={`diagram-preview ${className}`} viewBox={`${minX - 0.18} ${minY - 0.18} ${width + 0.36} ${height + 0.36}`} role="img" aria-label={`תצוגה מקדימה של תרשים בן ${geometry.cells.length} משבצות`} preserveAspectRatio="xMidYMid meet">
@@ -52,7 +54,7 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
       {diagonals.visible.map((item) => {
         const color = CELL_TYPES.find((type) => type.id === item.typeId)?.color ?? "#536579";
         const points = polygonPoints(pieceCorners(item));
-        return <g key={item.id}><polygon points={points} fill={color} stroke="#344858" strokeWidth={Math.min(width, height) * 0.012} />{item.typeId === "open" && <polygon points={points} fill={`url(#${patternId})`} />}</g>;
+        return <g key={item.id}><polygon points={points} fill={color} stroke="#344858" strokeWidth={Math.min(width, height) * 0.012} />{hasOpenBackground(item.typeId) && <polygon points={points} fill={`url(#${patternId})`} />}</g>;
       })}
       {geometry.cells.filter((cell) => !diagonals.gridJointKeys.has(`${cell.x},${cell.y}`)).flatMap((cell) => cell.regions.map((region, index) => {
         const x = cell.x + fraction(region.xStart);
@@ -63,9 +65,9 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
         const color = isCorner ? "#25292d" : CELL_TYPES.find((type) => type.id === region.typeId)?.color ?? "#aeb8c0";
         return <g key={`${cell.x},${cell.y}:${index}`}>
           <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={color} stroke="#435363" strokeWidth="0.025" />
-          {region.typeId === "open" && !isCorner && <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={`url(#${patternId})`} />}
+          {hasOpenBackground(region.typeId) && !isCorner && <rect x={x} y={y} width={regionWidth} height={regionHeight} fill={`url(#${patternId})`} />}
           {region.typeId === "open" && openCorners.has(`${cell.x},${cell.y}`) && <path d={`M ${x + regionWidth * 0.25} ${y + regionHeight * 0.25} L ${x + regionWidth * 0.75} ${y + regionHeight * 0.75} M ${x + regionWidth * 0.75} ${y + regionHeight * 0.25} L ${x + regionWidth * 0.25} ${y + regionHeight * 0.75}`} fill="none" stroke="#46545b" strokeOpacity=".82" strokeWidth={Math.min(width, height) * 0.035} strokeLinecap="round" />}
-          {isFullRegion(region) && <title>{region.typeId === "open" ? "פרוץ" : "בנוי"}</title>}
+          {isFullRegion(region) && <title>{CELL_TYPES.find((type) => type.id === region.typeId)?.label}</title>}
         </g>;
       }))}
       {jointShapes.map(({ joint, points }, index) => {
@@ -73,6 +75,8 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
         const typeId = joint.cellKey ? geometry.cells.find((cell) => `${cell.x},${cell.y}` === joint.cellKey)?.regions[0]?.typeId : "open";
         return <polygon key={`joint-${index}`} points={polygonPoints(points)} fill={dark ? "#25292d" : CELL_TYPES.find((type) => type.id === typeId)?.color ?? "#aeb8c0"} />;
       })}
+      {frames.lines.map((line, index) => <line key={`frame-${index}`} {...line} stroke="#1f2a35" strokeWidth={FRAME_LINE_WIDTH} />)}
+      {frames.posts.map((post, index) => <circle key={`post-${index}`} cx={post.x} cy={post.y} r={FRAME_POST_RADIUS} fill="#1f2a35" />)}
       {(geometry.annotations ?? []).map((item) => <text key={item.id} x={item.x} y={item.y} fill={item.color} fontSize={item.fontSize / 32} fontWeight={item.bold ? 700 : 400} fontStyle={item.italic ? "italic" : "normal"} textDecoration={item.underline ? "underline" : "none"}>{item.text}</text>)}
       {(geometry.strokes ?? []).map((stroke) => {
         const common = { fill: "none", stroke: stroke.color, strokeWidth: stroke.width / 32, strokeOpacity: stroke.kind === "marker" ? 0.4 : 1, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };

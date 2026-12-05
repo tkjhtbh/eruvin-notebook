@@ -31,6 +31,16 @@ export interface CellRecord {
    * direction. Added in backup schema 2; older data simply has no field.
    */
   count?: CellCountOverride;
+  /**
+   * Tzurat hapetach only (D-133, backup schema 5): a post added by hand on this
+   * cell's left (horizontal) or top (vertical) boundary, splitting the run there.
+   */
+  post?: CellPosts;
+}
+
+export interface CellPosts {
+  horizontal?: boolean;
+  vertical?: boolean;
 }
 
 export function hasCountOverride(cell: CellRecord): boolean {

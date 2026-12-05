@@ -1,9 +1,11 @@
+import { DOORFRAME } from "./cellTypes";
 import { computeRuns, findDrawingComponent, isFullRegion, type CellRun } from "./geometry";
 import type { CellRecord, OverlayCell } from "./model";
 import { analyzeDiagonals, diagonalDrawingGroups, diagonalTotals } from "./diagonals";
 import { findRectangleOutlines } from "./rectangleOutlines";
 
-export interface LengthSummary { total: number; built: number; open: number }
+/** `doorframe` is present only when there is some tzurat hapetach (D-133). */
+export interface LengthSummary { total: number; built: number; open: number; doorframe?: number }
 export interface SideSummary extends LengthSummary { name: string }
 export interface DrawingSummary {
   /** Number of separate drawings in the selection. */
@@ -28,12 +30,14 @@ export function perimeterCells(cells: readonly CellRecord[]): CellRecord[] {
   return cells.filter((cell) => !(occupied.has(key(cell.x - 1, cell.y)) && occupied.has(key(cell.x + 1, cell.y)) && occupied.has(key(cell.x, cell.y - 1)) && occupied.has(key(cell.x, cell.y + 1))));
 }
 
+const withDoorframe = (value: LengthSummary, doorframe: number): LengthSummary => doorframe ? { ...value, doorframe } : value;
+
 function measure(runs: CellRun[]): LengthSummary {
-  return {
+  return withDoorframe({
     total: runs.reduce((sum, run) => sum + run.length, 0),
     built: runs.filter((run) => run.typeId === "built").reduce((sum, run) => sum + run.length, 0),
     open: runs.filter((run) => run.typeId === "open").reduce((sum, run) => sum + run.length, 0),
-  };
+  }, runs.filter((run) => run.typeId === DOORFRAME).reduce((sum, run) => sum + run.length, 0));
 }
 
 /** Counts every cell once even though it lies on both a horizontal and a vertical run (D-089). */
@@ -50,11 +54,12 @@ function uniqueLength(horizontal: CellRun[], vertical: CellRun[]): LengthSummary
       }
     }
   }
-  return [...unique.values()].reduce((sum, item) => ({
+  const doorframe = [...unique.values()].reduce((sum, item) => sum + (item.typeId === DOORFRAME ? item.length : 0), 0);
+  return withDoorframe([...unique.values()].reduce((sum, item) => ({
     total: sum.total + item.length,
     built: sum.built + (item.typeId === "built" ? item.length : 0),
     open: sum.open + (item.typeId === "open" ? item.length : 0),
-  }), { total: 0, built: 0, open: 0 });
+  }), { total: 0, built: 0, open: 0 }), doorframe);
 }
 
 /**
@@ -89,6 +94,7 @@ export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays:
     const outline = perimeterCells(drawing);
     const part = uniqueLength(computeRuns(outline, "horizontal"), computeRuns(outline, "vertical"));
     total.total += part.total; total.built += part.built; total.open += part.open;
+    if (part.doorframe) total.doorframe = (total.doorframe ?? 0) + part.doorframe;
   }
   const drawings = selectedGroups.size;
   if (drawings !== 1) return { drawings, total, isRectangle: false };

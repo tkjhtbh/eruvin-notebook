@@ -56,6 +56,7 @@ describe("manual count override (D-091)", () => {
     expect(() => validateNotebookBackup(backup(2, withCount(lShape(), 0, 0, { vertical: "maybe" as never })))).toThrow();
     expect(validateNotebookBackup(backup(3, lShape())).drafts?.[0]?.cells).toHaveLength(8);
     expect(validateNotebookBackup(backup(4, lShape())).drafts?.[0]?.cells).toHaveLength(8);
-    expect(() => validateNotebookBackup(backup(5, lShape()))).toThrow();
+    expect(validateNotebookBackup(backup(5, lShape())).drafts?.[0]?.cells).toHaveLength(8);
+    expect(() => validateNotebookBackup(backup(6, lShape()))).toThrow();
   });
 });

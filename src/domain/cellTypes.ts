@@ -8,13 +8,22 @@ export interface CellTypeDefinition {
   pattern: "solid" | "dots";
 }
 
+/** Tzurat hapetach (D-133): its own tool, never part of the quick switch. */
+export const DOORFRAME = "doorframe";
+
 export const CELL_TYPES: readonly CellTypeDefinition[] = [
   { id: "built", label: "עומד", color: "#536579", order: 1, pattern: "solid" },
   { id: "open", label: "פרוץ", color: "#e5e7e7", order: 2, pattern: "dots" },
+  { id: DOORFRAME, label: "צורת הפתח", color: "#e5e7e7", order: 3, pattern: "dots" },
 ];
 
 export const EMPTY: null = null;
 export type CellValue = CellTypeId | typeof EMPTY;
+
+/** Types drawn on the dotted open background. */
+export function hasOpenBackground(typeId: CellTypeId | undefined): boolean {
+  return typeId === "open" || typeId === DOORFRAME;
+}
 
 export function nextQuickType(current: CellValue): CellTypeId {
   return current === "built" ? "open" : "built";
