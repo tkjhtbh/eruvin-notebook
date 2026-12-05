@@ -1823,7 +1823,12 @@ export function App() {
     setCardContextVersion((value) => value + 1);
   };
 
-  const autoSaveNamedDrawing = useCallback(async (): Promise<boolean> => {
+  /**
+   * Saves the named board to its library card. When that card was deleted, the
+   * automatic save does not bring it back; `leaving` the board then keeps the
+   * drawing in the recent drafts instead, so nothing blocks and nothing is lost (D-134).
+   */
+  const autoSaveNamedDrawing = useCallback(async (leaving = false): Promise<false | "library" | "draft"> => {
     const title = draftContext.title?.trim() ?? "";
     const cellsSnapshot = [...cellsRef.current.values()];
     const overlays = draftContext.overlayCells ?? [];
@@ -1831,12 +1836,21 @@ export function App() {
     if (!title || (cellsSnapshot.length === 0 && overlays.length === 0 && annotations.length === 0)) return false;
     const strokes = draftContext.strokes ?? [];
     const signature = JSON.stringify([title, draftContext.explanation ?? "", cellsSnapshot, overlays, annotations, strokes]);
-    if (signature === autoSaveSignatureRef.current) return true;
+    if (signature === autoSaveSignatureRef.current) return "library";
     if (autoSaveInFlightRef.current) return false;
     autoSaveInFlightRef.current = true;
     try {
       const library = await loadLibrary();
       const existing = draftContext.explanationId ? library.explanations.find((item) => item.id === draftContext.explanationId) : undefined;
+      if (draftContext.explanationId && !existing) {
+        if (!leaving) {
+          setStatus("הכרטיס של הציור נמחק מהספריה. לחצו „שמור בספריה” כדי לשמור אותו ככרטיס חדש.");
+          return false;
+        }
+        const { explanationId: _deleted, baseGeometryId: _base, ...context } = draftContext;
+        await saveDraftSnapshot(cellsSnapshot, context);
+        return "draft";
+      }
       const note = existing ? library.notes.find((item) => item.explanationId === existing.id)?.content ?? "" : "";
       const input: ExplanationInput = {
         title,
@@ -1857,7 +1871,7 @@ export function App() {
       setDraftContext((current) => ({ ...current, explanationId: saved.explanation.id, baseGeometryId: saved.geometry.id }));
       setStatus(matchedExistingGeometry ? "הציור נשמר לצד הסבר קיים לאותה צורה" : savedMessage(saved, "הציור נשמר בספריה"));
       setCardContextVersion((value) => value + 1);
-      return true;
+      return "library";
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "השמירה האוטומטית בספריה נכשלה.");
       return false;
@@ -1893,7 +1907,7 @@ export function App() {
 
   /** Opens a card from the library by id; with `saveFirst` the board is saved first, so nothing is lost. */
   const openCardById = async (id: string, saveFirst: boolean, skipConfirm = saveFirst) => {
-    if (saveFirst && draftContext.title?.trim() && !(await autoSaveNamedDrawing())) return;
+    if (saveFirst && draftContext.title?.trim() && !(await autoSaveNamedDrawing(true))) return;
     try {
       const library = await loadLibrary();
       const card = library.explanations.find((item) => item.id === id);
@@ -1983,8 +1997,9 @@ export function App() {
     const namedWithGeometry = Boolean(draftContext.title?.trim() && (cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length));
     let savedAsDraft = false;
     if (namedWithGeometry) {
-      const saved = await autoSaveNamedDrawing();
+      const saved = await autoSaveNamedDrawing(true);
       if (!saved) return;
+      savedAsDraft = saved === "draft";
     } else if (hadPrevious) {
       try {
         await saveDraftSnapshot([...cellsRef.current.values()], draftContext);

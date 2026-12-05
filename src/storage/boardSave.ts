@@ -84,7 +84,8 @@ export async function saveBoard(options: {
   const mode = effectiveSaveMode(options.mode, drawings.length, current);
   if (mode === "single") {
     if (isMultiCard(current)) await makeOrdinaryCard(current!.id);
-    const result = await saveExplanation(options.layers.cells, options.input, options.explanationId, options.baseGeometryId, options.duplicateAction, { overlayCells: options.layers.overlayCells, annotations: options.layers.annotations, strokes: options.layers.strokes });
+    // A board may still point at a card that was deleted from the library: it is then saved as a new card (D-134).
+    const result = await saveExplanation(options.layers.cells, options.input, current?.id, options.baseGeometryId, options.duplicateAction, { overlayCells: options.layers.overlayCells, annotations: options.layers.annotations, strokes: options.layers.strokes });
     if (result.kind === "duplicate") return result;
     return { kind: "saved", explanation: result.explanation, geometry: result.geometry, mode, partCount: 0, movedInContainers: result.movedInContainers ?? [] };
   }

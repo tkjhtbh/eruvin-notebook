@@ -22,6 +22,18 @@ beforeEach(() => {
   (window as unknown as { indexedDB: IDBFactory }).indexedDB = globalThis.indexedDB;
 });
 
+describe("a board whose card was deleted (D-134)", () => {
+  it("saves as a new card instead of failing", async () => {
+    const first = await saveBoard({ layers: { cells: row(0, 0, 3), overlayCells: [], annotations: [] }, input: input("נמחק"), mode: "single" });
+    if (first.kind !== "saved") throw new Error("לא נשמר");
+    await deleteExplanation(first.explanation.id);
+    const again = await saveBoard({ layers: { cells: row(0, 0, 4), overlayCells: [], annotations: [] }, input: input("מחדש"), explanationId: first.explanation.id, baseGeometryId: first.geometry.id, mode: "single" });
+    if (again.kind !== "saved") throw new Error("לא נשמר");
+    expect(again.explanation.id).not.toBe(first.explanation.id);
+    expect((await loadLibrary()).explanations.map((item) => item.title)).toEqual(["מחדש"]);
+  });
+});
+
 describe("database version", () => {
   it("opens as version 7 and upgrades a version 6 database without losing cards", async () => {
     const old = await new Promise<IDBDatabase>((resolve, reject) => {
