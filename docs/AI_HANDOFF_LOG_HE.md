@@ -343,3 +343,8 @@
 - חלון „פרטי הציור” נשאר רק לחלון האוסף.
 - נבדק: typecheck; vitest 211/211; build; בדפדפן ברוחב 1280 — ראה D-129.
 - פתוח: כרטיס מרובה ציורים בתצוגה לא נבדק בדפדפן.
+
+## D-130 — תיקון מפריד הרוחב בספרייה; ייצוא ועריכה למעלה (5.12.2026, Claude מקומי)
+- הבעיה: המפריד `library-splitter` נשאר בגובה אפס (`align-items: start`), ולכן לא נראה ולא נגרר. תוקן ב-`src/ui/styles.css` (`align-self: stretch`).
+- `LibraryPreviewPane` ב-`src/ui/LibraryScreen.tsx`: `DiagramExportActions` ו-`ToolbarIconButton` (עריכה בלוח) בשורה העליונה; בתחתית נשאר רק פירוק כרטיס מרובה.
+- נבדק: typecheck; vitest 211/211; build; גרירה אמיתית בעכבר בדפדפן. פרטים: D-130.

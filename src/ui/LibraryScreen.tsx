@@ -330,7 +330,7 @@ function LibraryPreviewPane({ geometry, explanation, allExplanations, personalNo
   }) : undefined;
 
   return <aside className="library-preview" aria-label="תצוגה מקדימה של הציור הנבחר">
-    <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><div className="library-preview-tools"><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: geometry.id, targetLabel: allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /><button type="button" className="secondary-button" onClick={() => { void save().then(() => onEdit(geometry, explanation)).catch(() => undefined); }}>ערוך בלוח</button></div></div>
+    <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><div className="library-preview-tools"><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: geometry.id, targetLabel: allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /><DiagramExportActions parts={exportParts} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void save().then(() => onEdit(geometry, explanation)).catch(() => undefined); }} /></div></div>
     <DiagramPreview geometry={geometry} className="library-preview-drawing" showNumbers />
     <CardBadges explanation={explanation} explanations={explanations} onView={onSelectCard} />
     {multi && <section className="multi-parts" aria-label="הציורים בכרטיס"><h3>הציורים בכרטיס ({parts.length})</h3><ol>{parts.map((part) => {
@@ -346,7 +346,7 @@ function LibraryPreviewPane({ geometry, explanation, allExplanations, personalNo
       <label>הערה אישית — פרטית<textarea rows={3} value={form.personalNote} onChange={(event) => setForm((current) => ({ ...current, personalNote: event.target.value }))} /></label>
       <p className="library-status" role="status" aria-live="polite">{status}</p>
     </div>
-    <div className="library-preview-actions">{multi && <button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}<DiagramExportActions parts={exportParts} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /></div>
+    {multi && <div className="library-preview-actions"><button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button></div>}
   </aside>;
 }
 
