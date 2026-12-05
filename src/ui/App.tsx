@@ -94,11 +94,6 @@ function formatRunLength(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
-/** The quick switch and the other wall tools never change a tzurat hapetach; only its own tool and erasing do (D-133). */
-function keepsDoorframe(current: CellValue, target: CellValue): boolean {
-  return current === DOORFRAME && target !== null && target !== DOORFRAME;
-}
-
 /** Status-bar numbers in the requested form "34 – 20\14": total, then built (dark blue), open (grey) and, when there is any, tzurat hapetach (D-133). */
 function SummaryNumbers({ value }: { value: { total: number; built: number; open: number; doorframe?: number } }) {
   return <span className="summary-numbers"><b>{formatRunLength(value.total)}</b> – <span className="summary-pair"><i className="summary-built" title="עומד">{formatRunLength(value.built)}</i>\<i className="summary-open" title="פרוץ">{formatRunLength(value.open)}</i>{value.doorframe ? <>\<i className="summary-doorframe" title="צורת הפתח">{formatRunLength(value.doorframe)}</i></> : null}</span></span>;
@@ -1113,7 +1108,7 @@ export function App() {
     const key = cellKey(point);
     const currentRecord = cellsRef.current.get(key);
     const current = typeAtCell(currentRecord);
-    if (value === null ? !currentRecord : current === value || keepsDoorframe(current, value)) return;
+    if (value === null ? !currentRecord : current === value) return;
     const next = new Map(cellsRef.current);
     const nextRecord = value === null ? undefined : fullCell(point.x, point.y, value);
     if (nextRecord) next.set(key, nextRecord);
@@ -1137,7 +1132,7 @@ export function App() {
       const key = cellKey({ x, y });
       const currentRecord = next.get(key);
       const current = typeAtCell(currentRecord);
-      if (target === null ? Boolean(currentRecord) : current !== target && !keepsDoorframe(current, target)) {
+      if (target === null ? Boolean(currentRecord) : current !== target) {
         const nextRecord = target === null ? undefined : fullCell(x, y, target);
         if (nextRecord) next.set(key, nextRecord);
         else next.delete(key);
@@ -1323,11 +1318,6 @@ export function App() {
         // switches the end cell built ↔ open like any other diagonal cell (decided on release, D-126).
         dragRef.current = { kind: "paint", target: "built", lastCell: cell, startCell: cell, startPoint: point, lastPoint: point, changes: new Map(), capToggle: hitCell.id };
         event.currentTarget.setPointerCapture(event.pointerId);
-        event.preventDefault();
-        return;
-      }
-      if (hitCell && !erasing && hitCell.typeId === DOORFRAME) {
-        setStatus("זו צורת הפתח. ההחלפה המהירה אינה משנה אותה.");
         event.preventDefault();
         return;
       }
@@ -1597,9 +1587,6 @@ export function App() {
         commitAction("הזזת כיתוב", [], { before: drag.layersBefore, after });
         setStatus("הכיתוב הוזז");
       }
-    }
-    else if (drag?.kind === "paint" && drag.capToggle && (draftContext.overlayCells ?? []).find((item) => item.id === drag.capToggle)?.typeId === DOORFRAME) {
-      setStatus("זו צורת הפתח. ההחלפה המהירה אינה משנה אותה.");
     }
     else if (drag?.kind === "paint" && drag.capToggle) {
       const id = drag.capToggle;

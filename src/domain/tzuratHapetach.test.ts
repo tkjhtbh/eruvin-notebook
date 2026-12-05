@@ -25,7 +25,8 @@ describe("tzurat hapetach (D-133)", () => {
     expect(() => validateNotebookBackup(backup([{ ...cells[2], post: { horizontal: "yes" } }]))).toThrow();
   });
 
-  it("is not produced by the quick switch", () => {
+  it("is cancelled, and never produced, by the quick switch", () => {
+    expect(nextQuickType(DOORFRAME)).toBe("built");
     expect([null, "built", "open", DOORFRAME].map((value) => nextQuickType(value))).not.toContain(DOORFRAME);
   });
 

@@ -8,7 +8,7 @@ export interface CellTypeDefinition {
   pattern: "solid" | "dots";
 }
 
-/** Tzurat hapetach (D-133): its own tool, never part of the quick switch. */
+/** Tzurat hapetach (D-133): drawn only by its own tool; the quick switch turns it back into built, then open. */
 export const DOORFRAME = "doorframe";
 
 export const CELL_TYPES: readonly CellTypeDefinition[] = [
