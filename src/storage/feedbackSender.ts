@@ -179,7 +179,8 @@ export async function sendFeedbackBatch(notes: FeedbackNote[], fetchImpl: FetchL
   } catch (cause) {
     const message = cause instanceof Error ? cause.message : "שגיאה";
     const hint = otzariaErrorHint(message);
-    return { ok: false, reason: `${hint ? `${hint} ` : ""}הבקשה לא יצאה לדרך (${message.slice(0, 120)}).` };
+    const timedOut = /timed out|timeout|תם הזמן/i.test(message);
+    return { ok: false, reason: `${hint ? `${hint} ` : ""}${timedOut ? "לא התקבלה תשובה בזמן. ייתכן שההודעה בכל זאת הגיעה: כדאי לבדוק במייל לפני ניסיון נוסף. " : ""}הבקשה נכשלה (${message.slice(0, 120)}).` };
   } finally { if (timer) clearTimeout(timer); }
 }
 
