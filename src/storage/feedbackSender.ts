@@ -45,8 +45,8 @@ type OtzariaStreamChunk = { type: "response"; status: number; ok: boolean } | { 
  * FormSubmit דוחה בקשות בלי כתובת מקור של אתר ("open this page through a web server"). בקשה מתוך אוצריא נשלחת מצד האפליקציה
  * ולא מדפדפן, ולכן אין בה Origin. מצהירים על אתר הפרויקט כמקור הבקשה.
  */
-export const PROJECT_ORIGIN = "https://tkjhtbh.github.io";
-export const PROJECT_REFERER = "https://tkjhtbh.github.io/eruvin-notebook/";
+export const PROJECT_ORIGIN = "https://github.com";
+export const PROJECT_REFERER = "https://github.com/tkjhtbh/eruvin-notebook";
 
 export const otzariaFetch: FetchLike = async (input, init) => {
   const api = window.Otzaria;
