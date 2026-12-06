@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listFeedbackNotes, saveFeedbackNote } from "./feedbackStorage";
-import { buildFeedbackPayload, otzariaFetch, PROJECT_ORIGIN, flushPendingFeedback, sendFeedbackNote, setAutoSendEnabled, setRequestTimeoutForTests, setReplyEmail, type FetchLike } from "./feedbackSender";
+import { buildFeedbackPayload, getCooldownUntil, otzariaFetch, PROJECT_ORIGIN, flushPendingFeedback, sendFeedbackNote, setAutoSendEnabled, setRequestTimeoutForTests, setReplyEmail, type FetchLike } from "./feedbackSender";
 
 const context = { location: "הלוח", targetLabel: "ציור א" };
 const okFetch = (): FetchLike => vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: "true" }) }));
@@ -134,5 +134,23 @@ describe("automatic feedback sending (D-137)", () => {
       expect(params.headers.Origin).toBe(PROJECT_ORIGIN);
       expect(params.headers["Content-Type"]).toBe("application/json");
     } finally { delete (window as unknown as { Otzaria?: unknown }).Otzaria; }
+  });
+
+  it("sends many notes in few requests and backs off after a 429", async () => {
+    for (let index = 0; index < 12; index += 1) await saveFeedbackNote(context, `הערה ${index}`);
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({ success: "true" }) }));
+    expect((await flushPendingFeedback({ online: true, fetchImpl })).sent).toBe(12);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(String(fetchImpl.mock.calls[0][1]?.body)).toContain("10 הערות");
+
+    for (let index = 0; index < 25; index += 1) await saveFeedbackNote(context, `עוד ${index}`);
+    const limited = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: false, status: 429, json: async () => ({ message: "Rate limit exceeded" }) }));
+    const result = await flushPendingFeedback({ online: true, fetchImpl: limited });
+    expect(limited).toHaveBeenCalledTimes(1);
+    expect(result.lastReason).toContain("429");
+    expect(getCooldownUntil()).toBeGreaterThan(Date.now());
+    const again = vi.fn(okFetch());
+    expect((await flushPendingFeedback({ online: true, fetchImpl: again, force: true })).skipped).toBe("cooldown");
+    expect(again).not.toHaveBeenCalled();
   });
 });

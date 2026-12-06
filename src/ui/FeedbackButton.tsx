@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { FeedbackContext, FeedbackNote } from "../domain/model";
 import { buildFeedbackMarkdown } from "../domain/feedbackExport";
 import { deleteFeedbackNote, listFeedbackNotes, saveFeedbackNote } from "../storage/feedbackStorage";
-import { flushPendingFeedback, getReplyEmail, isAutoSendEnabled, isPlausibleEmail, setAutoSendEnabled, setReplyEmail } from "../storage/feedbackSender";
+import { flushPendingFeedback, getCooldownUntil, getReplyEmail, isAutoSendEnabled, isPlausibleEmail, setAutoSendEnabled, setReplyEmail } from "../storage/feedbackSender";
 import { isOtzariaHost } from "../otzaria/api";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 
@@ -52,7 +52,8 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
     setBusy(true); setError(""); setSendStatus("שולח…");
     try {
       const result = await flushPendingFeedback({ force: true, appMode });
-      setSendStatus(result.skipped === "busy" ? "שליחה כבר מתבצעת ברקע. נסו שוב בעוד רגע."
+      setSendStatus(result.skipped === "cooldown" ? `השירות הגביל זמנית את מספר השליחות. ננסה שוב אוטומטית בעוד ${Math.max(1, Math.ceil((getCooldownUntil() - Date.now()) / 60000))} דקות. ההערות שמורות.`
+        : result.skipped === "busy" ? "שליחה כבר מתבצעת ברקע. נסו שוב בעוד רגע."
         : result.skipped === "offline" ? "אין חיבור לרשת. ההערות נשמרו וישלחו אוטומטית כשיהיה חיבור."
         : result.failed ? `❌ נשלחו ${result.sent}, ונכשלו ${result.failed}. ${result.lastReason ?? ""} ננסה שוב אוטומטית.` : result.sent ? `✅ נשלחו ${result.sent} הערות למפתח.` : "אין הערות שממתינות לשליחה.");
       await refresh();
