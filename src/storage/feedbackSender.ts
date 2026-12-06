@@ -41,10 +41,17 @@ type OtzariaStreamChunk = { type: "response"; status: number; ok: boolean } | { 
  * דורש: הרשאת network.access ו-network.allowlist במניפסט, וגם שהכתובת תופיע ברשימת ההיתר הרשמית של אוצריא.
  * עד שהכתובת אושרה שם, הבקשה נדחית וההערות נשארות ממתינות (והעתקה ידנית עובדת).
  */
+/**
+ * FormSubmit דוחה בקשות בלי כתובת מקור של אתר ("open this page through a web server"). בקשה מתוך אוצריא נשלחת מצד האפליקציה
+ * ולא מדפדפן, ולכן אין בה Origin. מצהירים על אתר הפרויקט כמקור הבקשה.
+ */
+export const PROJECT_ORIGIN = "https://tkjhtbh.github.io";
+export const PROJECT_REFERER = "https://tkjhtbh.github.io/eruvin-notebook/";
+
 export const otzariaFetch: FetchLike = async (input, init) => {
   const api = window.Otzaria;
   if (!api) throw new Error("no Otzaria host");
-  const stream = await (api.call("network.fetchStream", { url: input, method: init?.method ?? "POST", headers: init?.headers, body: init?.body, timeoutMs: 40_000 }) as unknown as Promise<AsyncIterable<OtzariaStreamChunk> & { success?: boolean }>);
+  const stream = await (api.call("network.fetchStream", { url: input, method: init?.method ?? "POST", headers: { ...(init?.headers as Record<string, string> | undefined), Origin: PROJECT_ORIGIN, Referer: PROJECT_REFERER }, body: init?.body, timeoutMs: 40_000 }) as unknown as Promise<AsyncIterable<OtzariaStreamChunk> & { success?: boolean }>);
   if (!stream || (stream as { success?: boolean }).success === false || typeof stream[Symbol.asyncIterator] !== "function") throw new Error("network.fetchStream refused");
   let status = 0, ok = false, text = "";
   try {
@@ -104,6 +111,7 @@ function otzariaErrorHint(message: string): string {
 
 function failureReason(status: number, body: unknown): string {
   const message = typeof body === "object" && body !== null && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "";
+  if (/web server/i.test(message)) return "FormSubmit דחה את הבקשה כי לא הגיעה מאתר אינטרנט (חסר מקור הבקשה). זו מגבלה של השירות החינמי.";
   if (/activat/i.test(message)) return "השירות ממתין להפעלה: יש ללחוץ על מייל ההפעלה שנשלח ל-Gmail של המפתח (גם בספאם).";
   return `השרת לא אישר את ההודעה (קוד ${status})${message ? `: ${message.slice(0, 120)}` : ""}.`;
 }

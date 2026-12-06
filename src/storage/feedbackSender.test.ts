@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listFeedbackNotes, saveFeedbackNote } from "./feedbackStorage";
-import { buildFeedbackPayload, flushPendingFeedback, sendFeedbackNote, setAutoSendEnabled, setRequestTimeoutForTests, setReplyEmail, type FetchLike } from "./feedbackSender";
+import { buildFeedbackPayload, otzariaFetch, PROJECT_ORIGIN, flushPendingFeedback, sendFeedbackNote, setAutoSendEnabled, setRequestTimeoutForTests, setReplyEmail, type FetchLike } from "./feedbackSender";
 
 const context = { location: "הלוח", targetLabel: "ציור א" };
 const okFetch = (): FetchLike => vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: "true" }) }));
@@ -119,5 +119,20 @@ describe("automatic feedback sending (D-137)", () => {
     expect((await sendFeedbackNote(note, forbidden)).reason).toContain("רשימת ההיתר");
     const denied: FetchLike = async () => { throw new Error("error.permission_denied: x"); };
     expect((await sendFeedbackNote(note, denied)).reason).toContain("גישה לרשת");
+  });
+
+  it("inside Otzaria the request carries a website Origin so FormSubmit accepts it", async () => {
+    const call = vi.fn(() => ({
+      async *[Symbol.asyncIterator]() { yield { type: "response", status: 200, ok: true }; yield { type: "data", body: "{\"success\":\"true\"}" }; },
+    }));
+    (window as unknown as { Otzaria: unknown }).Otzaria = { call, on: () => undefined };
+    try {
+      const response = await otzariaFetch("https://formsubmit.co/ajax/x", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      expect(response.ok).toBe(true);
+      expect(await response.json()).toEqual({ success: "true" });
+      const params = (call.mock.calls[0] as unknown as [string, { headers: Record<string, string> }])[1];
+      expect(params.headers.Origin).toBe(PROJECT_ORIGIN);
+      expect(params.headers["Content-Type"]).toBe("application/json");
+    } finally { delete (window as unknown as { Otzaria?: unknown }).Otzaria; }
   });
 });
