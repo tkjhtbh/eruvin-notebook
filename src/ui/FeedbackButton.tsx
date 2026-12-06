@@ -130,7 +130,7 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
     <p className="feedback-privacy-note">ההערות נשמרות במכשיר גם ללא אינטרנט. כשיש חיבור הן נשלחות למפתח במייל (נשלח רק טקסט ההערה, המקום שבו נכתבה ומייל החזרה אם הוספת, בלי ציורים). בלי חיבור הן ממתינות, ואפשר גם להעתיק אותן ידנית.</p>
     {sendStatus && <p role="status" className="feedback-send-status">{sendStatus}</p>}
     <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void sendNow()} disabled={busy || pendingCount === 0}>שלח עכשיו{pendingCount ? ` (${pendingCount})` : ""}</button><button type="button" className="secondary-button" onClick={() => void copyAll()} disabled={visibleNotes.length === 0}>העתק הערות</button></div>
-    <p className="feedback-contact-note">אם אין חיבור לרשת במחשב הזה: העתיקו את ההערות ושלחו למייל <a href="mailto:3124498@gmail.com">3124498@gmail.com</a>. נא לכתוב באופן ברור, כיון שהערות שיתקבלו יועברו כמות שהן ל-AI לתיקון.</p>
+    <p className="feedback-contact-note">אם שליחה לא מתבצעת או שאין לכם חיבור לרשת במחשב הזה: העתיקו את ההערות ושלחו למייל <a href="mailto:3124498@gmail.com">3124498@gmail.com</a>. נא לכתוב באופן ברור, כיון שיתכן והערות שיתקבלו יועברו כמות שהן ל-AI לתיקון.</p>
   </section></div>;
 }
 
