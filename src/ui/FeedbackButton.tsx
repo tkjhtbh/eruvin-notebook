@@ -52,7 +52,8 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
     setBusy(true); setError(""); setSendStatus("שולח…");
     try {
       const result = await flushPendingFeedback({ force: true, appMode });
-      setSendStatus(result.skipped === "offline" ? "אין חיבור לרשת. ההערות נשמרו וישלחו אוטומטית כשיהיה חיבור."
+      setSendStatus(result.skipped === "busy" ? "שליחה כבר מתבצעת ברקע. נסו שוב בעוד רגע."
+        : result.skipped === "offline" ? "אין חיבור לרשת. ההערות נשמרו וישלחו אוטומטית כשיהיה חיבור."
         : result.failed ? `❌ נשלחו ${result.sent}, ונכשלו ${result.failed}. ${result.lastReason ?? ""} ננסה שוב אוטומטית.` : result.sent ? `✅ נשלחו ${result.sent} הערות למפתח.` : "אין הערות שממתינות לשליחה.");
       await refresh();
     } finally { setBusy(false); }

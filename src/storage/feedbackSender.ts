@@ -11,7 +11,9 @@ import { listFeedbackNotes, markFeedbackFailed, markFeedbackSent } from "./feedb
 export const FEEDBACK_ENDPOINT = "https://formsubmit.co/ajax/3124498@gmail.com";
 export const AUTO_SEND_SETTING_KEY = "eruvin-notebook.feedback.autoSend";
 export const FLUSH_INTERVAL_MS = 5 * 60 * 1000;
-const REQUEST_TIMEOUT_MS = 15_000;
+let REQUEST_TIMEOUT_MS = 15_000;
+/** לבדיקות בלבד. */
+export function setRequestTimeoutForTests(ms: number): void { REQUEST_TIMEOUT_MS = ms; }
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Pick<Response, "ok" | "status" | "json">>;
 
@@ -90,17 +92,27 @@ function failureReason(status: number, body: unknown): string {
   return `השרת לא אישר את ההודעה (קוד ${status})${message ? `: ${message.slice(0, 120)}` : ""}.`;
 }
 
+/** מגביל זמן לכל בקשה, גם כשהמעביר (למשל אוצריא) אינו מכבד ביטול. בלי זה בקשה תקועה חוסמת את כל השליחות. */
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("תם הזמן לתשובה מהשרת")), ms);
+    work.then((value) => { clearTimeout(timer); resolve(value); }, (cause) => { clearTimeout(timer); reject(cause); });
+  });
+}
+
 export async function sendFeedbackNote(note: FeedbackNote, fetchImpl: FetchLike = isOtzariaHost() ? otzariaFetch : (input, init) => fetch(input, init), appMode = "browser", replyEmail = ""): Promise<SendOutcome> {
   const controller = typeof AbortController === "undefined" ? undefined : new AbortController();
   const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : undefined;
   try {
-    const response = await fetchImpl(FEEDBACK_ENDPOINT, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(buildFeedbackPayload(note, appMode, replyEmail)),
-      signal: controller?.signal,
-    });
-    const body = await response.json().catch(() => undefined);
+    const { response, body } = await withTimeout((async () => {
+      const result = await fetchImpl(FEEDBACK_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(buildFeedbackPayload(note, appMode, replyEmail)),
+        signal: controller?.signal,
+      });
+      return { response: result, body: await result.json().catch(() => undefined) as unknown };
+    })(), REQUEST_TIMEOUT_MS);
     if (response.ok && isConfirmed(body)) return { ok: true };
     return { ok: false, reason: failureReason(response.status, body) };
   } catch (cause) {
@@ -109,14 +121,16 @@ export async function sendFeedbackNote(note: FeedbackNote, fetchImpl: FetchLike 
 }
 
 let flushing = false;
+let flushStartedAt = 0;
+const FLUSH_STALE_MS = 2 * 60 * 1000;
 
 /** שולח את כל ההערות שטרם נשלחו. כשל בהערה אחת לא עוצר את האחרות ולא מוחק דבר. */
 export async function flushPendingFeedback(options: { force?: boolean; fetchImpl?: FetchLike; online?: boolean; appMode?: string } = {}): Promise<FlushResult> {
   const online = options.online ?? (typeof navigator === "undefined" || navigator.onLine !== false);
   if (!options.force && !isAutoSendEnabled()) return { sent: 0, failed: 0, skipped: "disabled" };
   if (!online) return { sent: 0, failed: 0, skipped: "offline" };
-  if (flushing) return { sent: 0, failed: 0, skipped: "busy" };
-  flushing = true;
+  if (flushing && Date.now() - flushStartedAt < FLUSH_STALE_MS) return { sent: 0, failed: 0, skipped: "busy" };
+  flushing = true; flushStartedAt = Date.now();
   try {
     const pending = (await listFeedbackNotes()).filter((note) => !note.sentAt).reverse();
     let sent = 0, failed = 0, lastReason: string | undefined;

@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listFeedbackNotes, saveFeedbackNote } from "./feedbackStorage";
-import { buildFeedbackPayload, flushPendingFeedback, sendFeedbackNote, setAutoSendEnabled, setReplyEmail, type FetchLike } from "./feedbackSender";
+import { buildFeedbackPayload, flushPendingFeedback, sendFeedbackNote, setAutoSendEnabled, setRequestTimeoutForTests, setReplyEmail, type FetchLike } from "./feedbackSender";
 
 const context = { location: "הלוח", targetLabel: "ציור א" };
 const okFetch = (): FetchLike => vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: "true" }) }));
@@ -99,5 +99,17 @@ describe("automatic feedback sending (D-137)", () => {
     await saveFeedbackNote(context, "עוד הערה");
     expect((await flushPendingFeedback({ online: true, fetchImpl: activation })).lastReason).toContain("הפעלה");
     expect((await listFeedbackNotes()).find((n) => !n.sentAt)?.sendError).toContain("הפעלה");
+  });
+
+  it("a request that never answers times out instead of blocking later sends", async () => {
+    setRequestTimeoutForTests(20);
+    try {
+      await saveFeedbackNote(context, "תקוע");
+      const hanging: FetchLike = () => new Promise(() => undefined);
+      const result = await flushPendingFeedback({ online: true, fetchImpl: hanging });
+      expect(result.failed).toBe(1);
+      expect(result.lastReason).toContain("תם הזמן");
+    } finally { setRequestTimeoutForTests(15_000); }
+    expect((await flushPendingFeedback({ online: true, fetchImpl: okFetch() })).sent).toBe(1);
   });
 });
