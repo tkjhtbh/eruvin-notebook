@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { IDBFactory } from "fake-indexeddb";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listFeedbackNotes, saveFeedbackNote } from "./feedbackStorage";
-import { buildFeedbackPayload, flushPendingFeedback, setAutoSendEnabled, type FetchLike } from "./feedbackSender";
+import { buildFeedbackPayload, flushPendingFeedback, sendFeedbackNote, setAutoSendEnabled, setReplyEmail, type FetchLike } from "./feedbackSender";
 
 const context = { location: "הלוח", targetLabel: "ציור א" };
 const okFetch = (): FetchLike => vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: "true" }) }));
@@ -67,5 +67,37 @@ describe("automatic feedback sending (D-137)", () => {
     const payload = buildFeedbackPayload({ id: "feedback-1", context, content: "טקסט", createdAt: "2026-12-06T10:00:00.000Z" }, "otzaria");
     expect(Object.keys(payload).sort()).toEqual(["_captcha", "_subject", "_template", "הקשר", "מזהה הערה", "סביבה", "תוכן", "נוצרה"].sort());
     expect(payload["תוכן"]).toBe("טקסט");
+  });
+
+  it("adds the reply email only when it is valid, and shows why a send failed", async () => {
+    const note = { id: "feedback-2", context, content: "טקסט", createdAt: "2026-12-06T10:00:00.000Z" };
+    expect(buildFeedbackPayload(note, "browser", "me@example.com").email).toBe("me@example.com");
+    expect("email" in buildFeedbackPayload(note, "browser", "לא מייל")).toBe(false);
+    const activation: FetchLike = async () => ({ ok: true, status: 200, json: async () => ({ success: "false", message: "This form needs Activation" }) });
+    expect((await sendFeedbackNote(note, activation)).reason).toContain("ממתין להפעלה");
+    await saveFeedbackNote(context, "הערה");
+    setReplyEmail("me@example.com");
+    const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({ success: "true", seen: String(init?.body) }) }));
+    expect((await flushPendingFeedback({ online: true, fetchImpl })).sent).toBe(1);
+    expect(String(fetchImpl.mock.calls[0][1]?.body)).toContain("me@example.com");
+    await saveFeedbackNote(context, "עוד הערה");
+    expect((await flushPendingFeedback({ online: true, fetchImpl: activation })).lastReason).toContain("הפעלה");
+    expect((await listFeedbackNotes()).find((n) => !n.sentAt)?.sendError).toContain("הפעלה");
+  });
+
+  it("adds the reply email only when valid, and explains why a send failed", async () => {
+    const note = { id: "feedback-2", context, content: "טקסט", createdAt: "2026-12-06T10:00:00.000Z" };
+    expect(buildFeedbackPayload(note, "browser", "me@example.com").email).toBe("me@example.com");
+    expect("email" in buildFeedbackPayload(note, "browser", "לא מייל")).toBe(false);
+    const activation: FetchLike = async () => ({ ok: true, status: 200, json: async () => ({ success: "false", message: "This form needs Activation" }) });
+    expect((await sendFeedbackNote(note, activation)).reason).toContain("ממתין להפעלה");
+    await saveFeedbackNote(context, "הערה");
+    setReplyEmail("me@example.com");
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => ({ ok: true, status: 200, json: async () => ({ success: "true" }) }));
+    expect((await flushPendingFeedback({ online: true, fetchImpl })).sent).toBe(1);
+    expect(String(fetchImpl.mock.calls[0][1]?.body)).toContain("me@example.com");
+    await saveFeedbackNote(context, "עוד הערה");
+    expect((await flushPendingFeedback({ online: true, fetchImpl: activation })).lastReason).toContain("הפעלה");
+    expect((await listFeedbackNotes()).find((n) => !n.sentAt)?.sendError).toContain("הפעלה");
   });
 });

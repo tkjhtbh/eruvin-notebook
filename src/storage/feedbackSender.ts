@@ -1,6 +1,6 @@
 import type { FeedbackNote } from "../domain/model";
 import { isOtzariaHost } from "../otzaria/api";
-import { listFeedbackNotes, markFeedbackSent } from "./feedbackStorage";
+import { listFeedbackNotes, markFeedbackFailed, markFeedbackSent } from "./feedbackStorage";
 
 /**
  * D-137: שליחה אוטומטית של הערות משוב למפתח.
@@ -15,7 +15,21 @@ const REQUEST_TIMEOUT_MS = 15_000;
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Pick<Response, "ok" | "status" | "json">>;
 
-export interface FlushResult { sent: number; failed: number; skipped: "offline" | "disabled" | "busy" | undefined }
+export interface FlushResult { sent: number; failed: number; skipped: "offline" | "disabled" | "busy" | undefined; lastReason?: string }
+
+export const REPLY_EMAIL_KEY = "eruvin-notebook.feedback.replyEmail";
+
+export function getReplyEmail(): string {
+  try { return window.localStorage.getItem(REPLY_EMAIL_KEY) ?? ""; } catch { return ""; }
+}
+
+export function setReplyEmail(value: string): void {
+  try { window.localStorage.setItem(REPLY_EMAIL_KEY, value.trim()); } catch { /* אחסון חסום */ }
+}
+
+export function isPlausibleEmail(value: string): boolean {
+  return /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/.test(value.trim());
+}
 
 type OtzariaStreamChunk = { type: "response"; status: number; ok: boolean } | { type: "data"; body: string };
 
@@ -45,7 +59,7 @@ export function setAutoSendEnabled(enabled: boolean): void {
 }
 
 /** גוף הבקשה. נשלחים רק טקסט ההערה והקשרה, בלי ציורים ובלי נתוני מחברת. */
-export function buildFeedbackPayload(note: FeedbackNote, appMode: string): Record<string, string> {
+export function buildFeedbackPayload(note: FeedbackNote, appMode: string, replyEmail = ""): Record<string, string> {
   const context = [note.context.location, note.context.targetLabel, note.context.targetId ? `מזהה: ${note.context.targetId}` : undefined, note.context.details]
     .filter((part): part is string => Boolean(part?.trim())).join(" · ");
   return {
@@ -57,6 +71,8 @@ export function buildFeedbackPayload(note: FeedbackNote, appMode: string): Recor
     "הקשר": context,
     "תוכן": note.content,
     "סביבה": appMode,
+    // השדה "email" משמש את FormSubmit ככתובת למענה: לחיצה על "השב" במייל תגיע אל המשתמש.
+    ...(isPlausibleEmail(replyEmail) ? { email: replyEmail.trim() } : {}),
   };
 }
 
@@ -66,19 +82,30 @@ function isConfirmed(body: unknown): boolean {
   return success === true || success === "true";
 }
 
-export async function sendFeedbackNote(note: FeedbackNote, fetchImpl: FetchLike = isOtzariaHost() ? otzariaFetch : (input, init) => fetch(input, init), appMode = "browser"): Promise<boolean> {
+export interface SendOutcome { ok: boolean; reason?: string }
+
+function failureReason(status: number, body: unknown): string {
+  const message = typeof body === "object" && body !== null && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "";
+  if (/activat/i.test(message)) return "השירות ממתין להפעלה: יש ללחוץ על מייל ההפעלה שנשלח ל-Gmail של המפתח (גם בספאם).";
+  return `השרת לא אישר את ההודעה (קוד ${status})${message ? `: ${message.slice(0, 120)}` : ""}.`;
+}
+
+export async function sendFeedbackNote(note: FeedbackNote, fetchImpl: FetchLike = isOtzariaHost() ? otzariaFetch : (input, init) => fetch(input, init), appMode = "browser", replyEmail = ""): Promise<SendOutcome> {
   const controller = typeof AbortController === "undefined" ? undefined : new AbortController();
   const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : undefined;
   try {
     const response = await fetchImpl(FEEDBACK_ENDPOINT, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(buildFeedbackPayload(note, appMode)),
+      body: JSON.stringify(buildFeedbackPayload(note, appMode, replyEmail)),
       signal: controller?.signal,
     });
-    if (!response.ok) return false;
-    return isConfirmed(await response.json().catch(() => undefined));
-  } catch { return false; } finally { if (timer) clearTimeout(timer); }
+    const body = await response.json().catch(() => undefined);
+    if (response.ok && isConfirmed(body)) return { ok: true };
+    return { ok: false, reason: failureReason(response.status, body) };
+  } catch (cause) {
+    return { ok: false, reason: `הבקשה לא יצאה לדרך (אין רשת או שהיא נחסמה): ${cause instanceof Error ? cause.message.slice(0, 100) : "שגיאה"}` };
+  } finally { if (timer) clearTimeout(timer); }
 }
 
 let flushing = false;
@@ -92,16 +119,18 @@ export async function flushPendingFeedback(options: { force?: boolean; fetchImpl
   flushing = true;
   try {
     const pending = (await listFeedbackNotes()).filter((note) => !note.sentAt).reverse();
-    let sent = 0, failed = 0;
+    let sent = 0, failed = 0, lastReason: string | undefined;
+    const replyEmail = getReplyEmail();
     for (const note of pending) {
-      if (await sendFeedbackNote(note, options.fetchImpl, options.appMode)) {
+      const outcome = await sendFeedbackNote(note, options.fetchImpl, options.appMode, replyEmail);
+      if (outcome.ok) {
         // אם ההערה נערכה בזמן השליחה, markFeedbackSent משאיר אותה ממתינה.
         await markFeedbackSent(note.id, note.content, new Date().toISOString());
         sent += 1;
-      } else failed += 1;
+      } else { failed += 1; lastReason = outcome.reason; await markFeedbackFailed(note.id, outcome.reason ?? "השליחה נכשלה.").catch(() => undefined); }
     }
-    if (sent && typeof window !== "undefined") window.dispatchEvent(new Event("eruvin-feedback-sent"));
-    return { sent, failed, skipped: undefined };
+    if ((sent || failed) && typeof window !== "undefined") window.dispatchEvent(new Event("eruvin-feedback-sent"));
+    return { sent, failed, skipped: undefined, lastReason };
   } finally { flushing = false; }
 }
 

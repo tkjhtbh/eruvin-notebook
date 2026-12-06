@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { FeedbackContext, FeedbackNote } from "../domain/model";
 import { buildFeedbackMarkdown } from "../domain/feedbackExport";
 import { deleteFeedbackNote, listFeedbackNotes, saveFeedbackNote } from "../storage/feedbackStorage";
-import { flushPendingFeedback, isAutoSendEnabled, setAutoSendEnabled } from "../storage/feedbackSender";
+import { flushPendingFeedback, getReplyEmail, isAutoSendEnabled, isPlausibleEmail, setAutoSendEnabled, setReplyEmail } from "../storage/feedbackSender";
 import { isOtzariaHost } from "../otzaria/api";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 
@@ -26,6 +26,8 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
   const [copyFallback, setCopyFallback] = useState("");
   const [busy, setBusy] = useState(false);
   const [autoSend, setAutoSend] = useState(isAutoSendEnabled);
+  const [replyEmail, setReplyEmailState] = useState(getReplyEmail);
+  const [sendStatus, setSendStatus] = useState("");
   const appMode = isOtzariaHost() ? "otzaria" : "browser";
   const pendingCount = notes.filter((note) => !note.sentAt).length;
 
@@ -47,11 +49,11 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
   }, []);
 
   const sendNow = async () => {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setSendStatus("שולח…");
     try {
       const result = await flushPendingFeedback({ force: true, appMode });
-      setStatus(result.skipped === "offline" ? "אין חיבור לרשת. ההערות נשמרו וישלחו אוטומטית כשיהיה חיבור."
-        : result.failed ? `נשלחו ${result.sent}, ונכשלו ${result.failed}. ננסה שוב אוטומטית.` : result.sent ? `נשלחו ${result.sent} הערות למפתח.` : "אין הערות שממתינות לשליחה.");
+      setSendStatus(result.skipped === "offline" ? "אין חיבור לרשת. ההערות נשמרו וישלחו אוטומטית כשיהיה חיבור."
+        : result.failed ? `❌ נשלחו ${result.sent}, ונכשלו ${result.failed}. ${result.lastReason ?? ""} ננסה שוב אוטומטית.` : result.sent ? `✅ נשלחו ${result.sent} הערות למפתח.` : "אין הערות שממתינות לשליחה.");
       await refresh();
     } finally { setBusy(false); }
   };
@@ -110,13 +112,18 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
       {status && <p role="status" className="feedback-status">{status}</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       {notes.length === 0 ? <p className="feedback-empty">עדיין לא נשמרו הערות.</p> : <ul>{notes.map((note) => <li key={note.id}>
-        <div className="feedback-note-content"><strong>{contextLines(note.context).join(" · ")}</strong><time dateTime={note.createdAt}>{new Date(note.createdAt).toLocaleString("he-IL")} · {note.sentAt ? "נשלחה למפתח ✓" : "ממתינה לשליחה"}</time><p>{note.content}</p></div>
+        <div className="feedback-note-content"><strong>{contextLines(note.context).join(" · ")}</strong><time dateTime={note.createdAt}>{new Date(note.createdAt).toLocaleString("he-IL")} · {note.sentAt ? "נשלחה למפתח ✓" : "ממתינה לשליחה"}</time>{!note.sentAt && note.sendError && <small className="form-error">הניסיון האחרון נכשל: {note.sendError}</small>}<p>{note.content}</p></div>
         <div className="feedback-note-actions"><button type="button" className="text-button" onClick={() => edit(note)}>ערוך</button><button type="button" className="text-button danger-text" onClick={() => void remove(note)}>מחק</button></div>
       </li>)}</ul>}
     </section>
     {copyFallback && <label className="feedback-copy-fallback">הערות להעתקה ידנית<textarea readOnly rows={8} value={copyFallback} onFocus={(event) => event.currentTarget.select()} /></label>}
+    <label className="feedback-reply-email">מייל לחזרה (לא חובה)
+      <input type="email" dir="ltr" inputMode="email" autoComplete="email" placeholder="name@example.com" value={replyEmail} onChange={(event) => { setReplyEmailState(event.target.value); setReplyEmail(event.target.value); }} />
+      {replyEmail.trim() && !isPlausibleEmail(replyEmail) && <small className="form-error">כתובת המייל אינה תקינה ולא תישלח.</small>}
+    </label>
     <label className="feedback-autosend"><input type="checkbox" checked={autoSend} onChange={(event) => toggleAutoSend(event.target.checked)} /> שלח הערות למפתח אוטומטית כשיש חיבור לרשת</label>
-    <p className="feedback-privacy-note">ההערות נשמרות במכשיר גם ללא אינטרנט. כשיש חיבור הן נשלחות למפתח במייל (נשלח רק טקסט ההערה והמקום שבו נכתבה, בלי ציורים). בלי חיבור הן ממתינות, ואפשר גם להעתיק אותן ידנית.</p>
+    <p className="feedback-privacy-note">ההערות נשמרות במכשיר גם ללא אינטרנט. כשיש חיבור הן נשלחות למפתח במייל (נשלח רק טקסט ההערה, המקום שבו נכתבה ומייל החזרה אם הוספת, בלי ציורים). בלי חיבור הן ממתינות, ואפשר גם להעתיק אותן ידנית.</p>
+    {sendStatus && <p role="status" className="feedback-send-status">{sendStatus}</p>}
     <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void sendNow()} disabled={busy || pendingCount === 0}>שלח עכשיו{pendingCount ? ` (${pendingCount})` : ""}</button><button type="button" className="secondary-button" onClick={() => void copyAll()} disabled={notes.length === 0}>העתק הערות</button></div>
     <p className="feedback-contact-note">אם אין חיבור לרשת במחשב הזה: העתיקו את ההערות ושלחו למייל <a href="mailto:3124498@gmail.com">3124498@gmail.com</a>. נא לכתוב באופן ברור, כיון שהערות שיתקבלו יועברו כמות שהן ל-AI לתיקון.</p>
   </section></div>;

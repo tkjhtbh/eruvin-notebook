@@ -185,6 +185,8 @@ export interface FeedbackNote {
   createdAt: string;
   /** D-137: מתי נשלחה למפתח. חסר = ממתינה לשליחה. */
   sentAt?: string;
+  /** D-139: סיבת הכישלון בניסיון השליחה האחרון, להצגה למשתמש. */
+  sendError?: string;
 }
 
 export interface DiagramDraft {
