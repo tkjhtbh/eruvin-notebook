@@ -109,7 +109,15 @@ describe("automatic feedback sending (D-137)", () => {
       const result = await flushPendingFeedback({ online: true, fetchImpl: hanging });
       expect(result.failed).toBe(1);
       expect(result.lastReason).toContain("תם הזמן");
-    } finally { setRequestTimeoutForTests(15_000); }
+    } finally { setRequestTimeoutForTests(45_000); }
     expect((await flushPendingFeedback({ online: true, fetchImpl: okFetch() })).sent).toBe(1);
+  });
+
+  it("explains Otzaria's error codes in Hebrew", async () => {
+    const note = { id: "feedback-3", context, content: "טקסט", createdAt: "2026-12-06T10:00:00.000Z" };
+    const forbidden: FetchLike = async () => { throw new Error("error.forbidden: URL not allowlisted"); };
+    expect((await sendFeedbackNote(note, forbidden)).reason).toContain("רשימת ההיתר");
+    const denied: FetchLike = async () => { throw new Error("error.permission_denied: x"); };
+    expect((await sendFeedbackNote(note, denied)).reason).toContain("גישה לרשת");
   });
 });

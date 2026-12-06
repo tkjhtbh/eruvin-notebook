@@ -11,7 +11,8 @@ import { listFeedbackNotes, markFeedbackFailed, markFeedbackSent } from "./feedb
 export const FEEDBACK_ENDPOINT = "https://formsubmit.co/ajax/3124498@gmail.com";
 export const AUTO_SEND_SETTING_KEY = "eruvin-notebook.feedback.autoSend";
 export const FLUSH_INTERVAL_MS = 5 * 60 * 1000;
-let REQUEST_TIMEOUT_MS = 15_000;
+// אוצריא בודקת לפני הבקשה את רשימת ההיתר ב-GitHub (עד 15 שניות לכל ניסיון, פעמיים), ולכן ההמתנה ארוכה מהרגיל.
+let REQUEST_TIMEOUT_MS = 45_000;
 /** לבדיקות בלבד. */
 export function setRequestTimeoutForTests(ms: number): void { REQUEST_TIMEOUT_MS = ms; }
 
@@ -43,11 +44,18 @@ type OtzariaStreamChunk = { type: "response"; status: number; ok: boolean } | { 
 export const otzariaFetch: FetchLike = async (input, init) => {
   const api = window.Otzaria;
   if (!api) throw new Error("no Otzaria host");
-  const stream = await (api.call("network.fetchStream", { url: input, method: init?.method ?? "POST", headers: init?.headers, body: init?.body, timeoutMs: 20_000 }) as unknown as Promise<AsyncIterable<OtzariaStreamChunk> & { success?: boolean }>);
+  const stream = await (api.call("network.fetchStream", { url: input, method: init?.method ?? "POST", headers: init?.headers, body: init?.body, timeoutMs: 40_000 }) as unknown as Promise<AsyncIterable<OtzariaStreamChunk> & { success?: boolean }>);
   if (!stream || (stream as { success?: boolean }).success === false || typeof stream[Symbol.asyncIterator] !== "function") throw new Error("network.fetchStream refused");
   let status = 0, ok = false, text = "";
-  for await (const chunk of stream) {
-    if (chunk.type === "response") { status = chunk.status; ok = chunk.ok; } else text += chunk.body;
+  try {
+    for await (const chunk of stream) {
+      if (chunk.type === "response") { status = chunk.status; ok = chunk.ok; } else text += chunk.body;
+    }
+  } catch (cause) {
+    // אוצריא מחזירה שגיאה עם קוד (error.forbidden, error.permission_denied...). שומרים אותו כדי שיוצג למשתמש.
+    const code = (cause as { code?: unknown } | undefined)?.code;
+    const message = cause instanceof Error ? cause.message : String(cause);
+    throw new Error(typeof code === "string" ? `${code}: ${message}` : message);
   }
   return { ok, status, json: async () => JSON.parse(text) as unknown };
 };
@@ -86,6 +94,14 @@ function isConfirmed(body: unknown): boolean {
 
 export interface SendOutcome { ok: boolean; reason?: string }
 
+/** הסבר בעברית לשגיאות הידועות של אוצריא. */
+function otzariaErrorHint(message: string): string {
+  if (message.includes("error.forbidden")) return "אוצריא חסמה את הכתובת: היא לא נמצאת ברשימת ההיתר אצלך. אם אוצריא נפתחה לפני שהכתובת אושרה, או שהסינון חוסם את GitHub, צריך לסגור ולפתוח את אוצריא מחדש.";
+  if (message.includes("error.permission_denied")) return "ההרשאה \"גישה לרשת\" לא אושרה לתוסף. יש לאשר אותה בניהול התוספים של אוצריא.";
+  if (message.includes("error.timeout")) return "אוצריא לא קיבלה תשובה בזמן.";
+  return "";
+}
+
 function failureReason(status: number, body: unknown): string {
   const message = typeof body === "object" && body !== null && typeof (body as { message?: unknown }).message === "string" ? (body as { message: string }).message : "";
   if (/activat/i.test(message)) return "השירות ממתין להפעלה: יש ללחוץ על מייל ההפעלה שנשלח ל-Gmail של המפתח (גם בספאם).";
@@ -116,7 +132,9 @@ export async function sendFeedbackNote(note: FeedbackNote, fetchImpl: FetchLike 
     if (response.ok && isConfirmed(body)) return { ok: true };
     return { ok: false, reason: failureReason(response.status, body) };
   } catch (cause) {
-    return { ok: false, reason: `הבקשה לא יצאה לדרך (אין רשת או שהיא נחסמה): ${cause instanceof Error ? cause.message.slice(0, 100) : "שגיאה"}` };
+    const message = cause instanceof Error ? cause.message : "שגיאה";
+    const hint = otzariaErrorHint(message);
+    return { ok: false, reason: `${hint ? `${hint} ` : ""}הבקשה לא יצאה לדרך (${message.slice(0, 120)}).` };
   } finally { if (timer) clearTimeout(timer); }
 }
 
