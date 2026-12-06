@@ -1,11 +1,14 @@
 {
   "id": "org.otzaria.eruvin-notebook",
   "name": "מחברת עירובין",
-  "version": "0.1.17",
-  "description": "ציור, ארגון וייצוא של תרשימי עירובין.",
+  "version": "0.1.18",
+  "description": "לוח לציור תרשימים למסכת עירובין, עם ספירה אוטומטית של עומד ופרוץ וספריה אישית לשמירה לפי סוגיות",
+  "author": "מיכאל א",
+  "homepage": "https://github.com/tkjhtbh/eruvin-notebook",
+  "stability": "beta",
   "entrypoint": "index.html",
   "icon": "icon/icon.png",
-  "minAppVersion": "0.9.89",
+  "minAppVersion": "0.9.97",
   "permissions": ["events.subscribe:theme.changed", "library.books.read", "reader.open", "network.access"],
   "network": { "enabled": true, "allowlist": ["https://formsubmit.co"] }
 }
