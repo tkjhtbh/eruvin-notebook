@@ -44,6 +44,7 @@ import { RecentDraftsDialog } from "./RecentDraftsDialog";
 import { FolderSettingsDialog } from "./FolderSettingsDialog";
 import { CanvasTextDialog } from "./CanvasTextDialog";
 import { isOtzariaHost, loadOtzariaBackup, saveOtzariaBackup } from "../otzaria/api";
+import { startFeedbackAutoSend } from "../storage/feedbackSender";
 
 const LazyTextDiagramPanel = lazy(() => import("../features/text-diagram-experiment/TextDiagramPanel").then((module) => ({ default: module.TextDiagramPanel })));
 
@@ -433,6 +434,8 @@ export function App() {
     deleteSelectedArea(area, strokeIds);
     setStatus("השטח הועבר ללוח המקומי. בחרו מקום והדביקו אותו.");
   }, [copySelectedArea, deleteSelectedArea, selectedArea, selectedStrokeIds]);
+
+  useEffect(() => startFeedbackAutoSend(undefined, isOtzariaHost() ? "otzaria" : "browser"), []);
 
   useEffect(() => {
     let active = true;

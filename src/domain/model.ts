@@ -183,6 +183,8 @@ export interface FeedbackNote {
   context: FeedbackContext;
   content: string;
   createdAt: string;
+  /** D-137: מתי נשלחה למפתח. חסר = ממתינה לשליחה. */
+  sentAt?: string;
 }
 
 export interface DiagramDraft {

@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { FeedbackContext, FeedbackNote } from "../domain/model";
 import { buildFeedbackMarkdown } from "../domain/feedbackExport";
 import { deleteFeedbackNote, listFeedbackNotes, saveFeedbackNote } from "../storage/feedbackStorage";
+import { flushPendingFeedback, isAutoSendEnabled, setAutoSendEnabled } from "../storage/feedbackSender";
+import { isOtzariaHost } from "../otzaria/api";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 
 interface Props {
@@ -23,6 +25,9 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
   const [error, setError] = useState("");
   const [copyFallback, setCopyFallback] = useState("");
   const [busy, setBusy] = useState(false);
+  const [autoSend, setAutoSend] = useState(isAutoSendEnabled);
+  const appMode = isOtzariaHost() ? "otzaria" : "browser";
+  const pendingCount = notes.filter((note) => !note.sentAt).length;
 
   const refresh = async () => {
     try {
@@ -35,6 +40,23 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
     }
   };
   useEffect(() => { void refresh(); }, []);
+  useEffect(() => {
+    const onChange = () => { void refresh(); };
+    window.addEventListener("eruvin-feedback-sent", onChange);
+    return () => window.removeEventListener("eruvin-feedback-sent", onChange);
+  }, []);
+
+  const sendNow = async () => {
+    setBusy(true); setError("");
+    try {
+      const result = await flushPendingFeedback({ force: true, appMode });
+      setStatus(result.skipped === "offline" ? "אין חיבור לרשת. ההערות נשמרו וישלחו אוטומטית כשיהיה חיבור."
+        : result.failed ? `נשלחו ${result.sent}, ונכשלו ${result.failed}. ננסה שוב אוטומטית.` : result.sent ? `נשלחו ${result.sent} הערות למפתח.` : "אין הערות שממתינות לשליחה.");
+      await refresh();
+    } finally { setBusy(false); }
+  };
+
+  const toggleAutoSend = (enabled: boolean) => { setAutoSend(enabled); setAutoSendEnabled(enabled); if (enabled) window.dispatchEvent(new Event("eruvin-feedback-saved")); };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -44,7 +66,7 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
       await saveFeedbackNote(editingNote?.context ?? context, content, editingNote);
       setContent("");
       setEditingNote(undefined);
-      setStatus(editingNote ? "ההערה עודכנה." : "ההערה נשמרה במכשיר הזה בלבד.");
+      setStatus(editingNote ? "ההערה עודכנה." : (autoSend ? "ההערה נשמרה. היא תישלח למפתח אוטומטית כשיש חיבור לרשת." : "ההערה נשמרה במכשיר. השליחה האוטומטית כבויה."));
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "שמירת ההערה נכשלה.");
@@ -73,14 +95,14 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
   };
 
   return <div className="modal-overlay feedback-overlay" role="presentation"><section className="explanation-dialog feedback-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
-    <div className="dialog-heading"><div><p className="eyebrow">משוב נשמר אופליין</p><h2 id="feedback-title">הערות למפתח</h2></div><button type="button" className="icon-button" aria-label="סגור חלון משוב" onClick={onClose}>×</button></div>
+    <div className="dialog-heading"><div><p className="eyebrow">נשמר במכשיר, נשלח כשיש רשת</p><h2 id="feedback-title">הערות למפתח</h2></div><button type="button" className="icon-button" aria-label="סגור חלון משוב" onClick={onClose}>×</button></div>
     <div className="feedback-context" aria-label="ההקשר של ההערה החדשה">
       <strong>ההערה החדשה תשויך אל:</strong>
       {contextLines(context).map((line, index) => <span key={`${index}-${line}`}>{line}</span>)}
     </div>
     <form onSubmit={(event) => void submit(event)}>
       <label className="feedback-input-label" htmlFor="feedback-note-content">{editingNote ? "עריכת הערת מפתח" : "מה תרצה לשנות או לבדוק כאן?"}</label>
-      <textarea id="feedback-note-content" autoFocus rows={4} maxLength={10000} value={content} onChange={(event) => setContent(event.target.value)} placeholder="כתוב הערה חופשית. היא תישמר במכשיר ולא תישלח אוטומטית." />
+      <textarea id="feedback-note-content" autoFocus rows={4} maxLength={10000} value={content} onChange={(event) => setContent(event.target.value)} placeholder="כתוב באג או בקשה. ההערה נשמרת במכשיר ונשלחת למפתח אוטומטית כשיש חיבור לרשת." />
       <div className="feedback-form-footer"><span>{content.length}/10,000</span><button type="submit" className="primary-button" disabled={busy || !content.trim()}>{busy ? "שומר…" : editingNote ? "עדכן הערה" : "שמור הערה"}</button>{editingNote && <button type="button" className="text-button" onClick={() => { setEditingNote(undefined); setContent(""); setStatus(""); }}>ביטול עריכה</button>}</div>
     </form>
     <section className="feedback-saved-list" aria-label="הערות שנשמרו">
@@ -88,14 +110,15 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
       {status && <p role="status" className="feedback-status">{status}</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       {notes.length === 0 ? <p className="feedback-empty">עדיין לא נשמרו הערות.</p> : <ul>{notes.map((note) => <li key={note.id}>
-        <div className="feedback-note-content"><strong>{contextLines(note.context).join(" · ")}</strong><time dateTime={note.createdAt}>{new Date(note.createdAt).toLocaleString("he-IL")}</time><p>{note.content}</p></div>
+        <div className="feedback-note-content"><strong>{contextLines(note.context).join(" · ")}</strong><time dateTime={note.createdAt}>{new Date(note.createdAt).toLocaleString("he-IL")} · {note.sentAt ? "נשלחה למפתח ✓" : "ממתינה לשליחה"}</time><p>{note.content}</p></div>
         <div className="feedback-note-actions"><button type="button" className="text-button" onClick={() => edit(note)}>ערוך</button><button type="button" className="text-button danger-text" onClick={() => void remove(note)}>מחק</button></div>
       </li>)}</ul>}
     </section>
     {copyFallback && <label className="feedback-copy-fallback">הערות להעתקה ידנית<textarea readOnly rows={8} value={copyFallback} onFocus={(event) => event.currentTarget.select()} /></label>}
-    <p className="feedback-privacy-note">ההערות נשארות מקומיות גם ללא אינטרנט. הן מועתקות רק בלחיצה מפורשת על „העתק הערות”.</p>
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void copyAll()} disabled={notes.length === 0}>העתק הערות</button></div>
-    <p className="feedback-contact-note">אשמח אם תעתיקו את הערותיכם ותשלחו למייל <a href="mailto:3124498@gmail.com">3124498@gmail.com</a>. נא לכתוב באופן ברור, כיון שהערות שיתקבלו יועברו כמות שהן ל-AI לתיקון.</p>
+    <label className="feedback-autosend"><input type="checkbox" checked={autoSend} onChange={(event) => toggleAutoSend(event.target.checked)} /> שלח הערות למפתח אוטומטית כשיש חיבור לרשת</label>
+    <p className="feedback-privacy-note">ההערות נשמרות במכשיר גם ללא אינטרנט. כשיש חיבור הן נשלחות למפתח במייל (נשלח רק טקסט ההערה והמקום שבו נכתבה, בלי ציורים). בלי חיבור הן ממתינות, ואפשר גם להעתיק אותן ידנית.</p>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void sendNow()} disabled={busy || pendingCount === 0}>שלח עכשיו{pendingCount ? ` (${pendingCount})` : ""}</button><button type="button" className="secondary-button" onClick={() => void copyAll()} disabled={notes.length === 0}>העתק הערות</button></div>
+    <p className="feedback-contact-note">אם אין חיבור לרשת במחשב הזה: העתיקו את ההערות ושלחו למייל <a href="mailto:3124498@gmail.com">3124498@gmail.com</a>. נא לכתוב באופן ברור, כיון שהערות שיתקבלו יועברו כמות שהן ל-AI לתיקון.</p>
   </section></div>;
 }
 

@@ -698,3 +698,6 @@ button.part-badge:hover { background: #dde9f2; }
 .library-preview-actions { flex-wrap: wrap; }
 @media (max-width: 900px) { .library-splitter { display: none; } }
 .library-drawer .library-splitter { display: none; }
+
+/* D-137 automatic feedback sending */
+.feedback-autosend { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; font-size: .85rem; cursor: pointer; }

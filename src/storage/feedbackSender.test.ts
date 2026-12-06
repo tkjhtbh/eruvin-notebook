@@ -1,0 +1,71 @@
+import "fake-indexeddb/auto";
+import { IDBFactory } from "fake-indexeddb";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { listFeedbackNotes, saveFeedbackNote } from "./feedbackStorage";
+import { buildFeedbackPayload, flushPendingFeedback, setAutoSendEnabled, type FetchLike } from "./feedbackSender";
+
+const context = { location: "הלוח", targetLabel: "ציור א" };
+const okFetch = (): FetchLike => vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ success: "true" }) }));
+
+beforeEach(() => {
+  globalThis.indexedDB = new IDBFactory();
+  (window as unknown as { indexedDB: IDBFactory }).indexedDB = globalThis.indexedDB;
+  window.localStorage.clear();
+});
+
+describe("automatic feedback sending (D-137)", () => {
+  it("keeps notes pending while offline and sends nothing", async () => {
+    await saveFeedbackNote(context, "באג בכלי המחיקה");
+    const fetchImpl = okFetch();
+    const result = await flushPendingFeedback({ online: false, fetchImpl });
+    expect(result.skipped).toBe("offline");
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect((await listFeedbackNotes())[0].sentAt).toBeUndefined();
+  });
+
+  it("sends pending notes once online and marks them sent, only once", async () => {
+    await saveFeedbackNote(context, "בקשה: כפתור חדש");
+    const fetchImpl = okFetch();
+    expect((await flushPendingFeedback({ online: true, fetchImpl })).sent).toBe(1);
+    expect((await listFeedbackNotes())[0].sentAt).toBeTruthy();
+    expect((await flushPendingFeedback({ online: true, fetchImpl })).sent).toBe(0);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the note pending when the server fails or the network throws", async () => {
+    await saveFeedbackNote(context, "הערה");
+    const bad: FetchLike = async () => ({ ok: false, status: 500, json: async () => ({}) });
+    expect((await flushPendingFeedback({ online: true, fetchImpl: bad })).failed).toBe(1);
+    const throwing: FetchLike = async () => { throw new TypeError("network"); };
+    expect((await flushPendingFeedback({ online: true, fetchImpl: throwing })).failed).toBe(1);
+    const unconfirmed: FetchLike = async () => ({ ok: true, status: 200, json: async () => ({ success: "false" }) });
+    expect((await flushPendingFeedback({ online: true, fetchImpl: unconfirmed })).failed).toBe(1);
+    expect((await listFeedbackNotes())[0].sentAt).toBeUndefined();
+    expect((await flushPendingFeedback({ online: true, fetchImpl: okFetch() })).sent).toBe(1);
+  });
+
+  it("an edited note becomes pending again and is resent", async () => {
+    const note = await saveFeedbackNote(context, "גרסה 1");
+    await flushPendingFeedback({ online: true, fetchImpl: okFetch() });
+    const sent = (await listFeedbackNotes())[0];
+    expect(sent.sentAt).toBeTruthy();
+    await saveFeedbackNote(context, "גרסה 2", sent);
+    expect((await listFeedbackNotes())[0].sentAt).toBeUndefined();
+    expect((await flushPendingFeedback({ online: true, fetchImpl: okFetch() })).sent).toBe(1);
+    expect(note.id).toBe(sent.id);
+  });
+
+  it("respects the off switch unless forced", async () => {
+    await saveFeedbackNote(context, "הערה");
+    setAutoSendEnabled(false);
+    const fetchImpl = okFetch();
+    expect((await flushPendingFeedback({ online: true, fetchImpl })).skipped).toBe("disabled");
+    expect((await flushPendingFeedback({ online: true, fetchImpl, force: true })).sent).toBe(1);
+  });
+
+  it("sends only note text and context, nothing from the notebook", () => {
+    const payload = buildFeedbackPayload({ id: "feedback-1", context, content: "טקסט", createdAt: "2026-12-06T10:00:00.000Z" }, "otzaria");
+    expect(Object.keys(payload).sort()).toEqual(["_captcha", "_subject", "_template", "הקשר", "מזהה הערה", "סביבה", "תוכן", "נוצרה"].sort());
+    expect(payload["תוכן"]).toBe("טקסט");
+  });
+});
