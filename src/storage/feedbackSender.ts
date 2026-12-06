@@ -1,4 +1,5 @@
 import type { FeedbackNote } from "../domain/model";
+import { isOtzariaHost } from "../otzaria/api";
 import { listFeedbackNotes, markFeedbackSent } from "./feedbackStorage";
 
 /**
@@ -15,6 +16,25 @@ const REQUEST_TIMEOUT_MS = 15_000;
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Pick<Response, "ok" | "status" | "json">>;
 
 export interface FlushResult { sent: number; failed: number; skipped: "offline" | "disabled" | "busy" | undefined }
+
+type OtzariaStreamChunk = { type: "response"; status: number; ok: boolean } | { type: "data"; body: string };
+
+/**
+ * בתוך אוצריא, fetch רגיל נחסם (CORS מדף file://), ולכן שולחים דרך network.fetchStream של אוצריא.
+ * דורש: הרשאת network.access ו-network.allowlist במניפסט, וגם שהכתובת תופיע ברשימת ההיתר הרשמית של אוצריא.
+ * עד שהכתובת אושרה שם, הבקשה נדחית וההערות נשארות ממתינות (והעתקה ידנית עובדת).
+ */
+export const otzariaFetch: FetchLike = async (input, init) => {
+  const api = window.Otzaria;
+  if (!api) throw new Error("no Otzaria host");
+  const stream = await (api.call("network.fetchStream", { url: input, method: init?.method ?? "POST", headers: init?.headers, body: init?.body, timeoutMs: 20_000 }) as unknown as Promise<AsyncIterable<OtzariaStreamChunk> & { success?: boolean }>);
+  if (!stream || (stream as { success?: boolean }).success === false || typeof stream[Symbol.asyncIterator] !== "function") throw new Error("network.fetchStream refused");
+  let status = 0, ok = false, text = "";
+  for await (const chunk of stream) {
+    if (chunk.type === "response") { status = chunk.status; ok = chunk.ok; } else text += chunk.body;
+  }
+  return { ok, status, json: async () => JSON.parse(text) as unknown };
+};
 
 export function isAutoSendEnabled(): boolean {
   try { return window.localStorage.getItem(AUTO_SEND_SETTING_KEY) !== "off"; } catch { return true; }
@@ -46,7 +66,7 @@ function isConfirmed(body: unknown): boolean {
   return success === true || success === "true";
 }
 
-export async function sendFeedbackNote(note: FeedbackNote, fetchImpl: FetchLike = (input, init) => fetch(input, init), appMode = "browser"): Promise<boolean> {
+export async function sendFeedbackNote(note: FeedbackNote, fetchImpl: FetchLike = isOtzariaHost() ? otzariaFetch : (input, init) => fetch(input, init), appMode = "browser"): Promise<boolean> {
   const controller = typeof AbortController === "undefined" ? undefined : new AbortController();
   const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : undefined;
   try {
