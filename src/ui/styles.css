@@ -720,3 +720,11 @@ button.part-badge:hover { background: #dde9f2; }
 /* D-151: the dot shows the save state; it used to stay amber also after a successful save. */
 .draft-badge.save-saved span { background: #4f9a6b; }
 .draft-badge.save-error span { background: #c0392b; }
+
+/* D-158: in a narrow window the free drawing groups keep their size and wrap to another row instead of overlapping. */
+.ribbon-actions:has(> .free-group) { flex-wrap: wrap; row-gap: 8px; }
+.ribbon-group.free-group { flex: 0 0 auto; }
+/* The tab bar wraps too, so tab names never run into each other. */
+.ribbon-tabs { flex-wrap: wrap; height: auto; min-height: 36px; }
+.ribbon-tabs > button, .ribbon-tabs .workspace-tab { flex: 0 0 auto; min-height: 35px; }
+@media (max-width: 700px) { .ribbon-tabs { min-height: 39px; } .ribbon-tabs > button, .ribbon-tabs .workspace-tab { min-height: 38px; } }

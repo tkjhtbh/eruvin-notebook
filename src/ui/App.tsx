@@ -2286,8 +2286,6 @@ export function App() {
                   <span>פיקסלים</span>
                 </label>
               </div><span className="ribbon-group-title">עובי</span></div>
-              <div className="ribbon-group free-group"><div className="ribbon-group-actions">
-              </div><span className="ribbon-group-title">עריכה</span></div>
             </>}
             {activeRibbonTab === "home" && <>
               <div className="ribbon-group"><div className="ribbon-group-actions"><ToolbarIconButton icon="new" label="ציור חדש" onClick={startNewDrawing} /><ToolbarIconButton icon="recent" label="ציורים קודמים" onClick={() => void openRecentDrawings()} /></div><span className="ribbon-group-title">ציור</span></div>
