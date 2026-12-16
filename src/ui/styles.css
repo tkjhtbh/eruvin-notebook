@@ -644,7 +644,7 @@ button.part-badge:hover { background: #dde9f2; }
 .free-width-input input { width: 52px; height: 26px; padding: 0 4px; border: 1px solid #c9d3da; border-radius: 6px; text-align: center; font: inherit; color: #263544; }
 .free-width-input input:focus { outline: 2px solid #9cc3dd; border-color: #315b78; }
 .free-color-swatch.free-no-fill { background: linear-gradient(to top left, transparent calc(50% - 1px), #c62828 calc(50% - 1px), #c62828 calc(50% + 1px), transparent calc(50% + 1px)), #fff; }
-.free-widths { display: grid; grid-template-columns: repeat(5, auto); gap: 4px; align-items: center; }
+.free-widths { display: grid; grid-template-columns: repeat(5, auto) auto; gap: 4px; align-items: center; }
 .free-width-button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 32px; height: 46px; padding: 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; cursor: pointer; color: #536574; font-size: 0.65rem; }
 .free-width-button i { display: block; width: 22px; border-radius: 4px; background: #263544; }
 .free-width-button:hover { background: #f3f6f8; border-color: #e4e8eb; }

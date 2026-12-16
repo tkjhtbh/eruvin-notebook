@@ -274,7 +274,12 @@ export function App() {
     const stroke = liveStroke;
     setLiveStroke(undefined); setPolygonCursor(undefined);
     if (!stroke) return;
-    const points = stroke.points.filter((point, index, all) => index === 0 || Math.hypot(point.x - all[index - 1].x, point.y - all[index - 1].y) > 1e-9);
+    let points = stroke.points.filter((point, index, all) => index === 0 || Math.hypot(point.x - all[index - 1].x, point.y - all[index - 1].y) > 1e-9);
+    // Closing by a double click on the first point: the clicks that landed on it are not corners, so drop them.
+    if (close) {
+      const first = points[0];
+      while (points.length > 1 && Math.hypot(points[points.length - 1].x - first.x, points[points.length - 1].y - first.y) <= 10 / cellSize) points = points.slice(0, -1);
+    }
     if (points.length < 2) { setStatus("צורה חופשית: נדרשות לפחות שתי נקודות."); return; }
     if ((draftContext.strokes ?? []).length >= FREE_STROKE_MAX_COUNT) { setStatus("הלוח מלא בציורים חופשיים. מחקו קווים כדי להמשיך."); return; }
     const closed = close && points.length >= 3;
@@ -1241,11 +1246,11 @@ export function App() {
     if (tool === "free" && freeShape === "polygon") {
       if (!liveStroke) {
         setLiveStroke({ id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, fill: freeStyle.fill, points: [worldPoint] });
-        setStatus(polygonCloses ? "צורה חופשית: לחצו נקודה נוספת. לחיצה על הנקודה הראשונה סוגרת את הצורה. לחיצה כפולה, Enter או Esc מסיימים את הקו (פתוח)." : "צורה חופשית (סגירה כבויה): לחצו נקודות. לחיצה כפולה, Enter או Esc מסיימים את הקו.");
-      } else if (polygonCloses && liveStroke.points.length >= 3 && Math.hypot(worldPoint.x - liveStroke.points[0].x, worldPoint.y - liveStroke.points[0].y) <= 10 / cellSize) {
-        finishPolygon(true);
+        setStatus(polygonCloses ? "צורה חופשית: לחצו נקודות. לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחיצה כפולה במקום אחר, Enter או Esc מסיימים קו פתוח." : "צורה חופשית (סגירה כבויה): לחצו נקודות. לחיצה כפולה, Enter או Esc מסיימים קו פתוח.");
       } else if (event.detail >= 2) {
-        finishPolygon(false);
+        // Double click: on the first point it closes the shape (when closing is on); anywhere else it ends the line as open.
+        const onFirst = Math.hypot(worldPoint.x - liveStroke.points[0].x, worldPoint.y - liveStroke.points[0].y) <= 10 / cellSize;
+        finishPolygon(onFirst && polygonCloses);
       } else if (liveStroke.points.length < FREE_STROKE_MAX_POINTS) {
         setLiveStroke({ ...liveStroke, points: [...liveStroke.points, worldPoint] });
       }
@@ -2245,8 +2250,8 @@ export function App() {
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
                 <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "freehand"} onClick={() => { setFreeShape("freehand"); setTool("free"); setSelectedArea(undefined); setStatus("ציור חופשי: גררו על הלוח כדי לצייר."); }}><FreeOptionIcon name="freehand" /><span>חופשי</span></button>
                 <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "straight"} title="קו ישר: גררו. עם Shift הקו נצמד לזוויות של 45°" onClick={() => { setFreeShape("straight"); setTool("free"); setSelectedArea(undefined); setStatus("קו ישר: גררו מנקודת ההתחלה לנקודת הסיום. Shift נועל זווית של 45°."); }}><FreeOptionIcon name="straight" /><span>ישר</span></button>
-                <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "polygon"} title="צורה חופשית: לחצו נקודות אחת אחרי השנייה. לחיצה כפולה, Enter או Esc מסיימים את הקו" onClick={() => { setFreeShape("polygon"); setTool("free"); setSelectedArea(undefined); setStatus("צורה חופשית: לחצו נקודות על הלוח. לחיצה כפולה, Enter או Esc מסיימים את הקו. לחיצה על הנקודה הראשונה סוגרת את הצורה (אם הסגירה פעילה)."); }}><FreeOptionIcon name="polygon" /><span>צורה חופשית</span></button>
-                <button type="button" className="free-option" aria-pressed={!polygonCloses} title={polygonCloses ? "סגירה פעילה: לחיצה על הנקודה הראשונה סוגרת את הצורה. לחצו כדי לכבות ולהשאיר קו פתוח לפי הזוויות שבחרתם" : "סגירה כבויה: הצורה נשארת קו פתוח לפי הנקודות. לחצו כדי להפעיל סגירה"} onClick={() => setPolygonCloses((on) => !on)}><FreeOptionIcon name="close" /><span>{polygonCloses ? "סגירה" : "בלי סגירה"}</span></button>
+                <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "polygon"} title="צורה חופשית: לחצו נקודות אחת אחרי השנייה. לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחיצה כפולה במקום אחר, Enter או Esc מסיימים קו פתוח" onClick={() => { setFreeShape("polygon"); setTool("free"); setSelectedArea(undefined); setStatus("צורה חופשית: לחצו נקודות על הלוח. לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה (אם הסגירה פעילה). לחיצה כפולה במקום אחר, Enter או Esc מסיימים קו פתוח."); }}><FreeOptionIcon name="polygon" /><span>צורה חופשית</span></button>
+                <button type="button" className="free-option" aria-pressed={!polygonCloses} title={polygonCloses ? "סגירה פעילה: לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחצו כדי לכבות ולהשאיר קו פתוח לפי הזוויות שבחרתם" : "סגירה כבויה: הצורה נשארת קו פתוח לפי הנקודות. לחצו כדי להפעיל סגירה"} onClick={() => setPolygonCloses((on) => !on)}><FreeOptionIcon name="close" /><span>{polygonCloses ? "סגירה" : "בלי סגירה"}</span></button>
               </div><span className="ribbon-group-title">צורה</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
                 <button type="button" className="free-option" aria-pressed={freeStyle.kind === "pen"} title="עט: קו מלא" onClick={() => restyleSelected({ kind: "pen" })}><FreeOptionIcon name="pen" /><span>עט</span></button>
