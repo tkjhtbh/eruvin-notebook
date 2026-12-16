@@ -236,8 +236,10 @@ export async function moveExplanationInCollection(explanationId: string, directi
     const other = ordered[index + direction];
     if (index < 0 || !other) return;
     const now = new Date().toISOString();
-    store.put({ ...target, collectionOrder: other.collectionOrder, updatedAt: now });
-    store.put({ ...other, collectionOrder: target.collectionOrder, updatedAt: now });
+    // Renumber the whole collection: cards with an equal or missing order could not be swapped (D-151).
+    ordered[index] = other;
+    ordered[index + direction] = target;
+    ordered.forEach((item, order) => { if (item.collectionOrder !== order) store.put({ ...item, collectionOrder: order, updatedAt: now }); });
     await transactionResult(transaction);
   } finally {
     database.close();
@@ -284,6 +286,8 @@ export async function saveExplanation(
     }
     const now = new Date().toISOString();
     const explanation: DiagramExplanation = {
+      // Saving a drawing again must not take its card out of the collection it belongs to (D-151).
+      ...(existing?.collectionId ? { collectionId: existing.collectionId, ...(existing.collectionOrder !== undefined ? { collectionOrder: existing.collectionOrder } : {}) } : {}),
       id: existing?.id ?? crypto.randomUUID(),
       geometryId: targetGeometry.id,
       title: input.title.trim(),
@@ -291,7 +295,7 @@ export async function saveExplanation(
       ...(input.sourceReference ? { sourceReference: input.sourceReference } : {}),
       tags: withDrawingTags(input.tags, { cells: canonical, overlayCells: extras.overlayCells }),
       content: input.content.trim(),
-      visibility: "private",
+      visibility: existing?.visibility ?? "private",
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };

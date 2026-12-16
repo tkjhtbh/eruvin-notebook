@@ -1,5 +1,5 @@
 import type { FreeStroke } from "../domain/freeStrokes";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { buildVectorScene } from "../domain/vectorScene";
 import { paintPngBackground, pngDimensionsForViewBox, setPng300DpiMetadata, type PngBackground } from "../domain/pngExport";
 import { makeSvgFilename, renderVectorSceneToSvg, type DiagramMode, type ExportFigureSize, type SvgStyle } from "../domain/vectorSvg";
@@ -7,6 +7,7 @@ import { buildPdfPrintHtml } from "../domain/pdfExport";
 import type { CanvasText, CellRecord, OverlayCell } from "../domain/model";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 import { FeedbackButton } from "./FeedbackButton";
+import { downloadBlob, printHtmlInFrame } from "./fileOutput";
 
 /** One drawing of a multi-drawing card, for "כל ציור בנפרד" (D-100). */
 export interface ExportPart {
@@ -75,18 +76,20 @@ export function svgToPng(svg: string, background: PngBackground = "white"): Prom
 }
 
 function downloadPng(blob: Blob, title?: string): void {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = makeSvgFilename(title).replace(/\.svg$/i, ".png");
-  anchor.hidden = true;
-  document.body.append(anchor);
-  anchor.click();
-  anchor.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, makeSvgFilename(title).replace(/\.svg$/i, ".png"));
 }
 
-function ExportDialog({ cells, title, source, geometryId, geometryVersion, overlayCells = [], annotations = [], strokes = [], parts = [], onClose }: Props & { onClose: () => void }) {
+/** A missing layer must be the same array in every render: a new one each time restarts the preview endlessly (D-150). */
+const NO_OVERLAYS: OverlayCell[] = [];
+const NO_ANNOTATIONS: CanvasText[] = [];
+const NO_STROKES: FreeStroke[] = [];
+const NO_PARTS: ExportPart[] = [];
+
+function svgDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+function ExportDialog({ cells, title, source, geometryId, geometryVersion, overlayCells = NO_OVERLAYS, annotations = NO_ANNOTATIONS, strokes = NO_STROKES, parts = NO_PARTS, onClose }: Props & { onClose: () => void }) {
   const canSplit = parts.length >= 2;
   const [separately, setSeparately] = useState(false);
   const [style, setStyle] = useState<SvgStyle>("monochrome");
@@ -98,7 +101,7 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [includeStrokes, setIncludeStrokes] = useState(true);
-  const exportedStrokes = includeStrokes ? strokes : [];
+  const exportedStrokes = includeStrokes ? strokes : NO_STROKES;
   const scene = useMemo(() => buildVectorScene({ cells }, { overlayCells, annotations, strokes: exportedStrokes }), [cells, overlayCells, annotations, exportedStrokes]);
   const svg = useMemo(() => renderVectorSceneToSvg(scene, {
     cells, overlayCells, annotations, style, diagramMode, figureSize, showDimensions, geometryId, geometryVersion,
@@ -106,21 +109,15 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
   }), [scene, cells, overlayCells, annotations, style, diagramMode, figureSize, showDimensions, geometryId, geometryVersion, includeCaption, title, source]);
   const partSvgs = useMemo(() => !separately ? [] : parts.map((part) => ({
     title: part.title,
-    svg: renderVectorSceneToSvg(buildVectorScene({ cells: part.cells }, { overlayCells: part.overlayCells ?? [], annotations: part.annotations ?? [] }), {
+    svg: renderVectorSceneToSvg(buildVectorScene({ cells: part.cells }, { overlayCells: part.overlayCells ?? [], annotations: part.annotations ?? [], strokes: includeStrokes ? part.strokes ?? [] : [] }), {
       cells: part.cells, overlayCells: part.overlayCells ?? [], annotations: part.annotations ?? [], style, diagramMode, figureSize, showDimensions,
       geometryId: part.geometryId, geometryVersion: part.geometryVersion,
       ...(includeCaption ? { caption: { title: part.title, source: part.source ?? source } } : {}),
     }),
-  })), [separately, parts, style, diagramMode, figureSize, showDimensions, includeCaption, source]);
+  })), [separately, parts, style, diagramMode, figureSize, showDimensions, includeCaption, includeStrokes, source]);
   // Everything that is exported: the whole drawing, or each drawing of a multi-drawing card.
   const outputs = useMemo(() => separately && partSvgs.length ? partSvgs : [{ title: title ?? "", svg }], [separately, partSvgs, title, svg]);
-  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
-
-  useEffect(() => {
-    const urls = outputs.map((output) => URL.createObjectURL(new Blob([output.svg], { type: "image/svg+xml;charset=utf-8" })));
-    setPreviewUrls(urls);
-    return () => urls.forEach((url) => URL.revokeObjectURL(url));
-  }, [outputs]);
+  const previewUrls = useMemo(() => outputs.map((output) => svgDataUrl(output.svg)), [outputs]);
 
   const copyToWord = async () => {
     setBusy(true);
@@ -152,17 +149,8 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
   };
 
   const saveSvg = () => {
-    for (const output of outputs) {
-      const url = URL.createObjectURL(new Blob([output.svg], { type: "image/svg+xml;charset=utf-8" }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = makeSvgFilename(output.title);
-      anchor.hidden = true;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }
+    for (const output of outputs) downloadBlob(new Blob([output.svg], { type: "image/svg+xml;charset=utf-8" }), makeSvgFilename(output.title));
+    setStatus(outputs.length > 1 ? `${outputs.length} קובצי SVG הורדו.` : "קובץ SVG הורד.");
   };
 
   const copySvg = async () => {
@@ -180,25 +168,17 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
   };
 
   const savePdf = () => {
-    const printWindow = window.open("", "_blank");
-    if (!printWindow) {
-      setStatus("הדפדפן חסם את חלון ההדפסה. אפשר לאפשר חלונות קופצים לאתר המקומי ולנסות שוב.");
-      return;
-    }
     try {
-      printWindow.document.open();
-      printWindow.document.write(buildPdfPrintHtml(outputs.map((output) => output.svg), title));
-      printWindow.document.close();
+      printHtmlInFrame(buildPdfPrintHtml(outputs.map((output) => output.svg), title));
       setStatus("נפתח חלון הדפסה עם התרשים. כדי לשמור קובץ, בחרו „שמירה כ-PDF”.");
     } catch {
-      printWindow.close();
-      setStatus("פתיחת חלון ה-PDF נכשלה. נסו שוב מתוך לחיצה על הכפתור.");
+      setStatus("פתיחת חלון ההדפסה נכשלה. אפשר לשמור PNG או SVG במקום.");
     }
   };
 
   return <div className="modal-overlay" role="presentation"><section className="explanation-dialog diagram-export-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="diagram-export-title">
     <div className="dialog-heading"><div><p className="eyebrow">ייצוא תרשים</p><h2 id="diagram-export-title">{title || "ציור מהלוח"}</h2></div><div className="dialog-heading-actions"><FeedbackButton variant="dialog" label="הערה על חלון הייצוא" context={{ location: "חלון ייצוא של ציור", targetId: geometryId, targetLabel: title || "ציור מהלוח", details: `סגנון: ${style === "monochrome" ? "שחור־לבן" : "צבעוני"}; תצוגה: ${diagramMode === "cells" ? "משבצות" : "קווים"}; מספרים: ${showDimensions ? "מוצגים" : "מוסתרים"}; כותרת ומקור: ${includeCaption ? "כלולים" : "לא כלולים"}` }} /><button type="button" className="icon-button" aria-label="סגור חלון ייצוא" onClick={onClose}>×</button></div></div>
-    <div className={`diagram-export-preview ${pngBackground === "transparent" ? "transparent-preview" : ""} ${previewUrls.length > 1 ? "multi-preview" : ""}`}>{previewUrls.map((url, index) => <img key={url} src={url} alt={previewUrls.length > 1 ? `תצוגה מקדימה: ${outputs[index]?.title ?? ""}` : "תצוגה מקדימה של התרשים לייצוא"} />)}</div>
+    <div className={`diagram-export-preview ${pngBackground === "transparent" ? "transparent-preview" : ""} ${previewUrls.length > 1 ? "multi-preview" : ""}`}>{previewUrls.map((url, index) => <img key={index} src={url} alt={previewUrls.length > 1 ? `תצוגה מקדימה: ${outputs[index]?.title ?? ""}` : "תצוגה מקדימה של התרשים לייצוא"} />)}</div>
     <div className="export-options-grid">
       <div className="export-options-column">
         {canSplit && <fieldset className="export-style-options"><legend>כרטיס מרובה ציורים</legend>
@@ -239,9 +219,9 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
 
 export function DiagramExportActions(props: Props) {
   const [open, setOpen] = useState(false);
-  const hasDiagram = props.cells.length > 0 || Boolean(props.overlayCells?.length || props.annotations?.length);
+  const hasDiagram = props.cells.length > 0 || Boolean(props.overlayCells?.length || props.annotations?.length || props.strokes?.length);
   return <>
     <ToolbarIconButton icon="export" label="ייצוא ציור" onClick={() => setOpen(true)} disabled={!hasDiagram} />
-    {open && <ExportDialog {...props} onClose={() => setOpen(false)} />}
+    {open && hasDiagram && <ExportDialog {...props} onClose={() => setOpen(false)} />}
   </>;
 }

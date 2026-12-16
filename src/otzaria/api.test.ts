@@ -23,6 +23,14 @@ describe("Otzaria host bridge", () => {
     }));
   });
 
+  it("waits for Otzaria when the page starts before it is ready (D-151)", async () => {
+    let calls = 0;
+    const call = vi.fn(async () => { calls += 1; if (calls < 3) throw new Error("Otzaria SDK not ready yet"); return { success: true }; });
+    window.Otzaria = { call, on: vi.fn() } satisfies OtzariaApi;
+    await saveOtzariaBackup({} as never);
+    expect(call).toHaveBeenCalledTimes(3);
+  });
+
   it("applies Otzaria colors without changing the notebook's typography or sizing", () => {
     let bootListener: ((payload: unknown) => void) | undefined;
     const on = vi.fn((eventName: string, listener: (payload: unknown) => void) => {

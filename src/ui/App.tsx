@@ -43,6 +43,7 @@ import { ToolbarIconButton } from "./ToolbarIconButton";
 import { RecentDraftsDialog } from "./RecentDraftsDialog";
 import { FolderSettingsDialog } from "./FolderSettingsDialog";
 import { CanvasTextDialog } from "./CanvasTextDialog";
+import { downloadBlob } from "./fileOutput";
 import { isOtzariaHost, loadOtzariaBackup, saveOtzariaBackup } from "../otzaria/api";
 import { startFeedbackAutoSend } from "../storage/feedbackSender";
 
@@ -189,7 +190,11 @@ export function App() {
   const pluginStorageReadyRef = useRef(false);
   const folderWriteTimerRef = useRef<number | undefined>(undefined);
   const autoSaveSignatureRef = useRef("");
-  const autoSaveInFlightRef = useRef(false);
+  const autoSaveInFlightRef = useRef<Promise<unknown> | null>(null);
+  /** Grows whenever another drawing takes over the board, so a slow automatic save cannot link it to the previous card (D-151). */
+  const boardSessionRef = useRef(0);
+  /** The stored draft could not be read: an empty board must not be written over it. */
+  const draftLoadFailedRef = useRef(false);
   const autoSaveTimerRef = useRef<number | undefined>(undefined);
   const initializedCameraRef = useRef(false);
   const [cells, setCells] = useState(() => new Map<string, CellRecord>());
@@ -212,6 +217,9 @@ export function App() {
   const [loaded, setLoaded] = useState(false);
   const [saveState, setSaveState] = useState<"loading" | "saved" | "saving" | "error">("loading");
   const [draftContext, setDraftContext] = useState<DraftContext>({});
+  /** The newest board details, also for code that started before the last render. */
+  const draftContextRef = useRef(draftContext);
+  draftContextRef.current = draftContext;
   const [showLibrary, setShowLibrary] = useState(false);
   const [showBackupDialog, setShowBackupDialog] = useState(false);
   const [showFolderSettings, setShowFolderSettings] = useState(false);
@@ -321,7 +329,7 @@ export function App() {
       for (const key of drawing.cellKeys) result.set(key, info);
     });
     return result;
-  }, [cardContext, cellList]);
+  }, [cardContext, cellList, draftContext.overlayCells]);
   const selectedOverrides = selectedArea?.filter((cell) => cell.count).length ?? 0;
   const cornerKeys = useMemo(() => cornerCellKeys(countedCells), [countedCells]);
   const openCornerKeys = useMemo(() => openCornerCellKeys(countedCells), [countedCells]);
@@ -359,6 +367,17 @@ export function App() {
     setHistory(next);
   }, []);
 
+  /** Must be called whenever a different drawing takes over the board. */
+  const beginBoard = useCallback(() => {
+    boardSessionRef.current += 1;
+    sequenceSessionRef.current = null;
+    sequenceGroupRef.current = null;
+    historyRef.current = EMPTY_HISTORY;
+    setHistory(EMPTY_HISTORY);
+    setSelectedArea(undefined);
+    setSelectedStrokeId(undefined);
+  }, []);
+
   const applyHistory = useCallback((direction: "undo" | "redo") => {
     if ((direction === "undo" ? historyRef.current.past : historyRef.current.future).length === 0) {
       setStatus(direction === "undo" ? "אין פעולה לבטל" : "אין פעולה לשחזר");
@@ -373,7 +392,7 @@ export function App() {
     if (result.layers) setDraftContext((current) => ({ ...current, ...result.layers }));
     setSelectedArea(undefined);
     setStatus(direction === "undo" ? "הפעולה בוטלה" : "הפעולה שוחזרה");
-  }, [draftContext.annotations, draftContext.overlayCells, updateCells]);
+  }, [draftContext.annotations, draftContext.overlayCells, draftContext.strokes, updateCells]);
 
   /**
    * What goes with a drawing besides its wall cells: its diagonals, whole (D-126), and the texts inside the
@@ -450,7 +469,7 @@ export function App() {
           localBackup.drafts = localDrafts;
           const hostBackup = await loadOtzariaBackup();
           const hostDrafts = hostBackup?.drafts ?? [];
-          const hasLocalContent = localBackup.geometries.length > 0 || localBackup.explanations.length > 0 || localBackup.collections.length > 0 || localDrafts.some((item) => item.id !== "active-board" || item.cells.length > 0 || Boolean(item.title?.trim() || item.explanation?.trim() || item.overlayCells?.length || item.annotations?.length));
+          const hasLocalContent = localBackup.geometries.length > 0 || localBackup.explanations.length > 0 || localBackup.collections.length > 0 || localDrafts.some((item) => item.id !== "active-board" || item.cells.length > 0 || Boolean(item.title?.trim() || item.explanation?.trim() || item.overlayCells?.length || item.annotations?.length || item.strokes?.length));
           const latestLocalChange = Math.max(0, ...localDrafts.map((item) => Date.parse(item.updatedAt) || 0), ...localBackup.explanations.map((item) => Date.parse(item.updatedAt) || 0), ...localBackup.collections.map((item) => Date.parse(item.updatedAt) || 0));
           const latestHostChange = hostBackup ? Math.max(0, ...hostDrafts.map((item) => Date.parse(item.updatedAt) || 0), ...hostBackup.explanations.map((item) => Date.parse(item.updatedAt) || 0), ...hostBackup.collections.map((item) => Date.parse(item.updatedAt) || 0)) : 0;
           if (hostBackup && hasLocalContent && latestLocalChange > latestHostChange) {
@@ -458,8 +477,8 @@ export function App() {
             setFolderSyncStatus("נשמרו הנתונים המקומיים הקיימים באחסון אוצריא.");
           } else if (hostBackup) {
             replacingFolderDataRef.current = true;
-            await replaceNotebookWithBackup(hostBackup);
-            replacingFolderDataRef.current = false;
+            try { await replaceNotebookWithBackup(hostBackup); }
+            finally { replacingFolderDataRef.current = false; }
             draft = await loadActiveDraft();
             setFolderSyncStatus("הנתונים נטענו מאוצריא.");
           } else {
@@ -472,6 +491,7 @@ export function App() {
           pluginStorageReadyRef.current = false;
           setFolderSyncError(error instanceof Error ? error.message : "שמירה באוצריא נכשלה.");
           setFolderSyncStatus("הטיוטה המקומית נשארה זמינה, אך הגיבוי באוצריא לא הסתנכרן.");
+          setStatus("לא הצלחנו להתחבר לאחסון של אוצריא. הציורים נשמרים במחשב הזה; כדאי לרענן את התוסף או לייצא גיבוי.");
         }
       } else {
         try {
@@ -481,8 +501,8 @@ export function App() {
           const shared = await readSharedFolderBackup();
           if (shared.exists && shared.backup) {
             replacingFolderDataRef.current = true;
-            await replaceNotebookWithBackup(shared.backup);
-            replacingFolderDataRef.current = false;
+            try { await replaceNotebookWithBackup(shared.backup); }
+            finally { replacingFolderDataRef.current = false; }
             folderRevisionRef.current = shared.revision;
             draft = await loadActiveDraft();
             setFolderSyncStatus("הנתונים נטענו מתיקיית המחברת.");
@@ -512,6 +532,7 @@ export function App() {
       void requestPersistentStorage().catch(() => false);
     })().catch((error: unknown) => {
       if (!active) return;
+      draftLoadFailedRef.current = true;
       setLoaded(true);
       setSaveState("error");
       setStatus(error instanceof Error ? error.message : "טעינת הטיוטה נכשלה");
@@ -521,6 +542,10 @@ export function App() {
 
   useEffect(() => {
     if (!loaded) return;
+    if (draftLoadFailedRef.current) {
+      if (cells.size === 0 && !draftContext.title && !draftContext.explanation && !draftContext.overlayCells?.length && !draftContext.annotations?.length && !draftContext.strokes?.length) return;
+      draftLoadFailedRef.current = false;
+    }
     setSaveState("saving");
     const timer = window.setTimeout(() => {
       void saveActiveDraft([...cells.values()], draftContext).then(() => setSaveState("saved")).catch((error: unknown) => {
@@ -532,7 +557,7 @@ export function App() {
   }, [cells, draftContext, loaded]);
 
   useEffect(() => {
-    if (!loaded || (!folderReadyRef.current && !(isOtzariaHost() && pluginStorageReadyRef.current))) return;
+    if (!loaded) return;
     const persistFolderSnapshot = () => {
       if (replacingFolderDataRef.current || (!folderReadyRef.current && !(isOtzariaHost() && pluginStorageReadyRef.current))) return;
       window.clearTimeout(folderWriteTimerRef.current);
@@ -549,7 +574,8 @@ export function App() {
           setFolderSyncStatus(isOtzariaHost() ? "נשמר באוצריא." : "נשמר בתיקיית הנתונים.");
           setFolderSyncError("");
         }).catch((error: unknown) => {
-          if (isOtzariaHost()) pluginStorageReadyRef.current = false;
+          // In Otzaria the next change tries again; stopping here would leave the rest of the session without a copy (D-151).
+          if (isOtzariaHost()) setStatus("השמירה באוצריא נכשלה. הציור שמור במחשב הזה, וננסה שוב בשינוי הבא.");
           else folderReadyRef.current = false;
           setFolderSyncError(error instanceof Error ? error.message : "שמירה בתיקיית הנתונים נכשלה.");
           setFolderSyncStatus(isOtzariaHost() ? "העריכה נשמרה מקומית, אך לא באוצריא." : "העריכה נשמרה בדפדפן, אך לא בתיקייה המשותפת.");
@@ -565,7 +591,7 @@ export function App() {
 
   useEffect(() => {
     if (!loaded) return;
-    const flush = () => { void saveActiveDraft([...cellsRef.current.values()], draftContext); };
+    const flush = () => { if (!draftLoadFailedRef.current) void saveActiveDraft([...cellsRef.current.values()], draftContextRef.current).catch(() => undefined); };
     const onVisibilityChange = () => { if (document.visibilityState === "hidden") flush(); };
     window.addEventListener("pagehide", flush);
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -606,7 +632,8 @@ export function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (showLibrary) return;
+      // While a window is open the keys belong to it: Delete or an arrow there must not change the board behind it.
+      if (showLibrary || document.querySelector(".modal-overlay, [aria-modal='true']")) return;
       const target = event.target;
       if (isTextEntryTarget(target)) return;
       // Letter shortcuts use the physical key (event.code), so Ctrl+Z works on a Hebrew layout too, where event.key is "ז".
@@ -991,29 +1018,24 @@ export function App() {
   const exportBackup = async () => {
     const backup = await createNotebookBackup([...cellsRef.current.values()], draftContext);
     const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `מחברת-עירובין-${new Date().toISOString().slice(0, 10)}.json`;
-    anchor.click();
+    downloadBlob(blob, `מחברת-עירובין-${new Date().toISOString().slice(0, 10)}.json`);
     markBackupCompleted();
     setBackupStatus(getBackupReminderStatus());
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const importBackup = async (file: File) => {
-    if ((cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length) && !window.confirm("ייבוא הגיבוי יחליף את הטיוטה הפעילה. הציורים שכבר שמורים בספריה לא יימחקו. להמשיך?")) {
+    if ((cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length || draftContext.strokes?.length) && !window.confirm("ייבוא הגיבוי יחליף את הטיוטה הפעילה. הציורים שכבר שמורים בספריה לא יימחקו. להמשיך?")) {
       throw new Error("הייבוא בוטל.");
     }
-    const backup = importNotebookBackup(JSON.parse(await file.text()) as unknown);
-    const imported = await backup;
+    let content: unknown;
+    try { content = JSON.parse(await file.text()); } catch { throw new Error("הקובץ שנבחר אינו קובץ גיבוי של המחברת."); }
+    const imported = await importNotebookBackup(content, { replaceActiveDraft: true });
     markBackupCompleted(imported.exportedAt);
     setBackupStatus(getBackupReminderStatus());
     const draft = imported.drafts?.find((item) => item.id === "active-board");
     const next = new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
+    beginBoard();
     updateCells(next);
-    historyRef.current = EMPTY_HISTORY;
-    setHistory(EMPTY_HISTORY);
     setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], strokes: draft?.strokes ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
     setStatus("הגיבוי נטען לדפדפן הזה");
   };
@@ -1024,11 +1046,9 @@ export function App() {
     finally { replacingFolderDataRef.current = false; }
     folderRevisionRef.current = revision;
     const draft = await loadActiveDraft();
+    beginBoard();
     updateCells(new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell])));
     setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], strokes: draft?.strokes ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
-    historyRef.current = EMPTY_HISTORY;
-    setHistory(EMPTY_HISTORY);
-    setSelectedArea(undefined);
   };
 
   const chooseDataFolder = async () => {
@@ -1686,8 +1706,12 @@ export function App() {
     const layersBefore = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [], strokes: draftContext.strokes ?? [] };
     const layersAfter = { overlayCells: [], annotations: [], strokes: [] };
     const empty = new Map<string, CellRecord>();
+    boardSessionRef.current += 1;
+    sequenceSessionRef.current = null;
+    sequenceGroupRef.current = null;
     updateCells(empty);
     setSelectedArea(undefined);
+    setSelectedStrokeId(undefined);
     setDraftContext({});
     commitAction("ניקוי לוח", changes, { before: layersBefore, after: layersAfter });
     setStatus("הלוח נוקה");
@@ -1819,6 +1843,13 @@ export function App() {
    * drawing in the recent drafts instead, so nothing blocks and nothing is lost (D-134).
    */
   const autoSaveNamedDrawing = useCallback(async (leaving = false): Promise<false | "library" | "draft"> => {
+    // A save already running finishes first: leaving must not be refused, and must not create the card twice (D-151).
+    if (autoSaveInFlightRef.current) {
+      if (!leaving) return false;
+      while (autoSaveInFlightRef.current) await autoSaveInFlightRef.current;
+    }
+    const draftContext = draftContextRef.current;
+    const session = boardSessionRef.current;
     const title = draftContext.title?.trim() ?? "";
     const cellsSnapshot = [...cellsRef.current.values()];
     const overlays = draftContext.overlayCells ?? [];
@@ -1826,9 +1857,10 @@ export function App() {
     if (!title || (cellsSnapshot.length === 0 && overlays.length === 0 && annotations.length === 0)) return false;
     const strokes = draftContext.strokes ?? [];
     const signature = JSON.stringify([title, draftContext.explanation ?? "", cellsSnapshot, overlays, annotations, strokes]);
-    if (signature === autoSaveSignatureRef.current) return "library";
-    if (autoSaveInFlightRef.current) return false;
-    autoSaveInFlightRef.current = true;
+    const alreadySaved = signature === autoSaveSignatureRef.current;
+    if (alreadySaved && !leaving) return "library";
+    let finish: () => void = () => undefined;
+    autoSaveInFlightRef.current = new Promise<void>((resolve) => { finish = resolve; });
     try {
       const library = await loadLibrary();
       const existing = draftContext.explanationId ? library.explanations.find((item) => item.id === draftContext.explanationId) : undefined;
@@ -1841,6 +1873,7 @@ export function App() {
         await saveDraftSnapshot(cellsSnapshot, context);
         return "draft";
       }
+      if (alreadySaved && existing) return "library";
       const note = existing ? library.notes.find((item) => item.explanationId === existing.id)?.content ?? "" : "";
       const input: ExplanationInput = {
         title,
@@ -1857,8 +1890,12 @@ export function App() {
       if (matchedExistingGeometry) result = await saveBoard({ ...options, mode: "single", duplicateAction: "attach" });
       if (result.kind !== "saved") throw new Error("שמירת הציור בספריה לא הושלמה.");
       const saved = result;
-      autoSaveSignatureRef.current = signature;
-      setDraftContext((current) => ({ ...current, explanationId: saved.explanation.id, baseGeometryId: saved.geometry.id }));
+      if (session === boardSessionRef.current) {
+        const link = { explanationId: saved.explanation.id, baseGeometryId: saved.geometry.id };
+        autoSaveSignatureRef.current = signature;
+        draftContextRef.current = { ...draftContextRef.current, ...link };
+        setDraftContext((current) => ({ ...current, ...link }));
+      }
       setStatus(matchedExistingGeometry ? "הציור נשמר לצד הסבר קיים לאותה צורה" : savedMessage(saved, "הציור נשמר בספריה"));
       setCardContextVersion((value) => value + 1);
       return "library";
@@ -1866,7 +1903,8 @@ export function App() {
       setStatus(error instanceof Error ? error.message : "השמירה האוטומטית בספריה נכשלה.");
       return false;
     } finally {
-      autoSaveInFlightRef.current = false;
+      autoSaveInFlightRef.current = null;
+      finish();
     }
   }, [draftContext]);
 
@@ -1912,7 +1950,7 @@ export function App() {
     if (!container || !isMultiCard(container)) return;
     const title = cardContext.titles.get(partId) ?? "הציור";
     if (!window.confirm(`לנתק את „${title}” מהכרטיס „${container.title}”? הציור יישאר בספריה ככרטיס רגיל.`)) return;
-    if (!(await autoSaveNamedDrawing())) return;
+    if (!(await autoSaveNamedDrawing(true))) return;
     try {
       await detachPart(container.id, partId);
       await openCardById(container.id, false, true);
@@ -1931,17 +1969,15 @@ export function App() {
   };
 
   const openGeometry = (geometry: DiagramGeometry, explanation?: DiagramExplanation, skipConfirm = false): boolean => {
-    const currentHasUnsavedDrawing = (cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length) && geometry.id !== draftContext.baseGeometryId;
+    const currentHasUnsavedDrawing = (cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length || draftContext.strokes?.length) && geometry.id !== draftContext.baseGeometryId;
     if (!skipConfirm && currentHasUnsavedDrawing && !window.confirm("להחליף את הטיוטה הפעילה? ציורים שכבר נשמרו בספריה יישארו שם.")) return false;
     if (explanation && isMultiCard(explanation)) {
       void openMultiCard(explanation, geometry);
       return true;
     }
     const next = new Map(geometry.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
+    beginBoard();
     updateCells(next);
-    setSelectedArea(undefined);
-    historyRef.current = EMPTY_HISTORY;
-    setHistory(EMPTY_HISTORY);
     // An existing ordinary card keeps its form until the user changes it in the save window (D-096).
     setDraftContext(explanation ? { explanationId: explanation.id, baseGeometryId: geometry.id, title: explanation.title, explanation: explanation.content, overlayCells: geometry.overlayCells ?? [], strokes: geometry.strokes ?? [], annotations: geometry.annotations ?? [], saveMode: "single" } : { overlayCells: geometry.overlayCells ?? [], strokes: geometry.strokes ?? [], annotations: geometry.annotations ?? [] });
     setShowCanvasExplanation(false);
@@ -1965,10 +2001,8 @@ export function App() {
       });
       const { positions, moved } = resolvePartCollisions(placed);
       const board = composeParts(placed.map((part, index) => ({ ...part, ...positions[index]! })));
+      beginBoard();
       updateCells(new Map(board.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell])));
-      setSelectedArea(undefined);
-      historyRef.current = EMPTY_HISTORY;
-      setHistory(EMPTY_HISTORY);
       const geometryId = library.explanations.find((item) => item.id === container.id)?.geometryId ?? combined.id;
       setDraftContext({ explanationId: container.id, baseGeometryId: geometryId, title: container.title, explanation: container.content, overlayCells: board.overlayCells, annotations: board.annotations, strokes: board.strokes, saveMode: "multi" });
       setShowCanvasExplanation(false);
@@ -1982,8 +2016,15 @@ export function App() {
     }
   };
 
+  /** The last change is saved first, so the library never shows (and opens) an older version of the drawing on the board. */
+  const openLibrary = async () => {
+    while (autoSaveInFlightRef.current) await autoSaveInFlightRef.current;
+    if (draftContextRef.current.title?.trim()) await autoSaveNamedDrawing(false);
+    setShowLibrary(true);
+  };
+
   const startNewDrawing = async () => {
-    const hadPrevious = cellsRef.current.size > 0 || Boolean(draftContext.title?.trim() || draftContext.explanation?.trim() || draftContext.overlayCells?.length || draftContext.annotations?.length);
+    const hadPrevious = cellsRef.current.size > 0 || Boolean(draftContext.title?.trim() || draftContext.explanation?.trim() || draftContext.overlayCells?.length || draftContext.annotations?.length || draftContext.strokes?.length);
     const namedWithGeometry = Boolean(draftContext.title?.trim() && (cellsRef.current.size > 0 || draftContext.overlayCells?.length || draftContext.annotations?.length));
     let savedAsDraft = false;
     if (namedWithGeometry) {
@@ -2000,10 +2041,8 @@ export function App() {
         return;
       }
     }
+    beginBoard();
     updateCells(new Map());
-    setSelectedArea(undefined);
-    historyRef.current = EMPTY_HISTORY;
-    setHistory(EMPTY_HISTORY);
     setDraftContext({});
     setShowCanvasExplanation(false);
     setPreviousDraftSaved(savedAsDraft);
@@ -2024,16 +2063,14 @@ export function App() {
 
   const openSavedDraft = async (draft: StoredDraft) => {
     try {
-      if (cellsRef.current.size > 0 || draftContext.title?.trim() || draftContext.explanation?.trim() || draftContext.overlayCells?.length || draftContext.annotations?.length) {
+      if (cellsRef.current.size > 0 || draftContext.title?.trim() || draftContext.explanation?.trim() || draftContext.overlayCells?.length || draftContext.annotations?.length || draftContext.strokes?.length) {
         await saveDraftSnapshot([...cellsRef.current.values()], draftContext);
       }
       const restored = await activateDraftSnapshot(draft.id);
       const next = new Map(restored.cells.map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell]));
+      beginBoard();
       updateCells(next);
       setDraftContext({ explanationId: restored.explanationId, baseGeometryId: restored.baseGeometryId, title: restored.title ?? "", explanation: restored.explanation ?? "", overlayCells: restored.overlayCells ?? [], strokes: restored.strokes ?? [], annotations: restored.annotations ?? [], saveMode: restored.saveMode });
-      historyRef.current = EMPTY_HISTORY;
-      setHistory(EMPTY_HISTORY);
-      setSelectedArea(undefined);
       setShowRecentDrafts(false);
       setPreviousDraftSaved(false);
       setStatus("הטיוטה נפתחה");
@@ -2074,15 +2111,15 @@ export function App() {
     return first ? partByCell.get(cellKey(first)) : undefined;
   })();
   // "כל ציור בנפרד" in the board's export window (D-100): every separate drawing, named like its own card.
-  const boardExportParts = activeRibbonTab !== "home" ? undefined : (() => {
-    const drawings = splitBoardIntoDrawings({ cells: cellList, overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] });
+  const boardExportParts = useMemo(() => activeRibbonTab !== "home" ? undefined : (() => {
+    const drawings = splitBoardIntoDrawings({ cells: cellList, overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [], strokes: draftContext.strokes ?? [] });
     if (drawings.length < 2) return undefined;
     return drawings.map((drawing, index) => {
       const first = drawing.cells[0];
       const part = first ? partByCell.get(cellKey(first)) : undefined;
-      return { title: part?.title || automaticPartTitle(draftContext.title ?? "", index), cells: drawing.cells, overlayCells: drawing.overlayCells, annotations: drawing.annotations, geometryVersion: drawing.overlayCells.length || drawing.annotations.length ? 2 : 1 };
+      return { title: part?.title || automaticPartTitle(draftContext.title ?? "", index), cells: drawing.cells, overlayCells: drawing.overlayCells, annotations: drawing.annotations, strokes: drawing.strokes, geometryVersion: drawing.overlayCells.length || drawing.annotations.length ? 2 : 1 };
     });
-  })();
+  })(), [activeRibbonTab, cellList, draftContext.annotations, draftContext.overlayCells, draftContext.strokes, draftContext.title, partByCell]);
   const contextPart = cellContextMenu ? partByCell.get(cellKey(cellContextMenu.cell)) ?? (contextPick.cells[0] ? partByCell.get(cellKey(contextPick.cells[0])) : undefined) : undefined;
   const legendGroup = <div className="ribbon-group legend-group"><div className="ribbon-group-actions"><div className="legend" aria-label="מקרא סוגי משבצות">{CELL_TYPES.map((type) => <span key={type.id}><i className={`legend-swatch ${type.id}`} />{type.label}</span>)}<span><i className="legend-swatch empty" />ריק</span><span><i className="legend-swatch built-not-counted" />בנוי, לא נספר</span><span><i className="legend-swatch open-not-counted" />פרוץ, לא נספר</span></div></div><span className="ribbon-group-title">מקרא</span></div>
   if (showLibrary) return <LibraryScreen
@@ -2090,7 +2127,7 @@ export function App() {
     onRecent={() => void openRecentDrawings()}
     onNew={startNewDrawing}
     onOpen={openGeometry}
-    onBackup={() => setShowBackupDialog(true)}
+    onBackup={() => { setShowLibrary(false); setShowBackupDialog(true); }}
   />;
 
   return (
@@ -2111,7 +2148,7 @@ export function App() {
               <ToolbarIconButton icon="redo" label="ביצוע מחדש (Ctrl+Y)" disabled={history.future.length === 0} onClick={() => applyHistory("redo")} />
             </div>
             {([["home", "בית"], ["free", "ציור חופשי"], ["view", "תצוגה"], ["description", "ציור לפי תיאור"]] as const).map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={activeRibbonTab === id} className={activeRibbonTab === id ? "active" : ""} onClick={() => setActiveRibbonTab(id)}>{label}</button>)}
-            <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => setShowLibrary(true)} onRecent={() => void openRecentDrawings()} />
+            <WorkspaceTabs active="board" onBoard={() => setShowLibrary(false)} onLibrary={() => void openLibrary()} onRecent={() => void openRecentDrawings()} />
           </div>
           {activeRibbonTab !== "description" ? <div className="ribbon-actions" role="toolbar" aria-label="פקודות הלוח">
             {activeRibbonTab === "home" && <>

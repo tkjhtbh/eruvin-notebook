@@ -148,7 +148,7 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     maxY = Math.max(maxY, item.y + item.text.split("\n").length * item.fontSize / 32 * 1.25);
     return { kind: "text", id: item.id, position: { x: fractionFromNumber(item.x), y: fractionFromNumber(item.y) }, text: item.text, fontSize: item.fontSize, bold: item.bold, italic: item.italic, underline: item.underline, color: item.color, ...(item.isComment ? { isComment: true } : {}) };
   });
-  if (polygons.length === 0 && texts.length === 0) return { sceneVersion: 1, bounds: null, primitives: [] };
+  if (polygons.length === 0 && texts.length === 0 && !options.strokes?.length) return { sceneVersion: 1, bounds: null, primitives: [] };
 
   const lines: VectorLinePrimitive[] = [];
   const groups = [...edges.entries()].sort(([a], [b]) => a.localeCompare(b));

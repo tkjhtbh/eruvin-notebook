@@ -706,3 +706,9 @@ button.part-badge:hover { background: #dde9f2; }
 .feedback-reply-email input { padding: 8px 10px; border: 1px solid var(--color-outline, #dce3e8); border-radius: var(--radius); font: inherit; }
 .feedback-send-status { margin: 10px 0 0; padding: 9px 11px; border-radius: var(--radius); background: var(--surface-panel, #f3f5f7); font-weight: 600; overflow-wrap: anywhere; }
 .feedback-note-content small { display: block; margin-top: 4px; }
+
+/* D-151: the export window opens from inside the ribbon, which forbids line breaks; its texts were cut off. */
+.modal-overlay { white-space: normal; }
+/* D-151: the dot shows the save state; it used to stay amber also after a successful save. */
+.draft-badge.save-saved span { background: #4f9a6b; }
+.draft-badge.save-error span { background: #c0392b; }

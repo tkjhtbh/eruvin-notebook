@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { DiagramTableRow } from "../domain/tableExport";
 import type { DiagramMode } from "../domain/vectorSvg";
 import { FeedbackButton } from "./FeedbackButton";
+import { downloadBlob } from "./fileOutput";
 
 /** `buildRows(separately)`: with `separately`, a multi-drawing card gives one row per drawing (D-100). */
 export function BatchExportDialog({ buildRows, hasMulti = false, onClose }: { buildRows: (separately: boolean) => DiagramTableRow[]; hasMulti?: boolean; onClose: () => void }) {
@@ -16,15 +17,7 @@ export function BatchExportDialog({ buildRows, hasMulti = false, onClose }: { bu
     try {
       const { createDiagramTableDocx } = await import("./docxExport");
       const blob = await createDiagramTableDocx(rows, includeDetails, diagramMode);
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "טבלת-ציורים.docx";
-      anchor.hidden = true;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      downloadBlob(blob, "טבלת-ציורים.docx");
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "יצירת קובץ הייצוא נכשלה.");

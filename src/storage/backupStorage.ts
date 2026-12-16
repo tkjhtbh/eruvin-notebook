@@ -145,12 +145,22 @@ export function validateNotebookBackup(value: unknown): LibraryBackup {
     return new Set(partIds).size !== partIds.length || partIds.some((id) => id === row.id || !explanationIds.has(id) || multiIds.has(id));
   })) throw new Error("קובץ הגיבוי פגום: כרטיס מרובה ציורים מפנה לכרטיס חסר, לעצמו או לכרטיס מרובה ציורים אחר.");
   if (links.some((row) => !explanationIds.has(row.fromExplanationId) || !explanationIds.has(row.toExplanationId) || row.fromExplanationId === row.toExplanationId || !row.condition.trim())) throw new Error("קובץ הגיבוי פגום: קישור מפנה להסבר חסר, לעצמו או ללא תנאי.");
-  if (drafts.some((row) => (row.explanationId && !explanationIds.has(row.explanationId)) || (row.baseGeometryId && !geometryIds.has(row.baseGeometryId)))) throw new Error("קובץ הגיבוי פגום: הטיוטה מפנה לנתון חסר.");
+  // A draft may outlive the card it was opened from (the card was deleted in the library). The drawing
+  // itself is whole, so only the dead link is dropped; refusing the file would lock the whole notebook (D-151).
+  const linkedDrafts = drafts.map((row) => {
+    const { explanationId, baseGeometryId, ...draft } = row;
+    return {
+      ...draft,
+      ...(explanationId && explanationIds.has(explanationId) ? { explanationId } : {}),
+      ...(baseGeometryId && geometryIds.has(baseGeometryId) ? { baseGeometryId } : {}),
+    } as DiagramDraft;
+  });
   unique(links, "קישורים");
-  return { format: "eruvin-notebook-backup", schemaVersion: BACKUP_SCHEMA_VERSION, exportedAt: value.exportedAt, cellTypes, geometries, explanations, collections, customTags, personalNotes, links, drafts };
+  return { format: "eruvin-notebook-backup", schemaVersion: BACKUP_SCHEMA_VERSION, exportedAt: value.exportedAt, cellTypes, geometries, explanations, collections, customTags, personalNotes, links, drafts: linkedDrafts };
 }
 
-export async function importNotebookBackup(input: unknown): Promise<LibraryBackup> {
+/** `replaceActiveDraft`: the user agreed that the drawing now on the board is replaced. Saved data is never overwritten. */
+export async function importNotebookBackup(input: unknown, options: { replaceActiveDraft?: boolean } = {}): Promise<LibraryBackup> {
   const backup = validateNotebookBackup(input);
   const database = await openNotebookDatabase();
   try {
@@ -161,7 +171,7 @@ export async function importNotebookBackup(input: unknown): Promise<LibraryBacku
       requestResult(store("collections").getAll()), requestResult(store("customTags").getAll()),
       requestResult(store("personalNotes").getAll()), requestResult(store("links").getAll()), requestResult(store("drafts").getAll() as IDBRequest<StoredDraft[]>),
     ]);
-    const onlyEmptyDraft = drafts.every((draft) => draft.id === ACTIVE_DRAFT_ID && Array.isArray(draft.cells) && draft.cells.length === 0 && !draft.explanationId && !draft.baseGeometryId);
+    const onlyEmptyDraft = drafts.every((draft) => draft.id === ACTIVE_DRAFT_ID && (options.replaceActiveDraft || (Array.isArray(draft.cells) && draft.cells.length === 0 && !draft.strokes?.length && !draft.overlayCells?.length && !draft.annotations?.length && !draft.explanationId && !draft.baseGeometryId)));
     if (geometries.length || explanations.length || collections.length || customTags.length || personalNotes.length || links.length || !onlyEmptyDraft) {
       throw new Error("כדי למנוע דריסה, אפשר לייבא רק לדפדפן שבו הספרייה ריקה. ייצא קודם גיבוי של הנתונים הקיימים.");
     }

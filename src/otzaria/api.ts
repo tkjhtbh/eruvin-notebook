@@ -28,10 +28,30 @@ export function isOtzariaHost(): boolean {
   return typeof window !== "undefined" && typeof window.Otzaria?.call === "function";
 }
 
+const READY_RETRY_MS = 150;
+const READY_TIMEOUT_MS = 15_000;
+
+/**
+ * The plugin page may start before Otzaria finished connecting to it; until then every call is refused
+ * with "not ready". Without waiting, the first load would fail and nothing would be saved in Otzaria
+ * for the rest of the session (D-151).
+ */
+async function callWhenReady(api: OtzariaApi, method: string, params?: Record<string, unknown>): Promise<OtzariaResponse> {
+  const deadline = Date.now() + READY_TIMEOUT_MS;
+  for (;;) {
+    try { return await (window.Otzaria ?? api).call(method, params); }
+    catch (error) {
+      if (!(error instanceof Error) || !/not ready/i.test(error.message)) throw error;
+      if (Date.now() >= deadline) throw new Error("אוצריא לא התחברה לתוסף בזמן.");
+      await new Promise((resolve) => setTimeout(resolve, READY_RETRY_MS));
+    }
+  }
+}
+
 async function callOtzaria(method: string, params?: Record<string, unknown>): Promise<OtzariaResponse> {
   const api = window.Otzaria;
   if (!api) throw new Error("המחברת לא הצליחה להתחבר לאוצריא.");
-  const response = await api.call(method, params);
+  const response = await callWhenReady(api, method, params);
   if (!response.success) throw new Error(response.error?.message || `הפעולה ${method} נכשלה באוצריא.`);
   return response;
 }

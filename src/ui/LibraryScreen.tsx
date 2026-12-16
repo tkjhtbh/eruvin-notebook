@@ -37,7 +37,8 @@ const MIN_PREVIEW_WIDTH = 260;
 const MIN_LIST_WIDTH = 320;
 
 function readPreviewWidth(): number {
-  const saved = Number(window.localStorage.getItem(PREVIEW_WIDTH_KEY));
+  let saved = 0;
+  try { saved = Number(window.localStorage.getItem(PREVIEW_WIDTH_KEY)); } catch { /* blocked storage: the default width */ }
   return Number.isFinite(saved) && saved >= MIN_PREVIEW_WIDTH ? saved : DEFAULT_PREVIEW_WIDTH;
 }
 
@@ -71,9 +72,9 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
   const [selectedId, setSelectedId] = useState<string>();
   const [previewWidth, setPreviewWidth] = useState(readPreviewWidth);
   const masterRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(previewWidth)); }, [previewWidth]);
+  useEffect(() => { try { window.localStorage.setItem(PREVIEW_WIDTH_KEY, String(previewWidth)); } catch { /* blocked storage: not remembered */ } }, [previewWidth]);
 
-  const refresh = () => loadLibrary().then((next) => { setData(next); setStatus(""); }).catch((error: unknown) => setStatus(error instanceof Error ? error.message : "טעינת הספריה נכשלה."));
+  const refresh = (message = "") => loadLibrary().then((next) => { setData(next); setStatus(message); }).catch((error: unknown) => setStatus(error instanceof Error ? error.message : "טעינת הספריה נכשלה."));
   useEffect(() => { void refresh(); }, []);
 
   const updateViewingDetails = useCallback(async (input: ExplanationDetailsInput) => {
@@ -167,8 +168,7 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
     try {
       await deleteCollection(collectionId);
       if (collectionFilter === collectionId) setCollectionFilter("");
-      setStatus("האוסף נמחק; הציורים וההסברים נשארו בספריה");
-      await refresh();
+      await refresh("האוסף נמחק; הציורים וההסברים נשארו בספריה");
     } catch (error) { setStatus(error instanceof Error ? error.message : "מחיקת האוסף נכשלה."); }
     finally { setPendingCollectionDelete(undefined); }
   };
@@ -230,14 +230,22 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
     setStatus(`נוצר כרטיס מרובה ציורים „${created.title}” עם ${drawingCount(created.parts?.length ?? 0)}.`);
   };
 
+  /** A deleted card that stays checked would be counted, and would fail the next merge. */
+  const dropFromSelection = (id: string) => setSelectedForExport((current) => {
+    if (!current.has(id)) return current;
+    const next = new Set(current);
+    next.delete(id);
+    return next;
+  });
+
   const dissolve = async (explanation: DiagramExplanation) => {
     if (!window.confirm(`לפרק את „${explanation.title}”? רק הכרטיס הכולל יימחק. הציורים שבו (${drawingCount(explanation.parts?.length ?? 0)}) יישארו בספריה ככרטיסים רגילים.`)) return;
-    try { await dissolveMultiCard(explanation.id); setViewing(undefined); setStatus("הכרטיס המרובה פורק. הציורים נשארו בספריה."); await refresh(); }
+    try { await dissolveMultiCard(explanation.id); setViewing(undefined); dropFromSelection(explanation.id); await refresh("הכרטיס המרובה פורק. הציורים נשארו בספריה."); }
     catch (error) { setStatus(error instanceof Error ? error.message : "הפירוק נכשל."); }
   };
 
   const remove = async (explanation: DiagramExplanation) => {
-    try { await deleteExplanation(explanation.id); setStatus(isMultiCard(explanation) ? "הכרטיס המרובה נמחק. הציורים שבו נשארו בספריה." : "ההסבר נמחק"); await refresh(); }
+    try { await deleteExplanation(explanation.id); dropFromSelection(explanation.id); await refresh(isMultiCard(explanation) ? "הכרטיס המרובה נמחק. הציורים שבו נשארו בספריה." : "ההסבר נמחק"); }
     catch (error) { setStatus(error instanceof Error ? error.message : "מחיקת ההסבר נכשלה."); }
     finally { setPendingDelete(undefined); }
   };
@@ -279,7 +287,7 @@ export function LibraryScreen({ onBack, onRecent, onNew, onOpen, onBackup, mode 
           <div className="collection-navigation"><button className="secondary-button" disabled={activeCollectionIndex <= 0} onClick={() => setCollectionIndex(activeCollectionIndex - 1)}>הציור הקודם</button><button className="secondary-button" disabled={activeCollectionIndex >= collectionItems.length - 1} onClick={() => setCollectionIndex(activeCollectionIndex + 1)}>הציור הבא</button></div>
           <ol className="collection-order-list">{collectionItems.map(({ explanation, geometry }, index) => <li key={explanation.id} className={index === activeCollectionIndex ? "active" : ""}><button className="collection-order-open" onClick={() => setCollectionIndex(index)}><DiagramPreview geometry={geometry} /><span>{index + 1}. {explanation.title}</span></button><div><button className="text-button" disabled={index === 0} aria-label={`העבר את ${explanation.title} למעלה`} onClick={() => void moveInCollection(explanation.id, -1)}>↑</button><button className="text-button" disabled={index === collectionItems.length - 1} aria-label={`העבר את ${explanation.title} למטה`} onClick={() => void moveInCollection(explanation.id, 1)}>↓</button></div></li>)}</ol></> : <div className="collection-empty">האוסף עדיין ריק. בחר הסברים מספריית הציורים כדי לצרף אותם.</div>}
         </section>}
-        {!status && entries.length === 0 && <div className="library-empty"><strong>{query ? "לא נמצאו תוצאות" : collectionFilter ? "עדיין לא צורפו ציורים לאוסף הזה" : "הספריה עדיין ריקה"}</strong><p>{query ? "נסה מילת חיפוש אחרת." : collectionFilter ? "הצג את כל הספריה ושייך הסברים לאוסף." : "שמור ציור מהלוח כדי להוסיף אותו לכאן."}</p>{collectionFilter ? <button className="primary-button" onClick={() => setCollectionFilter("")}>הצג את כל הספריה</button> : <button className="primary-button" onClick={onNew}>{query ? "ציור חדש" : "התחלת ציור"}</button>}</div>}
+        {status !== "טוען את הספריה…" && entries.length === 0 && <div className="library-empty"><strong>{query ? "לא נמצאו תוצאות" : collectionFilter ? "עדיין לא צורפו ציורים לאוסף הזה" : "הספריה עדיין ריקה"}</strong><p>{query ? "נסה מילת חיפוש אחרת." : collectionFilter ? "הצג את כל הספריה ושייך הסברים לאוסף." : "שמור ציור מהלוח כדי להוסיף אותו לכאן."}</p>{collectionFilter ? <button className="primary-button" onClick={() => setCollectionFilter("")}>הצג את כל הספריה</button> : <button className="primary-button" onClick={onNew}>{query ? "ציור חדש" : "התחלת ציור"}</button>}</div>}
         {entries.length > 0 && <div className="library-master-detail" ref={masterRef} style={{ "--preview-w": `${previewWidth}px` } as CSSProperties}>
         <div className="library-list">
           {entries.map(({ geometry, explanations }) => (
@@ -357,11 +365,11 @@ function LibraryPreviewPane({ geometry, explanation, allExplanations, personalNo
   const parts = explanation.parts ?? [];
   const exportParts = multi ? partCards(explanation, explanations).flatMap((card) => {
     const cardGeometry = geometries.find((item) => item.id === card.geometryId);
-    return cardGeometry ? [{ title: card.title, source: card.source, cells: cardGeometry.cells, overlayCells: cardGeometry.overlayCells, annotations: cardGeometry.annotations, geometryId: cardGeometry.id, geometryVersion: cardGeometry.geometryVersion }] : [];
+    return cardGeometry ? [{ title: card.title, source: card.source, cells: cardGeometry.cells, overlayCells: cardGeometry.overlayCells, annotations: cardGeometry.annotations, strokes: cardGeometry.strokes, geometryId: cardGeometry.id, geometryVersion: cardGeometry.geometryVersion }] : [];
   }) : undefined;
 
   return <aside className="library-preview" aria-label="תצוגה מקדימה של הציור הנבחר">
-    <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><div className="library-preview-tools"><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: geometry.id, targetLabel: allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /><DiagramExportActions parts={exportParts} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void save().then(() => onEdit(geometry, explanation)).catch(() => undefined); }} />{multi && <button type="button" className="secondary-button" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}</div></div>
+    <div className="library-preview-top"><p className="eyebrow">תצוגה מקדימה</p><div className="library-preview-tools"><FeedbackButton label="הערה על כרטיס הציור" context={{ location: "כרטיס ציור בספריה", targetId: geometry.id, targetLabel: allExplanations.map((item) => item.title).join(", ") || "ציור ללא הסבר" }} /><DiagramExportActions parts={exportParts} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} strokes={geometry.strokes} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void save().then(() => onEdit(geometry, explanation)).catch(() => undefined); }} />{multi && <button type="button" className="secondary-button" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}</div></div>
     <DiagramPreview geometry={geometry} className="library-preview-drawing" showNumbers />
     <CardBadges explanation={explanation} explanations={explanations} onView={onSelectCard} />
     {multi && <section className="multi-parts" aria-label="הציורים בכרטיס"><h3>הציורים בכרטיס ({parts.length})</h3><ol>{parts.map((part) => {
@@ -435,7 +443,7 @@ function DiagramViewDialog({ geometry, explanation, personalNote, explanations, 
       {details.content && <div className="diagram-view-text"><strong>הסבר</strong><p>{details.content}</p></div>}
       {details.personalNote && <div className="diagram-view-text private-view-note"><strong>הערה אישית — פרטית</strong><p>{details.personalNote}</p></div>}
     </>}
-    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void closeDialog()}>סגור</button><button type="button" className="secondary-button" onClick={() => setEditingDetails((value) => !value)}>{editingDetails ? "הצג פרטים" : "ערוך פרטים"}</button><DiagramExportActions parts={isMultiCard(explanation) ? partCards(explanation, explanations).flatMap((card) => { const cardGeometry = geometries.find((item) => item.id === card.geometryId); return cardGeometry ? [{ title: card.title, source: card.source, cells: cardGeometry.cells, overlayCells: cardGeometry.overlayCells, annotations: cardGeometry.annotations, geometryId: cardGeometry.id, geometryVersion: cardGeometry.geometryVersion }] : []; }) : undefined} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void saveDetails().then(onEdit).catch(() => undefined); }} />{isMultiCard(explanation) && <button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}</div>
+    <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void closeDialog()}>סגור</button><button type="button" className="secondary-button" onClick={() => setEditingDetails((value) => !value)}>{editingDetails ? "הצג פרטים" : "ערוך פרטים"}</button><DiagramExportActions parts={isMultiCard(explanation) ? partCards(explanation, explanations).flatMap((card) => { const cardGeometry = geometries.find((item) => item.id === card.geometryId); return cardGeometry ? [{ title: card.title, source: card.source, cells: cardGeometry.cells, overlayCells: cardGeometry.overlayCells, annotations: cardGeometry.annotations, strokes: cardGeometry.strokes, geometryId: cardGeometry.id, geometryVersion: cardGeometry.geometryVersion }] : []; }) : undefined} cells={geometry.cells} overlayCells={geometry.overlayCells} annotations={geometry.annotations} strokes={geometry.strokes} title={explanation.title} source={explanation.source} geometryId={geometry.id} geometryVersion={geometry.geometryVersion} /><ToolbarIconButton icon="edit" label="ערוך ציור בלוח" onClick={() => { void saveDetails().then(onEdit).catch(() => undefined); }} />{isMultiCard(explanation) && <button type="button" className="text-button danger-text" onClick={onDissolve}>פרק את הכרטיס המרובה</button>}</div>
   </section></div>;
 }
 

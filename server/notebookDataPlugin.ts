@@ -69,6 +69,8 @@ async function fileRevision(file: string): Promise<string | null> {
 async function chooseDirectory(): Promise<string | undefined> {
   if (process.platform !== "win32") throw new Error("בחירת תיקייה דרך חלון המערכת זמינה כרגע ב-Windows.");
   const script = [
+    // Without this a Hebrew folder name comes back garbled.
+    "[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false",
     "Add-Type -AssemblyName System.Windows.Forms",
     "$dialog = New-Object System.Windows.Forms.FolderBrowserDialog",
     "$dialog.Description = 'בחר תיקייה לשמירת נתוני מחברת עירובין'",
