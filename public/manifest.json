@@ -1,7 +1,7 @@
 {
   "id": "org.otzaria.eruvin-notebook",
   "name": "מחברת עירובין",
-  "version": "0.1.20",
+  "version": "0.1.21",
   "description": "לוח לציור תרשימים למסכת עירובין, עם ספירה אוטומטית של עומד ופרוץ וספריה אישית לשמירה לפי סוגיות",
   "author": "מיכאל א",
   "homepage": "https://github.com/tkjhtbh/eruvin-notebook",
