@@ -36,6 +36,29 @@ async function callOtzaria(method: string, params?: Record<string, unknown>): Pr
   return response;
 }
 
+export type OtzariaReportResult = "sent" | "queued" | "cancelled";
+
+/** אוצריא חותכת דיווח ארוך יותר בלי להודיע. */
+export const OTZARIA_REPORT_MAX_LENGTH = 5000;
+
+/**
+ * D-148: דיווח למפתח דרך אתר אוצריא. אוצריא מציגה חלון אישור שאי אפשר לדלג עליו, ולכן הקריאה ממתינה למשתמש:
+ * אין לעטוף אותה במגבלת זמן, ואין לקרוא לה ברקע. בלי רשת אוצריא שומרת בתור משלה ומחזירה "queued".
+ */
+export async function reportToOtzaria(details: string, reporterEmail?: string): Promise<OtzariaReportResult> {
+  const api = window.Otzaria;
+  if (!api) throw new Error("המחברת לא הצליחה להתחבר לאוצריא.");
+  const response = await api.call("feedback.report", { details, ...(reporterEmail ? { reporterEmail } : {}) });
+  if (!response.success) throw new Error([response.error?.code, response.error?.message].filter(Boolean).join(": ") || "הדיווח נכשל באוצריא.");
+  if (response.data !== "sent" && response.data !== "queued" && response.data !== "cancelled") throw new Error("התקבלה מאוצריא תשובה לא מוכרת.");
+  return response.data;
+}
+
+/** האם שמורה באוצריא כתובת לחזרה (היא גוברת על כתובת שהתוסף שולח). בכשל מחזיר false, ואז מציגים את השדה. */
+export async function hasOtzariaReporterEmail(): Promise<boolean> {
+  try { return (await callOtzaria("feedback.hasReporterEmail")).data === true; } catch { return false; }
+}
+
 export async function loadOtzariaBackup(): Promise<LibraryBackup | null> {
   const response = await callOtzaria("storage.get", { key: NOTEBOOK_STORAGE_KEY });
   if (response.data === null || response.data === undefined) return null;

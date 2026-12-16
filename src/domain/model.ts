@@ -185,6 +185,8 @@ export interface FeedbackNote {
   createdAt: string;
   /** D-137: מתי נשלחה למפתח. חסר = ממתינה לשליחה. */
   sentAt?: string;
+  /** D-148: נמסרה לתור השליחה של אוצריא (לא היה חיבור). אוצריא אחראית להמשך, ואין לשלוח שוב. */
+  queuedInOtzaria?: boolean;
   /** D-139: סיבת הכישלון בניסיון השליחה האחרון, להצגה למשתמש. */
   sendError?: string;
 }

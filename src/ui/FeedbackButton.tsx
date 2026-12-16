@@ -2,8 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import type { FeedbackContext, FeedbackNote } from "../domain/model";
 import { buildFeedbackMarkdown } from "../domain/feedbackExport";
 import { deleteFeedbackNote, listFeedbackNotes, saveFeedbackNote } from "../storage/feedbackStorage";
-import { flushPendingFeedback, getCooldownUntil, getReplyEmail, isAutoSendEnabled, isPlausibleEmail, setAutoSendEnabled, setReplyEmail } from "../storage/feedbackSender";
-import { isOtzariaHost } from "../otzaria/api";
+import { type FlushResult, flushPendingFeedback, getCooldownUntil, getReplyEmail, isAutoSendEnabled, isPlausibleEmail, setAutoSendEnabled, setReplyEmail } from "../storage/feedbackSender";
+import { hasOtzariaReporterEmail, isOtzariaHost } from "../otzaria/api";
 import { ToolbarIconButton } from "./ToolbarIconButton";
 
 interface Props {
@@ -28,7 +28,12 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
   const [autoSend, setAutoSend] = useState(isAutoSendEnabled);
   const [replyEmail, setReplyEmailState] = useState(getReplyEmail);
   const [sendStatus, setSendStatus] = useState("");
-  const appMode = isOtzariaHost() ? "otzaria" : "browser";
+  const inOtzaria = isOtzariaHost();
+  const appMode = inOtzaria ? "otzaria" : "browser";
+  // אוצריא חותכת דיווח מעל 5000 תווים; משאירים מקום לשורת ההקשר.
+  const maxLength = inOtzaria ? 4500 : 10000;
+  const [emailSavedInOtzaria, setEmailSavedInOtzaria] = useState(false);
+  useEffect(() => { if (inOtzaria) void hasOtzariaReporterEmail().then(setEmailSavedInOtzaria); }, [inOtzaria]);
   const [showHistory, setShowHistory] = useState(false);
   const pendingCount = notes.filter((note) => !note.sentAt).length;
   const historyNotes = notes.filter((note) => note.sentAt).sort((left, right) => (right.sentAt ?? "").localeCompare(left.sentAt ?? ""));
@@ -51,11 +56,22 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
     return () => window.removeEventListener("eruvin-feedback-sent", onChange);
   }, []);
 
-  const sendNow = async () => {
-    setBusy(true); setError(""); setSendStatus("שולח…");
+  const otzariaSendStatus = (result: FlushResult): string => {
+    if (result.skipped === "busy") return "חלון אישור של דיווח כבר פתוח באוצריא.";
+    const parts = [
+      result.sent ? `✅ נשלחו ${result.sent} הערות למפתח.` : "",
+      result.queued ? `${result.queued} הערות נשמרו בתור של אוצריא ויישלחו אוטומטית כשיהיה חיבור.` : "",
+      result.failed ? `❌ ${result.failed} הערות לא נשלחו. ${result.lastReason ?? ""}` : "",
+      result.cancelled ? "השליחה בוטלה. ההערות שלא נשלחו נשמרו, ואפשר לשלוח אותן בלחיצה על „שלח עכשיו”." : "",
+    ].filter(Boolean);
+    return parts.join(" ") || "אין הערות שממתינות לשליחה.";
+  };
+
+  const sendNow = async (noteId?: string) => {
+    setBusy(true); setError(""); setSendStatus(inOtzaria ? "ממתין לאישור בחלון של אוצריא…" : "שולח…");
     try {
-      const result = await flushPendingFeedback({ force: true, appMode });
-      setSendStatus(result.skipped === "cooldown" ? `השירות הגביל זמנית את מספר השליחות. ננסה שוב אוטומטית בעוד ${Math.max(1, Math.ceil((getCooldownUntil() - Date.now()) / 60000))} דקות. ההערות שמורות.`
+      const result = await flushPendingFeedback({ force: true, appMode, noteId });
+      setSendStatus(inOtzaria ? otzariaSendStatus(result) : result.skipped === "cooldown" ? `השירות הגביל זמנית את מספר השליחות. ננסה שוב אוטומטית בעוד ${Math.max(1, Math.ceil((getCooldownUntil() - Date.now()) / 60000))} דקות. ההערות שמורות.`
         : result.skipped === "busy" ? "שליחה כבר מתבצעת ברקע. נסו שוב בעוד רגע."
         : result.skipped === "offline" ? "אין חיבור לרשת. ההערות נשמרו וישלחו אוטומטית כשיהיה חיבור."
         : result.failed ? `❌ נשלחו ${result.sent}, ונכשלו ${result.failed}. ${result.lastReason ?? ""} ננסה שוב אוטומטית.` : result.sent ? `✅ נשלחו ${result.sent} הערות למפתח.` : "אין הערות שממתינות לשליחה.");
@@ -70,11 +86,12 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
     if (!content.trim()) return;
     setBusy(true); setError("");
     try {
-      await saveFeedbackNote(editingNote?.context ?? context, content, editingNote);
+      const saved = await saveFeedbackNote(editingNote?.context ?? context, content, editingNote);
       setContent("");
       setEditingNote(undefined);
-      setStatus(editingNote ? "ההערה עודכנה." : (autoSend ? "ההערה נשמרה. היא תישלח למפתח אוטומטית כשיש חיבור לרשת." : "ההערה נשמרה במכשיר. השליחה האוטומטית כבויה."));
+      setStatus(editingNote ? "ההערה עודכנה." : inOtzaria ? "ההערה נשמרה במכשיר." : (autoSend ? "ההערה נשמרה. היא תישלח למפתח אוטומטית כשיש חיבור לרשת." : "ההערה נשמרה במכשיר. השליחה האוטומטית כבויה."));
       await refresh();
+      if (inOtzaria && autoSend) await sendNow(saved.id);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "שמירת ההערה נכשלה.");
     } finally { setBusy(false); }
@@ -102,32 +119,32 @@ function FeedbackDialog({ context, onClose }: { context: FeedbackContext; onClos
   };
 
   return <div className="modal-overlay feedback-overlay" role="presentation"><section className="explanation-dialog feedback-dialog" dir="rtl" role="dialog" aria-modal="true" aria-labelledby="feedback-title">
-    <div className="dialog-heading"><div><p className="eyebrow">נשמר במכשיר, נשלח כשיש רשת</p><h2 id="feedback-title">הערות למפתח</h2></div><button type="button" className="icon-button" aria-label="סגור חלון משוב" onClick={onClose}>×</button></div>
+    <div className="dialog-heading"><div><p className="eyebrow">{inOtzaria ? "נשמר במכשיר, נשלח דרך אוצריא" : "נשמר במכשיר, נשלח כשיש רשת"}</p><h2 id="feedback-title">הערות למפתח</h2></div><button type="button" className="icon-button" aria-label="סגור חלון משוב" onClick={onClose}>×</button></div>
     <div className="feedback-context" aria-label="ההקשר של ההערה החדשה">
       <strong>ההערה החדשה תשויך אל:</strong>
       {contextLines(context).map((line, index) => <span key={`${index}-${line}`}>{line}</span>)}
     </div>
     <form onSubmit={(event) => void submit(event)}>
       <label className="feedback-input-label" htmlFor="feedback-note-content">{editingNote ? "עריכת הערת מפתח" : "מה תרצה לשנות או לבדוק כאן?"}</label>
-      <textarea id="feedback-note-content" autoFocus rows={4} maxLength={10000} value={content} onChange={(event) => setContent(event.target.value)} placeholder="כתוב באג או בקשה. ההערה נשמרת במכשיר ונשלחת למפתח אוטומטית כשיש חיבור לרשת." />
-      <div className="feedback-form-footer"><span>{content.length}/10,000</span><button type="submit" className="primary-button" disabled={busy || !content.trim()}>{busy ? "שומר…" : editingNote ? "עדכן הערה" : "שמור הערה"}</button>{editingNote && <button type="button" className="text-button" onClick={() => { setEditingNote(undefined); setContent(""); setStatus(""); }}>ביטול עריכה</button>}</div>
+      <textarea id="feedback-note-content" autoFocus rows={4} maxLength={maxLength} value={content} onChange={(event) => setContent(event.target.value)} placeholder={inOtzaria ? "כתוב באג או בקשה. ההערה נשמרת במכשיר ונשלחת למפתח דרך אוצריא, אחרי אישור שלך." : "כתוב באג או בקשה. ההערה נשמרת במכשיר ונשלחת למפתח אוטומטית כשיש חיבור לרשת."} />
+      <div className="feedback-form-footer"><span>{content.length}/{maxLength.toLocaleString("en-US")}</span><button type="submit" className="primary-button" disabled={busy || !content.trim()}>{busy ? "שומר…" : editingNote ? "עדכן הערה" : "שמור הערה"}</button>{editingNote && <button type="button" className="text-button" onClick={() => { setEditingNote(undefined); setContent(""); setStatus(""); }}>ביטול עריכה</button>}</div>
     </form>
     <section className="feedback-saved-list" aria-label="הערות שנשמרו">
       <div className="feedback-list-heading"><strong>{showHistory ? "היסטוריה: הערות שנשלחו" : "הערות שממתינות לשליחה"}</strong><span>{visibleNotes.length}</span><button type="button" className="text-button" onClick={() => setShowHistory((value) => !value)}>{showHistory ? "חזרה להערות" : `היסטוריה (${historyNotes.length})`}</button></div>
       {status && <p role="status" className="feedback-status">{status}</p>}
       {error && <p role="alert" className="form-error">{error}</p>}
       {visibleNotes.length === 0 ? <p className="feedback-empty">{showHistory ? "עדיין לא נשלחו הערות." : "אין הערות שממתינות. הערות שנשלחו נמצאות בהיסטוריה."}</p> : <ul>{visibleNotes.map((note) => <li key={note.id}>
-        <div className="feedback-note-content"><strong>{contextLines(note.context).join(" · ")}</strong><time dateTime={note.createdAt}>{new Date(note.createdAt).toLocaleString("he-IL")} · {note.sentAt ? `נשלחה למפתח ✓ ${new Date(note.sentAt).toLocaleString("he-IL")}` : "ממתינה לשליחה"}</time>{!note.sentAt && note.sendError && <small className="form-error">הניסיון האחרון נכשל: {note.sendError}</small>}<p>{note.content}</p></div>
+        <div className="feedback-note-content"><strong>{contextLines(note.context).join(" · ")}</strong><time dateTime={note.createdAt}>{new Date(note.createdAt).toLocaleString("he-IL")} · {note.queuedInOtzaria ? "נמסרה לתור השליחה של אוצריא" : note.sentAt ? `נשלחה למפתח ✓ ${new Date(note.sentAt).toLocaleString("he-IL")}` : "ממתינה לשליחה"}</time>{!note.sentAt && note.sendError && <small className="form-error">הניסיון האחרון נכשל: {note.sendError}</small>}<p>{note.content}</p></div>
         <div className="feedback-note-actions">{!note.sentAt && <button type="button" className="text-button" onClick={() => edit(note)}>ערוך</button>}<button type="button" className="text-button danger-text" onClick={() => void remove(note)}>מחק</button></div>
       </li>)}</ul>}
     </section>
     {copyFallback && <label className="feedback-copy-fallback">הערות להעתקה ידנית<textarea readOnly rows={8} value={copyFallback} onFocus={(event) => event.currentTarget.select()} /></label>}
-    <label className="feedback-reply-email">מייל לחזרה (לא חובה)
+    {!emailSavedInOtzaria && <label className="feedback-reply-email">מייל לחזרה (לא חובה)
       <input type="email" dir="ltr" inputMode="email" autoComplete="email" placeholder="name@example.com" value={replyEmail} onChange={(event) => { setReplyEmailState(event.target.value); setReplyEmail(event.target.value); }} />
       {replyEmail.trim() && !isPlausibleEmail(replyEmail) && <small className="form-error">כתובת המייל אינה תקינה ולא תישלח.</small>}
-    </label>
-    <label className="feedback-autosend"><input type="checkbox" checked={autoSend} onChange={(event) => toggleAutoSend(event.target.checked)} /> שלח הערות למפתח אוטומטית כשיש חיבור לרשת</label>
-    <p className="feedback-privacy-note">ההערות נשמרות במכשיר גם ללא אינטרנט. כשיש חיבור הן נשלחות למפתח במייל (נשלח רק טקסט ההערה, המקום שבו נכתבה ומייל החזרה אם הוספת, בלי ציורים). בלי חיבור הן ממתינות, ואפשר גם להעתיק אותן ידנית.</p>
+    </label>}
+    <label className="feedback-autosend"><input type="checkbox" checked={autoSend} onChange={(event) => toggleAutoSend(event.target.checked)} /> {inOtzaria ? "אחרי שמירת הערה, פתח מיד את חלון השליחה של אוצריא" : "שלח הערות למפתח אוטומטית כשיש חיבור לרשת"}</label>
+    <p className="feedback-privacy-note">{inOtzaria ? "ההערות נשמרות במכשיר. השליחה היא דרך אתר אוצריא, שמעביר את הדיווח למפתח. לפני כל שליחה אוצריא מציגה את הטקסט ומבקשת את אישורך (נשלח רק טקסט ההערה, המקום והזמן שבהם נכתבה וכתובת לחזרה אם יש, בלי ציורים). בלי חיבור לרשת אוצריא שומרת את הדיווח ושולחת אותו כשיהיה חיבור." : "ההערות נשמרות במכשיר גם ללא אינטרנט. כשיש חיבור הן נשלחות למפתח במייל (נשלח רק טקסט ההערה, המקום שבו נכתבה ומייל החזרה אם הוספת, בלי ציורים). בלי חיבור הן ממתינות, ואפשר גם להעתיק אותן ידנית."}</p>
     {sendStatus && <p role="status" className="feedback-send-status">{sendStatus}</p>}
     <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => void sendNow()} disabled={busy || pendingCount === 0}>שלח עכשיו{pendingCount ? ` (${pendingCount})` : ""}</button><button type="button" className="secondary-button" onClick={() => void copyAll()} disabled={visibleNotes.length === 0}>העתק הערות</button></div>
     <p className="feedback-contact-note">אם שליחה לא מתבצעת או שאין לכם חיבור לרשת במחשב הזה: העתיקו את ההערות ושלחו למייל <a href="mailto:3124498@gmail.com">3124498@gmail.com</a>. נא לכתוב באופן ברור, כיון שיתכן והערות שיתקבלו יועברו כמות שהן ל-AI לתיקון.</p>
