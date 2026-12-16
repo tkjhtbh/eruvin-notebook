@@ -43,7 +43,7 @@ export interface VectorLabelPrimitive {
 }
 export interface VectorTextPrimitive { kind: "text"; id: string; position: VectorPoint; text: string; fontSize: number; bold: boolean; italic: boolean; underline: boolean; color: string; isComment?: boolean }
 /** A free stroke: decoration above the figure. It widens the bounds but is never counted or read (D-103). */
-export interface VectorStrokePrimitive { kind: "stroke"; id: string; points: Array<{ x: number; y: number }>; color: string; width: number; opacity: number }
+export interface VectorStrokePrimitive { kind: "stroke"; id: string; points: Array<{ x: number; y: number }>; color: string; width: number; opacity: number; closed?: boolean; fill?: string }
 export interface VectorScene {
   sceneVersion: number;
   bounds: { minX: number; minY: number; maxX: number; maxY: number } | null;
@@ -189,6 +189,7 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
   const strokes: VectorStrokePrimitive[] = (options.strokes ?? []).map((stroke) => ({
     kind: "stroke", id: stroke.id, points: stroke.points, color: stroke.color, width: stroke.width / STROKE_CELL_PX,
     opacity: stroke.kind === "marker" ? 0.4 : 1,
+    ...(stroke.closed ? { closed: true } : {}), ...(stroke.fill !== undefined ? { fill: stroke.fill } : {}),
   }));
   for (const stroke of strokes) for (const point of stroke.points) {
     minX = Math.min(minX, point.x); minY = Math.min(minY, point.y); maxX = Math.max(maxX, point.x); maxY = Math.max(maxY, point.y);

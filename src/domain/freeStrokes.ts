@@ -16,13 +16,20 @@ export interface FreeStrokePoint {
 export interface FreeStroke {
   id: string;
   kind: FreeStrokeKind;
+  /** Outline color (the frame of a shape, or the line itself). */
   color: string;
   /** Line width in screen pixels. */
   width: number;
   points: FreeStrokePoint[];
+  /** A closed shape (Office "freeform"): the last point joins the first. Absent = open line (older drawings). */
+  closed?: boolean;
+  /** Fill color of a closed shape. Absent = no fill. */
+  fill?: string;
 }
 
 export const FREE_STROKE_COLORS = ["#263544", "#c62828", "#1565c0", "#2e7d32", "#f9a825"] as const;
+/** Fill colors for shapes; "no fill" is the absence of `fill`. */
+export const FREE_STROKE_FILL_COLORS = ["#ffffff", "#bbdefb", "#c8e6c9", "#fff59d", "#ffcdd2", "#e1bee7"] as const;
 export const FREE_STROKE_WIDTHS = [1, 2, 4, 8, 14] as const;
 export const FREE_STROKE_KINDS: readonly FreeStrokeKind[] = ["pen", "marker"];
 /** Limits shared by drawing and import: a backup the app writes must always be restorable. */
@@ -54,15 +61,31 @@ function distanceToSegment(point: FreeStrokePoint, a: FreeStrokePoint, b: FreeSt
   return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
 }
 
-/** True when the point is within `tolerance` board units of the stroke's line. */
+/** The points the outline runs through: a closed shape adds its first point at the end, so the closing side counts. */
+export function outlinePoints(stroke: FreeStroke): FreeStrokePoint[] {
+  return stroke.closed && stroke.points.length > 2 ? [...stroke.points, stroke.points[0]] : stroke.points;
+}
+
+/** Even-odd test: true when the point lies inside the closed polygon. */
+export function pointInPolygon(point: FreeStrokePoint, polygon: readonly FreeStrokePoint[]): boolean {
+  let inside = false;
+  for (let index = 0, previous = polygon.length - 1; index < polygon.length; previous = index, index += 1) {
+    const a = polygon[index];
+    const b = polygon[previous];
+    if ((a.y > point.y) !== (b.y > point.y) && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** True when the point is within `tolerance` board units of the stroke's line, or inside a filled shape. */
 export function strokeHit(stroke: FreeStroke, point: FreeStrokePoint, tolerance: number): boolean {
-  const { points } = stroke;
+  const points = outlinePoints(stroke);
   if (points.length === 0) return false;
   if (points.length === 1) return Math.hypot(point.x - points[0].x, point.y - points[0].y) <= tolerance;
   for (let index = 1; index < points.length; index += 1) {
     if (distanceToSegment(point, points[index - 1], points[index]) <= tolerance) return true;
   }
-  return false;
+  return Boolean(stroke.closed && stroke.fill !== undefined && pointInPolygon(point, stroke.points));
 }
 
 /** The top-most stroke under the point (the last one drawn). */
@@ -96,7 +119,13 @@ export function sanitizeFreeStrokes(value: unknown): FreeStroke[] | undefined {
       if (typeof x !== "number" || typeof y !== "number" || !Number.isFinite(x) || !Number.isFinite(y)) return undefined;
       points.push({ x, y });
     }
-    result.push({ id: row.id, kind: row.kind as FreeStrokeKind, color: row.color, width: row.width, points });
+    // Shape fields are optional: drawings saved before shapes existed have neither, and stay open and unfilled.
+    if (row.closed !== undefined && typeof row.closed !== "boolean") return undefined;
+    if (row.fill !== undefined && (typeof row.fill !== "string" || !/^#[0-9a-fA-F]{6}$/.test(row.fill))) return undefined;
+    const stroke: FreeStroke = { id: row.id, kind: row.kind as FreeStrokeKind, color: row.color, width: row.width, points };
+    if (row.closed === true) stroke.closed = true;
+    if (row.fill !== undefined) stroke.fill = row.fill as string;
+    result.push(stroke);
   }
   return result;
 }
@@ -110,7 +139,7 @@ const SAMPLE_STEP = 0.1;
  * `cellKeys` ("x,y"). A touch counts: the default tolerance is half the stroke's width.
  */
 export function strokeTouchesCells(stroke: FreeStroke, cellKeys: ReadonlySet<string>, tolerance = stroke.width / 2 / STROKE_CELL_PX): boolean {
-  const points = stroke.points;
+  const points = outlinePoints(stroke);
   const samples: FreeStrokePoint[] = [points[0]];
   for (let index = 1; index < points.length; index += 1) {
     const a = points[index - 1];

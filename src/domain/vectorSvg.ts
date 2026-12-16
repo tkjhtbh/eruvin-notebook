@@ -303,9 +303,15 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const annotations = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "text" }> => item.kind === "text");
   // Free strokes are drawn last, above the figure and its notes, and carry no meaning (D-103).
   const strokeMarkup = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "stroke" }> => item.kind === "stroke").map((item) => {
-    const common = `fill="none" stroke="${escapeXml(item.color)}" stroke-width="${formatNumber(item.width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"`;
+    const common = `stroke="${escapeXml(item.color)}" stroke-width="${formatNumber(item.width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"`;
     if (item.points.length === 1) return `<circle cx="${formatNumber(item.points[0].x)}" cy="${formatNumber(item.points[0].y)}" r="${formatNumber(item.width / 2)}" fill="${escapeXml(item.color)}" fill-opacity="${item.opacity}"/>`;
-    return `<polyline id="free-stroke-${escapeXml(item.id)}" points="${item.points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(" ")}" ${common}/>`;
+    const points = item.points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(" ");
+    // A closed shape is a polygon. Its fill uses the same opacity as the line, so a marker shape is see-through too.
+    if (item.closed && item.points.length > 2) {
+      const fill = item.fill !== undefined ? `fill="${escapeXml(item.fill)}" fill-opacity="${item.opacity}"` : `fill="none"`;
+      return `<polygon id="free-stroke-${escapeXml(item.id)}" points="${points}" ${fill} ${common}/>`;
+    }
+    return `<polyline id="free-stroke-${escapeXml(item.id)}" points="${points}" fill="none" ${common}/>`;
   }).join("");
   const captionMarkup = captions.map((line, index) => {
     const y = maxY + 0.32 + index * 0.38;
