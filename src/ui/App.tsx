@@ -1244,6 +1244,16 @@ export function App() {
       return;
     }
     if (tool === "free" && freeShape === "polygon") {
+      // Clicking an existing line or shape selects it (as the selection tool does), so it can be moved, restyled or deleted.
+      // Only when no shape is being clicked out: a click during drawing adds a point.
+      const hitStroke = !liveStroke ? findStrokeAt(draftContext.strokes ?? [], worldPoint, 12 / cellSize) : undefined;
+      if (hitStroke) {
+        setSelectedStrokeId(hitStroke.id); setSelectedArea(undefined);
+        setFreeStyle({ kind: hitStroke.kind, color: hitStroke.color, width: hitStroke.width, fill: hitStroke.fill });
+        setStatus("הצורה נבחרה. גררו כדי להזיז, שנו מסגרת, מילוי או עובי, Delete כדי למחוק.");
+        dragRef.current = { kind: "strokeMove", id: hitStroke.id, startWorld: worldPoint, dx: 0, dy: 0 };
+        event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
+      }
       if (!liveStroke) {
         setLiveStroke({ id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, fill: freeStyle.fill, points: [worldPoint] });
         setStatus(polygonCloses ? "צורה חופשית: לחצו נקודות. לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחיצה כפולה במקום אחר, Enter או Esc מסיימים קו פתוח." : "צורה חופשית (סגירה כבויה): לחצו נקודות. לחיצה כפולה, Enter או Esc מסיימים קו פתוח.");
