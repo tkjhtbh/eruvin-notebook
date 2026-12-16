@@ -23,13 +23,13 @@ export interface FreeStroke {
   points: FreeStrokePoint[];
   /** A closed shape (Office "freeform"): the last point joins the first. Absent = open line (older drawings). */
   closed?: boolean;
-  /** Fill color of a closed shape. Absent = no fill. */
+  /** Body color of the line, drawn inside its frame (`color`). Absent = the whole line in `color`. */
   fill?: string;
 }
 
 export const FREE_STROKE_COLORS = ["#263544", "#c62828", "#1565c0", "#2e7d32", "#f9a825"] as const;
-/** Fill colors for shapes; "no fill" is the absence of `fill`. */
-export const FREE_STROKE_FILL_COLORS = ["#ffffff", "#bbdefb", "#c8e6c9", "#fff59d", "#ffcdd2", "#e1bee7"] as const;
+/** Body colors for the line; "no body color" is the absence of `fill`, and the whole line takes the frame color. */
+export const FREE_STROKE_FILL_COLORS = ["#ffffff", "#263544", "#c62828", "#1565c0", "#2e7d32", "#f9a825"] as const;
 export const FREE_STROKE_WIDTHS = [1, 2, 4, 8, 14] as const;
 export const FREE_STROKE_KINDS: readonly FreeStrokeKind[] = ["pen", "marker"];
 /** Limits shared by drawing and import: a backup the app writes must always be restorable. */
@@ -77,7 +77,17 @@ export function pointInPolygon(point: FreeStrokePoint, polygon: readonly FreeStr
   return inside;
 }
 
-/** True when the point is within `tolerance` board units of the stroke's line, or inside a filled shape. */
+/** Width of the frame on each side of the body, in screen pixels (about a fifth of the line, at least 1). */
+export function strokeFrameWidth(width: number): number {
+  return Math.max(1, Math.round(width * 0.2));
+}
+
+/** Width of the body inside the frame, in screen pixels. 0 when the line has no body color. */
+export function strokeBodyWidth(stroke: Pick<FreeStroke, "width" | "fill">): number {
+  return stroke.fill === undefined ? 0 : stroke.width - 2 * strokeFrameWidth(stroke.width);
+}
+
+/** True when the point is within `tolerance` board units of the stroke's line, or inside a closed shape. */
 export function strokeHit(stroke: FreeStroke, point: FreeStrokePoint, tolerance: number): boolean {
   const points = outlinePoints(stroke);
   if (points.length === 0) return false;
@@ -85,7 +95,7 @@ export function strokeHit(stroke: FreeStroke, point: FreeStrokePoint, tolerance:
   for (let index = 1; index < points.length; index += 1) {
     if (distanceToSegment(point, points[index - 1], points[index]) <= tolerance) return true;
   }
-  return Boolean(stroke.closed && stroke.fill !== undefined && pointInPolygon(point, stroke.points));
+  return Boolean(stroke.closed && pointInPolygon(point, stroke.points));
 }
 
 /** The top-most stroke under the point (the last one drawn). */

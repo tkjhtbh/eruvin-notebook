@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { findStrokeAt, outlinePoints, pointInPolygon, sanitizeFreeStrokes, strokeBounds, strokeHit, strokeTouchesCells, translateStroke, type FreeStroke } from "./freeStrokes";
+import { strokeBodyWidth, strokeFrameWidth, findStrokeAt, outlinePoints, pointInPolygon, sanitizeFreeStrokes, strokeBounds, strokeHit, strokeTouchesCells, translateStroke, type FreeStroke } from "./freeStrokes";
 
 const line: FreeStroke = { id: "a", kind: "pen", color: "#c62828", width: 4, points: [{ x: 0, y: 0 }, { x: 4, y: 0 }] };
 
@@ -33,11 +33,12 @@ describe("free strokes", () => {
     expect(sanitizeFreeStrokes([{ ...line, width: 0 }])).toBeUndefined();
   });
 
-  it("closes a shape: the closing side is hit, and a filled shape is hit inside", () => {
+  it("closes a shape: the closing side and the inside are hit", () => {
     const square: FreeStroke = { id: "s", kind: "pen", color: "#263544", width: 2, closed: true, points: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 4 }, { x: 0, y: 4 }] };
     expect(outlinePoints(square)).toHaveLength(5);
     expect(strokeHit(square, { x: 0, y: 2 }, 0.2)).toBe(true);
-    expect(strokeHit(square, { x: 2, y: 2 }, 0.2)).toBe(false);
+    // A closed shape is hit inside too, so it can be selected by clicking its middle.
+    expect(strokeHit(square, { x: 2, y: 2 }, 0.2)).toBe(true);
     expect(strokeHit({ ...square, fill: "#bbdefb" }, { x: 2, y: 2 }, 0.2)).toBe(true);
     expect(strokeHit({ ...square, fill: "#bbdefb" }, { x: 6, y: 2 }, 0.2)).toBe(false);
   });
@@ -66,5 +67,12 @@ describe("free strokes", () => {
     expect(sanitizeFreeStrokes([{ ...line, fill: "blue" }])).toBeUndefined();
     // Older drawings have no shape fields and come back unchanged.
     expect(sanitizeFreeStrokes([line])).toEqual([line]);
+  });
+
+  it("gives the body a narrower width inside a frame, and none without a body color", () => {
+    expect(strokeFrameWidth(14)).toBe(3);
+    expect(strokeBodyWidth({ width: 14, fill: "#c62828" })).toBe(8);
+    expect(strokeBodyWidth({ width: 14, fill: undefined })).toBe(0);
+    expect(strokeBodyWidth({ width: 1, fill: "#c62828" })).toBeLessThan(1);
   });
 });

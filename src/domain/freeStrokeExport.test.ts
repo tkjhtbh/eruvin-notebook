@@ -30,10 +30,11 @@ describe("free strokes in export (D-103)", () => {
     expect(plainSvg).not.toContain("free-stroke");
   });
 
-  it("writes a closed shape as a filled polygon, and an open line as a polyline with no fill", () => {
+  it("writes a closed shape as a polygon frame with a body line inside it, and an open line as a polyline with no body", () => {
     const shape: FreeStroke = { ...stroke, id: "shape", kind: "pen", closed: true, fill: "#bbdefb", points: [{ x: 4.5, y: 0.5 }, { x: 6.5, y: 0.5 }, { x: 6.5, y: 2 }] };
     const svg = renderVectorSceneToSvg(buildVectorScene({ cells }, { strokes: [shape, { ...stroke, id: "line" }] }), { cells });
-    expect(svg).toMatch(/<polygon id="free-stroke-shape" points="[^"]+" fill="#bbdefb"/);
+    expect(svg).toMatch(/<polygon id="free-stroke-shape" points="[^"]+" fill="none" stroke="#c62828"/);
+    expect(svg).toMatch(/<polygon id="free-stroke-shape-body" points="[^"]+" fill="none" stroke="#bbdefb"/);
     expect(svg).toMatch(/<polyline id="free-stroke-line" points="[^"]+" fill="none"/);
   });
 

@@ -1,9 +1,20 @@
-import { strokeAlpha, type FreeStroke } from "../domain/freeStrokes";
+import { strokeAlpha, strokeBodyWidth, type FreeStroke, type FreeStrokePoint } from "../domain/freeStrokes";
+
+/** Traces the stroke's path (open line, or closed shape) on the context, in screen pixels. */
+function tracePath(context: CanvasRenderingContext2D, points: readonly { x: number; y: number }[], closed: boolean): void {
+  context.beginPath();
+  points.forEach((point, index) => {
+    if (index === 0) context.moveTo(point.x, point.y);
+    else context.lineTo(point.x, point.y);
+  });
+  if (closed && points.length > 2) context.closePath();
+}
 
 /**
  * Draws one free stroke on the board canvas. Points are board units (cells), so
  * they follow zoom and pan; the width stays in screen pixels, as in a paint program.
- * `move` shifts the stroke while it is being dragged; `selected` draws a dashed frame.
+ * A line with a body color is drawn as a frame (the outline color, full width) with the
+ * body (the fill color, narrower) on top. `move` shifts the stroke while it is being dragged; `selected` draws a dashed frame.
  */
 export function drawFreeStroke(
   context: CanvasRenderingContext2D,
@@ -15,34 +26,32 @@ export function drawFreeStroke(
 ): void {
   const dx = move?.dx ?? 0;
   const dy = move?.dy ?? 0;
-  const toScreen = (point: { x: number; y: number }) => ({
+  const toScreen = (point: FreeStrokePoint) => ({
     x: (point.x + dx) * cellSize + offset.x,
     y: (point.y + dy) * cellSize + offset.y,
   });
+  const screenPoints = stroke.points.map(toScreen);
+  // A single click still leaves a dot: a zero-length line with round caps.
+  const drawn = screenPoints.length === 1 ? [screenPoints[0], { x: screenPoints[0].x + 0.01, y: screenPoints[0].y }] : screenPoints;
+  const closed = Boolean(stroke.closed) && drawn.length > 2;
   context.save();
   context.globalAlpha = strokeAlpha(stroke.kind);
-  context.strokeStyle = stroke.color;
-  context.lineWidth = stroke.width;
   context.lineCap = "round";
   context.lineJoin = "round";
-  context.beginPath();
-  stroke.points.forEach((point, index) => {
-    const screen = toScreen(point);
-    if (index === 0) context.moveTo(screen.x, screen.y);
-    else context.lineTo(screen.x, screen.y);
-  });
-  // A single click still leaves a dot: a zero-length line with round caps.
-  if (stroke.points.length === 1) context.lineTo(toScreen(stroke.points[0]).x + 0.01, toScreen(stroke.points[0]).y);
-  if (stroke.closed && stroke.points.length > 2) {
-    context.closePath();
-    if (stroke.fill !== undefined) {
-      context.fillStyle = stroke.fill;
-      context.fill();
-    }
-  }
+  // Frame (outline color) at full width.
+  context.strokeStyle = stroke.color;
+  context.lineWidth = stroke.width;
+  tracePath(context, drawn, closed);
   context.stroke();
+  // Body (fill color) on top, narrower, so the frame shows on both sides.
+  const body = strokeBodyWidth(stroke);
+  if (body >= 1) {
+    context.strokeStyle = stroke.fill ?? stroke.color;
+    context.lineWidth = body;
+    tracePath(context, drawn, closed);
+    context.stroke();
+  }
   if (selected && stroke.points.length > 0) {
-    const screenPoints = stroke.points.map(toScreen);
     const xs = screenPoints.map((point) => point.x);
     const ys = screenPoints.map((point) => point.y);
     const pad = stroke.width / 2 + 4;
@@ -57,7 +66,7 @@ export function drawFreeStroke(
 
 /**
  * Guide for a freeform shape while it is being clicked out: a dashed line from the
- * last point to the mouse, and a ring on the first point (click it to close the shape).
+ * last point to the mouse, and a ring on the first point (double-click it to close the shape).
  */
 export function drawShapeGuide(
   context: CanvasRenderingContext2D,

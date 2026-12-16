@@ -303,15 +303,15 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const annotations = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "text" }> => item.kind === "text");
   // Free strokes are drawn last, above the figure and its notes, and carry no meaning (D-103).
   const strokeMarkup = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "stroke" }> => item.kind === "stroke").map((item) => {
-    const common = `stroke="${escapeXml(item.color)}" stroke-width="${formatNumber(item.width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"`;
     if (item.points.length === 1) return `<circle cx="${formatNumber(item.points[0].x)}" cy="${formatNumber(item.points[0].y)}" r="${formatNumber(item.width / 2)}" fill="${escapeXml(item.color)}" fill-opacity="${item.opacity}"/>`;
     const points = item.points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(" ");
-    // A closed shape is a polygon. Its fill uses the same opacity as the line, so a marker shape is see-through too.
-    if (item.closed && item.points.length > 2) {
-      const fill = item.fill !== undefined ? `fill="${escapeXml(item.fill)}" fill-opacity="${item.opacity}"` : `fill="none"`;
-      return `<polygon id="free-stroke-${escapeXml(item.id)}" points="${points}" ${fill} ${common}/>`;
-    }
-    return `<polyline id="free-stroke-${escapeXml(item.id)}" points="${points}" fill="none" ${common}/>`;
+    // A closed shape is a polygon, an open line a polyline. Both are unfilled: the line is a frame, with the body drawn inside it.
+    const tag = (id: string, color: string, width: number) => item.closed && item.points.length > 2
+      ? `<polygon id="${id}" points="${points}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`
+      : `<polyline id="${id}" points="${points}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    const frame = tag(`free-stroke-${escapeXml(item.id)}`, item.color, item.width);
+    if (item.fill === undefined || item.bodyWidth === undefined || item.bodyWidth <= 0) return frame;
+    return frame + tag(`free-stroke-${escapeXml(item.id)}-body`, item.fill, item.bodyWidth);
   }).join("");
   const captionMarkup = captions.map((line, index) => {
     const y = maxY + 0.32 + index * 0.38;
