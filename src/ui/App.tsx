@@ -238,12 +238,18 @@ export function App() {
   const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
   const [activeRibbonTab, setActiveRibbonTab] = useState<"home" | "free" | "view" | "file" | "description">("home");
   // Free drawing (note 3, D-101): style for new strokes, the stroke being drawn, the selected stroke and a move in progress.
-  const [freeStyle, setFreeStyle] = useState<{ kind: FreeStrokeKind; color: string; width: number; fill?: string }>({ kind: "pen", color: FREE_STROKE_COLORS[0], width: FREE_STROKE_WIDTHS[0] });
+  // The fill starts as the same color as the outline; the two can be changed separately afterwards.
+  const [freeStyle, setFreeStyle] = useState<{ kind: FreeStrokeKind; color: string; width: number; fill?: string }>({ kind: "pen", color: FREE_STROKE_COLORS[0], width: FREE_STROKE_WIDTHS[0], fill: FREE_STROKE_COLORS[0] });
+  useEffect(() => { setWidthText(String(freeStyle.width)); }, [freeStyle.width]);
   const [liveStroke, setLiveStroke] = useState<FreeStroke>();
   // Freehand follows the mouse; straight keeps only the start and end points (D-105); polygon is a freeform shape clicked point by point.
   const [freeShape, setFreeShape] = useState<"freehand" | "straight" | "polygon">("freehand");
   // Where the mouse is while a freeform shape is being clicked out (board units), for the guide line.
   const [polygonCursor, setPolygonCursor] = useState<{ x: number; y: number }>();
+  // On: a click on the first point closes the shape. Off: the shape stays a line that follows the clicked corners.
+  const [polygonCloses, setPolygonCloses] = useState(true);
+  // The width box: kept as text while typing, so "2." or an empty box does not fight the user.
+  const [widthText, setWidthText] = useState(String(FREE_STROKE_WIDTHS[0]));
   const [selectedStrokeId, setSelectedStrokeId] = useState<string>();
   const [strokeMove, setStrokeMove] = useState<{ id: string; dx: number; dy: number }>();
   // Every free-stroke change is one undo step (D-103): the strokes before and after are recorded.
@@ -256,8 +262,11 @@ export function App() {
   };
   /** Changes the kind, color or width of the new-stroke style and of the selected stroke. */
   const restyleSelected = (patch: Partial<{ kind: FreeStrokeKind; color: string; width: number; fill: string | undefined }>) => {
-    setFreeStyle((style) => ({ ...style, ...patch }));
-    if (selectedStrokeId) { const id = selectedStrokeId; changeStrokes("ציור חופשי", (current) => current.map((item) => item.id === id ? { ...item, ...patch } : item)); }
+    // While the fill is the same color as the outline (the default), it follows the outline. A different fill stays as chosen.
+    const linked = patch.color !== undefined && freeStyle.fill !== undefined && freeStyle.fill === freeStyle.color ? { fill: patch.color } : {};
+    const full = { ...patch, ...linked };
+    setFreeStyle((style) => ({ ...style, ...full }));
+    if (selectedStrokeId) { const id = selectedStrokeId; changeStrokes("ציור חופשי", (current) => current.map((item) => item.id === id ? { ...item, ...full } : item)); }
   };
   // Freeform shape (Office "צורה חופשית"): each click adds a point. A click on the first point, or Enter / a double click, ends it;
   // a click on the first point closes it (it can then be filled). Shapes with fewer than 2 points are dropped.
@@ -677,8 +686,13 @@ export function App() {
       }
       // A freeform shape in progress: Enter ends it as an open line, Esc drops it.
       if (liveStroke && tool === "free" && freeShape === "polygon") {
-        if (event.key === "Escape") { event.preventDefault(); setLiveStroke(undefined); setPolygonCursor(undefined); setStatus("הצורה בוטלה."); return; }
-        if (event.key === "Enter") { event.preventDefault(); finishPolygon(false); return; }
+        // Esc and Enter finish the line as it is (open); a single click is not enough to be a shape, so it is dropped.
+        if (event.key === "Escape" || event.key === "Enter") {
+          event.preventDefault();
+          if (liveStroke.points.length >= 2) finishPolygon(false);
+          else { setLiveStroke(undefined); setPolygonCursor(undefined); setStatus("הצורה בוטלה."); }
+          return;
+        }
       }
       if ((event.key === "Delete" || event.key === "Backspace") && selectedStrokeId && !selectedArea) {
         event.preventDefault();
@@ -1227,8 +1241,8 @@ export function App() {
     if (tool === "free" && freeShape === "polygon") {
       if (!liveStroke) {
         setLiveStroke({ id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, fill: freeStyle.fill, points: [worldPoint] });
-        setStatus("צורה חופשית: לחצו נקודה נוספת. לחיצה על הנקודה הראשונה סוגרת את הצורה. Enter או לחיצה כפולה מסיימים קו פתוח, Esc מבטל.");
-      } else if (liveStroke.points.length >= 3 && Math.hypot(worldPoint.x - liveStroke.points[0].x, worldPoint.y - liveStroke.points[0].y) <= 10 / cellSize) {
+        setStatus(polygonCloses ? "צורה חופשית: לחצו נקודה נוספת. לחיצה על הנקודה הראשונה סוגרת את הצורה. לחיצה כפולה, Enter או Esc מסיימים את הקו (פתוח)." : "צורה חופשית (סגירה כבויה): לחצו נקודות. לחיצה כפולה, Enter או Esc מסיימים את הקו.");
+      } else if (polygonCloses && liveStroke.points.length >= 3 && Math.hypot(worldPoint.x - liveStroke.points[0].x, worldPoint.y - liveStroke.points[0].y) <= 10 / cellSize) {
         finishPolygon(true);
       } else if (event.detail >= 2) {
         finishPolygon(false);
@@ -2231,7 +2245,8 @@ export function App() {
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
                 <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "freehand"} onClick={() => { setFreeShape("freehand"); setTool("free"); setSelectedArea(undefined); setStatus("ציור חופשי: גררו על הלוח כדי לצייר."); }}><FreeOptionIcon name="freehand" /><span>חופשי</span></button>
                 <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "straight"} title="קו ישר: גררו. עם Shift הקו נצמד לזוויות של 45°" onClick={() => { setFreeShape("straight"); setTool("free"); setSelectedArea(undefined); setStatus("קו ישר: גררו מנקודת ההתחלה לנקודת הסיום. Shift נועל זווית של 45°."); }}><FreeOptionIcon name="straight" /><span>ישר</span></button>
-                <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "polygon"} title="צורה חופשית: לחצו נקודות אחת אחרי השנייה. לחיצה על הנקודה הראשונה סוגרת את הצורה, Enter או לחיצה כפולה מסיימים קו פתוח, Esc מבטל" onClick={() => { setFreeShape("polygon"); setTool("free"); setSelectedArea(undefined); setStatus("צורה חופשית: לחצו נקודות על הלוח. לחיצה על הנקודה הראשונה סוגרת את הצורה, Enter או לחיצה כפולה מסיימים קו פתוח, Esc מבטל."); }}><FreeOptionIcon name="polygon" /><span>צורה חופשית</span></button>
+                <button type="button" className="free-option" aria-pressed={tool === "free" && freeShape === "polygon"} title="צורה חופשית: לחצו נקודות אחת אחרי השנייה. לחיצה כפולה, Enter או Esc מסיימים את הקו" onClick={() => { setFreeShape("polygon"); setTool("free"); setSelectedArea(undefined); setStatus("צורה חופשית: לחצו נקודות על הלוח. לחיצה כפולה, Enter או Esc מסיימים את הקו. לחיצה על הנקודה הראשונה סוגרת את הצורה (אם הסגירה פעילה)."); }}><FreeOptionIcon name="polygon" /><span>צורה חופשית</span></button>
+                <button type="button" className="free-option" aria-pressed={!polygonCloses} title={polygonCloses ? "סגירה פעילה: לחיצה על הנקודה הראשונה סוגרת את הצורה. לחצו כדי לכבות ולהשאיר קו פתוח לפי הזוויות שבחרתם" : "סגירה כבויה: הצורה נשארת קו פתוח לפי הנקודות. לחצו כדי להפעיל סגירה"} onClick={() => setPolygonCloses((on) => !on)}><FreeOptionIcon name="close" /><span>{polygonCloses ? "סגירה" : "בלי סגירה"}</span></button>
               </div><span className="ribbon-group-title">צורה</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
                 <button type="button" className="free-option" aria-pressed={freeStyle.kind === "pen"} title="עט: קו מלא" onClick={() => restyleSelected({ kind: "pen" })}><FreeOptionIcon name="pen" /><span>עט</span></button>
@@ -2241,11 +2256,20 @@ export function App() {
                 {FREE_STROKE_COLORS.map((color) => <button key={color} type="button" className={`free-color-swatch${freeStyle.color === color ? " selected" : ""}`} style={{ background: color }} title={`צבע ${color}`} aria-label={`צבע ${color}`} aria-pressed={freeStyle.color === color} onClick={() => restyleSelected({ color })} />)}
               </div><span className="ribbon-group-title">מסגרת</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions free-fill-swatches">
+                <button type="button" className={`free-color-swatch free-same-fill${freeStyle.fill !== undefined && freeStyle.fill === freeStyle.color ? " selected" : ""}`} style={{ background: freeStyle.color }} title="מילוי באותו צבע כמו המסגרת" aria-label="מילוי באותו צבע כמו המסגרת" aria-pressed={freeStyle.fill !== undefined && freeStyle.fill === freeStyle.color} onClick={() => restyleSelected({ fill: freeStyle.color })} />
                 <button type="button" className={`free-color-swatch free-no-fill${freeStyle.fill === undefined ? " selected" : ""}`} title="בלי מילוי" aria-label="בלי מילוי" aria-pressed={freeStyle.fill === undefined} onClick={() => restyleSelected({ fill: undefined })} />
                 {FREE_STROKE_FILL_COLORS.map((color) => <button key={color} type="button" className={`free-color-swatch${freeStyle.fill === color ? " selected" : ""}`} style={{ background: color }} title={`מילוי ${color}`} aria-label={`מילוי ${color}`} aria-pressed={freeStyle.fill === color} onClick={() => restyleSelected({ fill: color })} />)}
               </div><span className="ribbon-group-title">מילוי</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions free-widths">
                 {FREE_STROKE_WIDTHS.map((width) => <button key={width} type="button" className={`free-width-button${freeStyle.width === width ? " selected" : ""}`} title={`עובי ${width} פיקסלים`} aria-label={`עובי ${width} פיקסלים`} aria-pressed={freeStyle.width === width} onClick={() => restyleSelected({ width })}><i style={{ height: width }} /><span>{width}</span></button>)}
+                <label className="free-width-input" title="עובי קו במספר, בין 1 ל-40 פיקסלים (אפשר חצאים, למשל 2.5)">
+                  <input type="number" min={1} max={40} step={0.5} value={widthText} aria-label="עובי קו במספר (1 עד 40)" onChange={(event) => {
+                    setWidthText(event.target.value);
+                    const value = Number(event.target.value);
+                    if (event.target.value.trim() !== "" && Number.isFinite(value) && value >= 1 && value <= 40) restyleSelected({ width: value });
+                  }} onBlur={() => setWidthText(String(freeStyle.width))} />
+                  <span>פיקסלים</span>
+                </label>
               </div><span className="ribbon-group-title">עובי</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
               </div><span className="ribbon-group-title">עריכה</span></div>
@@ -2386,10 +2410,11 @@ export function App() {
 };
 
 /** Small line icons for the free drawing tab (D-106). */
-function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "polygon" | "pen" | "marker" | "erase" }) {
+function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "polygon" | "close" | "pen" | "marker" | "erase" }) {
   const common = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   if (name === "freehand") return <svg {...common}><path d="M3 17c2.5-6 4.5 5 7-2s4.5-5 6-1 2.5 2.5 5-4" /></svg>;
   if (name === "polygon") return <svg {...common}><path d="M5 7l8-3 6 6-3 8H7z" fill="rgba(156,195,221,0.45)" /></svg>;
+  if (name === "close") return <svg {...common}><path d="M5 7l8-3 6 6-3 8" strokeDasharray="2 2" /></svg>;
   if (name === "straight") return <svg {...common}><path d="M4 19L20 5" /><circle cx="4" cy="19" r="1.2" fill="currentColor" stroke="none" /><circle cx="20" cy="5" r="1.2" fill="currentColor" stroke="none" /></svg>;
   if (name === "pen") return <svg {...common}><path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5 4 20z" /><path d="M13.5 7l3 3" /></svg>;
   if (name === "marker") return <svg {...common} strokeWidth={5} opacity={0.55}><path d="M5 17L19 7" /></svg>;
