@@ -1,0 +1,33 @@
+﻿{
+    "appId":  "org.otzaria.eruvin-notebook.desktop",
+    "productName":  "מחברת עירובין",
+    "directories":  {
+                        "app":  "desktop-app",
+                        "output":  "releases/desktop"
+                    },
+    "extraResources":  [
+                           {
+                               "from":  "dist-desktop",
+                               "to":  "web"
+                           }
+                       ],
+    "files":  [
+                  "main.cjs",
+                  "package.json",
+                  "!node_modules/**/*"
+              ],
+    "win":  {
+                "target":  [
+                               {
+                                   "target":  "portable",
+                                   "arch":  [
+                                                "x64"
+                                            ]
+                               }
+                           ],
+                "icon":  "public/icon/icon.png"
+            },
+    "portable":  {
+                     "artifactName":  "eruvin-notebook-${version}-portable.exe"
+                 }
+}
