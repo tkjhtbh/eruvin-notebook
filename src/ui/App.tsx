@@ -260,7 +260,6 @@ export function App() {
   const [strokeEdit, setStrokeEdit] = useState<FreeStroke>();
   const [activePoint, setActivePoint] = useState<number>();
   const [drawingAid, setDrawingAid] = useState<DrawingAid>();
-  const [snapDrawing, setSnapDrawing] = useState(true);
   const lastPolygonClickRef = useRef<{ time: number; x: number; y: number }>(undefined);
   useEffect(() => { setActivePoint(undefined); }, [selectedStrokeId]);
   const [strokeMove, setStrokeMove] = useState<{ id: string; dx: number; dy: number }>();
@@ -277,7 +276,7 @@ export function App() {
   const canEditShapes = !liveStroke && (tool === "select" || (tool === "free" && freeShape === "polygon"));
   /** Snaps a point of a shape; `own` are its other points, `skipId` is the shape itself. */
   const snapShapePoint = (point: { x: number; y: number }, own: FreeStroke["points"], skipId: string | undefined, off: boolean) => {
-    if (!snapDrawing || off) return { point, guides: [] };
+    if (off) return { point, guides: [] };
     const others = (draftContext.strokes ?? []).filter((item) => item.id !== skipId && !isHandDrawn(item)).flatMap((item) => item.points);
     return snapDrawingPoint(point, own, others, Math.min(0.35, 9 / cellSize));
   };
@@ -290,7 +289,7 @@ export function App() {
     setActivePoint(undefined); setStatus("הנקודה נמחקה.");
   };
   const straightenShape = (stroke: FreeStroke) => {
-    const next = straightenStroke(stroke, snapDrawing);
+    const next = straightenStroke(stroke, true);
     if (JSON.stringify(next.points) === JSON.stringify(stroke.points)) { setStatus("הצורה כבר ישרה."); return; }
     replaceStroke("יישור צורה", next);
     setStatus("הצורה יושרה. Ctrl+Z מחזיר למה שהיה.");
@@ -2473,10 +2472,6 @@ export function App() {
                 <button type="button" className="free-option" aria-pressed={!polygonCloses} title={polygonCloses ? "סגירה פעילה: לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחצו כדי לכבות ולהשאיר קו פתוח לפי הזוויות שבחרתם" : "סגירה כבויה: הצורה נשארת קו פתוח לפי הנקודות. לחצו כדי להפעיל סגירה"} onClick={() => setPolygonCloses((on) => !on)}><FreeOptionIcon name="close" /><span>{polygonCloses ? "סגירה" : "בלי סגירה"}</span></button>
               </div><span className="ribbon-group-title">צורה</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
-                <button type="button" className="free-option" aria-pressed={snapDrawing} title="הצמדה בצורה חופשית: הנקודות נצמדות לקווי המשבצות, לאמצען ולנקודות אחרות. החזקת Alt מבטלת לרגע" onClick={() => setSnapDrawing((on) => !on)}><FreeOptionIcon name="snap" /><span>הצמדה</span></button>
-                <button type="button" className="free-option" disabled={!selectedStroke || isHandDrawn(selectedStroke) || Boolean(liveStroke)} title="יישור הצורה הנבחרת: צלעות כמעט ישרות נעשות ישרות, וזוויות כמעט ישרות נעשות 90°" onClick={() => { if (selectedStroke) straightenShape(selectedStroke); }}><FreeOptionIcon name="straighten" /><span>יישור</span></button>
-              </div><span className="ribbon-group-title">דיוק</span></div>
-              <div className="ribbon-group free-group"><div className="ribbon-group-actions">
                 <button type="button" className="free-option" aria-pressed={freeStyle.kind === "pen"} title="עט: קו אטום" onClick={() => restyleSelected({ kind: "pen" })}><FreeOptionIcon name="pen" /><span>עט</span></button>
                 <button type="button" className="free-option" aria-pressed={freeStyle.kind === "marker"} title="טוש: קו שקוף למחצה" onClick={() => restyleSelected({ kind: "marker" })}><FreeOptionIcon name="marker" /><span>טוש</span></button>
               </div><span className="ribbon-group-title">סוג</span></div>
@@ -2662,15 +2657,13 @@ export function App() {
 };
 
 /** Small line icons for the free drawing tab (D-106). */
-function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "polygon" | "close" | "pen" | "marker" | "erase" | "solid" | "dashed" | "arrow" | "snap" | "straighten" }) {
+function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "polygon" | "close" | "pen" | "marker" | "erase" | "solid" | "dashed" | "arrow" }) {
   const common = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   if (name === "freehand") return <svg {...common}><path d="M3 17c2.5-6 4.5 5 7-2s4.5-5 6-1 2.5 2.5 5-4" /></svg>;
   if (name === "polygon") return <svg {...common}><path d="M5 7l8-3 6 6-3 8H7z" fill="rgba(156,195,221,0.45)" /></svg>;
   if (name === "close") return <svg {...common}><path d="M5 7l8-3 6 6-3 8" strokeDasharray="2 2" /></svg>;
   if (name === "straight") return <svg {...common}><path d="M4 19L20 5" /><circle cx="4" cy="19" r="1.2" fill="currentColor" stroke="none" /><circle cx="20" cy="5" r="1.2" fill="currentColor" stroke="none" /></svg>;
   if (name === "arrow") return <svg {...common}><path d="M4 19L20 5" /><path d="M11 5h9v9" /></svg>;
-  if (name === "snap") return <svg {...common}><path d="M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4" /></svg>;
-  if (name === "straighten") return <svg {...common}><path d="M5 4v15h15" /><path d="M5 14h5v5" /></svg>;
   if (name === "solid") return <svg {...common}><path d="M3 12h18" /></svg>;
   if (name === "dashed") return <svg {...common}><path d="M3 12h18" strokeDasharray="4 4" /></svg>;
   if (name === "pen") return <svg {...common}><path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5 4 20z" /><path d="M13.5 7l3 3" /></svg>;
