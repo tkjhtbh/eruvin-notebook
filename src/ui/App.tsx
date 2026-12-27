@@ -33,9 +33,10 @@ import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "
 import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
 import { findLechiPlacement, LECHI_COLOR, orphanLechis, upgradeLechis } from "../domain/lechi";
-import { drawFreeStroke, drawShapeGuide } from "./freeStrokeCanvas";
+import { drawDrawingAid, drawFreeStroke, drawShapeGuide, drawStrokeHandles, strokeHandleAt, strokeHandleCursor, strokeHandles, type DrawingAid, type StrokeHandle } from "./freeStrokeCanvas";
+import { cornerAngle, insertStrokePoint, isHandDrawn, lockAngle, moveStrokePoint, nearestSide, removeStrokePoint, resizeStroke, sideMeasure, snapDrawingPoint, straightenStroke } from "../domain/strokeEditing";
 import { textFontFamily } from "../domain/textFont";
-import { FREE_STROKE_COLORS, FREE_STROKE_FILL_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
+import { FREE_STROKE_COLORS, FREE_STROKE_FILL_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, strokeBounds, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
 import { SubdivisionDialog } from "./SubdivisionDialog";
 import { SequenceComposer } from "./SequenceComposer";
 import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
@@ -54,6 +55,7 @@ type Tool = "quick" | "erase" | "doorframe" | "beam" | "lechi" | "courtyard" | "
 type Drag =
   | { kind: "stroke"; stroke: FreeStroke }
   | { kind: "strokeMove"; id: string; startWorld: { x: number; y: number }; dx: number; dy: number }
+  | { kind: "strokeEdit"; original: FreeStroke; current: FreeStroke; handle: StrokeHandle; start: Point; moved: boolean }
   | { kind: "paint"; target: CellValue; lastCell: Point; startCell: Point; startPoint: Point; lastPoint: Point; direction?: DragDirection; changes: Map<string, CellChange>; capToggle?: string }
   | { kind: "courtyard"; startCell: Point; currentCell: Point }
   | { kind: "diagonal"; start: Point; current: Point; typeId: string; exact45?: boolean }
@@ -229,7 +231,7 @@ export function App() {
   const [folderSyncError, setFolderSyncError] = useState("");
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
-  const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; point: Point; left: number; top: number }>();
+  const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; point: Point; left: number; top: number; stroke?: { id: string; point?: number } }>();
   const [subdivisionCell, setSubdivisionCell] = useState<Point>();
   const [explanationDefaults, setExplanationDefaults] = useState<ExplanationDefaults>();
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
@@ -254,6 +256,13 @@ export function App() {
   // The width box: kept as text while typing, so "2." or an empty box does not fight the user.
   const [widthText, setWidthText] = useState(String(FREE_STROKE_WIDTHS[0]));
   const [selectedStrokeId, setSelectedStrokeId] = useState<string>();
+  // Correcting a finished shape (D-168): the shape as it looks during a drag, the corner touched last, and the aids shown at the pointer.
+  const [strokeEdit, setStrokeEdit] = useState<FreeStroke>();
+  const [activePoint, setActivePoint] = useState<number>();
+  const [drawingAid, setDrawingAid] = useState<DrawingAid>();
+  const [snapDrawing, setSnapDrawing] = useState(true);
+  const lastPolygonClickRef = useRef<{ time: number; x: number; y: number }>(undefined);
+  useEffect(() => { setActivePoint(undefined); }, [selectedStrokeId]);
   const [strokeMove, setStrokeMove] = useState<{ id: string; dx: number; dy: number }>();
   // Every free-stroke change is one undo step (D-103): the strokes before and after are recorded.
   const changeStrokes = (label: string, update: (current: FreeStroke[]) => FreeStroke[]) => {
@@ -262,6 +271,36 @@ export function App() {
     const layers = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
     commitAction(label, [], { before: { ...layers, strokes: before }, after: { ...layers, strokes: after } });
     setDraftContext((current) => ({ ...current, strokes: after }));
+  };
+  const selectedStroke = (draftContext.strokes ?? []).find((item) => item.id === selectedStrokeId);
+  // Handles show where shapes are picked: the selection tool and the freeform shape tool, never while a shape is being clicked out.
+  const canEditShapes = !liveStroke && (tool === "select" || (tool === "free" && freeShape === "polygon"));
+  /** Snaps a point of a shape; `own` are its other points, `skipId` is the shape itself. */
+  const snapShapePoint = (point: { x: number; y: number }, own: FreeStroke["points"], skipId: string | undefined, off: boolean) => {
+    if (!snapDrawing || off) return { point, guides: [] };
+    const others = (draftContext.strokes ?? []).filter((item) => item.id !== skipId && !isHandDrawn(item)).flatMap((item) => item.points);
+    return snapDrawingPoint(point, own, others, Math.min(0.35, 9 / cellSize));
+  };
+  /** Replaces one finished shape, as one undo step. */
+  const replaceStroke = (label: string, next: FreeStroke) => changeStrokes(label, (current) => current.map((item) => item.id === next.id ? next : item));
+  const deleteStrokePoint = (stroke: FreeStroke, index: number) => {
+    const next = removeStrokePoint(stroke, index);
+    if (next === stroke) { setStatus("לקו צריכות להישאר לפחות שתי נקודות."); return; }
+    replaceStroke("מחיקת נקודה", next);
+    setActivePoint(undefined); setStatus("הנקודה נמחקה.");
+  };
+  const straightenShape = (stroke: FreeStroke) => {
+    const next = straightenStroke(stroke, snapDrawing);
+    if (JSON.stringify(next.points) === JSON.stringify(stroke.points)) { setStatus("הצורה כבר ישרה."); return; }
+    replaceStroke("יישור צורה", next);
+    setStatus("הצורה יושרה. Ctrl+Z מחזיר למה שהיה.");
+  };
+  /** The last clicked point of the shape in progress is taken back; the first one takes the whole shape with it. */
+  const dropLastPolygonPoint = () => {
+    if (!liveStroke) return;
+    setDrawingAid(undefined);
+    if (liveStroke.points.length > 1) { setLiveStroke({ ...liveStroke, points: liveStroke.points.slice(0, -1) }); setStatus("הנקודה האחרונה בוטלה."); }
+    else { setLiveStroke(undefined); setPolygonCursor(undefined); setStatus("הצורה בוטלה."); }
   };
   /** Changes the kind, color or width of the new-stroke style and of the selected stroke. */
   const restyleSelected = (patch: Partial<{ kind: FreeStrokeKind; color: string; width: number; fill: string | undefined; dashed: boolean | undefined }>) => {
@@ -275,7 +314,7 @@ export function App() {
   // a click on the first point closes it (it can then be filled). Shapes with fewer than 2 points are dropped.
   const finishPolygon = (close: boolean) => {
     const stroke = liveStroke;
-    setLiveStroke(undefined); setPolygonCursor(undefined);
+    setLiveStroke(undefined); setPolygonCursor(undefined); setDrawingAid(undefined);
     if (!stroke) return;
     let points = stroke.points.filter((point, index, all) => index === 0 || Math.hypot(point.x - all[index - 1].x, point.y - all[index - 1].y) > 1e-9);
     // Closing by a double click on the first point: the clicks that landed on it are not corners, so drop them.
@@ -289,7 +328,7 @@ export function App() {
     const shape: FreeStroke = { id: stroke.id, kind: stroke.kind, color: stroke.color, width: stroke.width, points, ...(stroke.dashed ? { dashed: true } : {}), ...(closed ? { closed: true } : {}), ...(closed && stroke.fill !== undefined ? { fill: stroke.fill } : {}) };
     changeStrokes("צורה חופשית", (current) => [...current, shape]);
     setSelectedStrokeId(shape.id);
-    setStatus(closed ? "הצורה נסגרה. אפשר לשנות את המסגרת והמילוי בלשונית צורה." : "הקו הפתוח נשמר.");
+    setStatus(`${closed ? "הצורה נסגרה" : "הקו הפתוח נשמר"}. אפשר לתקן: גררו עיגול כדי להזיז פינה, עיגול קטן כדי להוסיף פינה, ריבוע כדי לשנות גודל.`);
   };
   const [isFullscreen, setIsFullscreen] = useState(false);
   useEffect(() => {
@@ -314,6 +353,7 @@ export function App() {
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
   const [offset, setOffset] = useState<Point>({ x: 0, y: 0 });
   const [cellSize, setCellSize] = useState(DEFAULT_CELL_SIZE);
+  const shownHandles = canEditShapes && selectedStroke ? strokeHandles(strokeEdit ?? selectedStroke, cellSize, offset) : [];
   const [status, setStatus] = useState("לחצו על משבצת כדי להתחיל לצייר");
   // Ribbon "חלוקת משבצת": the next click on a drawing cell opens the subdivision dialog (note 12).
   const [subdividePicking, setSubdividePicking] = useState(false);
@@ -711,6 +751,12 @@ export function App() {
       if ((event.ctrlKey || event.metaKey) && key === "c" && selectedArea) { event.preventDefault(); copySelectedArea(); return; }
       if ((event.ctrlKey || event.metaKey) && key === "x" && selectedArea) { event.preventDefault(); cutSelectedArea(); return; }
       if ((event.ctrlKey || event.metaKey) && key === "v" && hasCanvasClipboard) { event.preventDefault(); setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); return; }
+      // While a shape is being clicked out, undo and Backspace take back its last point (D-168).
+      if (liveStroke && tool === "free" && freeShape === "polygon" && (event.key === "Backspace" || ((event.ctrlKey || event.metaKey) && !event.shiftKey && key === "z"))) {
+        event.preventDefault();
+        dropLastPolygonPoint();
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && key === "z") {
         event.preventDefault();
         applyHistory(event.shiftKey ? "redo" : "undo");
@@ -738,6 +784,12 @@ export function App() {
           return;
         }
       }
+      if ((event.key === "Delete" || event.key === "Backspace") && canEditShapes && selectedStroke && activePoint !== undefined && !selectedArea) {
+        event.preventDefault();
+        deleteStrokePoint(selectedStroke, activePoint);
+        return;
+      }
+      if (event.key === "Escape" && activePoint !== undefined) { setActivePoint(undefined); return; }
       if ((event.key === "Delete" || event.key === "Backspace") && selectedStrokeId && !selectedArea) {
         event.preventDefault();
         const id = selectedStrokeId;
@@ -794,11 +846,11 @@ export function App() {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("blur", onBlur);
     };
-  }, [applyHistory, copySelectedArea, countEditMode, countEditor, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, selectedStrokeId, showLibrary, tool, changeStrokes, liveStroke, freeShape, finishPolygon]);
+  }, [applyHistory, copySelectedArea, countEditMode, countEditor, cutSelectedArea, deleteSelectedArea, hasCanvasClipboard, selectedArea, selectedStrokeId, showLibrary, tool, changeStrokes, liveStroke, freeShape, finishPolygon, activePoint, selectedStroke, canEditShapes]);
 
   // Leaving the freeform shape (another tool, or another shape kind) drops the unfinished shape.
   useEffect(() => {
-    if (!(tool === "free" && freeShape === "polygon")) { setLiveStroke(undefined); setPolygonCursor(undefined); }
+    if (!(tool === "free" && freeShape === "polygon")) { setLiveStroke(undefined); setPolygonCursor(undefined); setDrawingAid(undefined); }
   }, [tool, freeShape]);
 
   useEffect(() => {
@@ -1070,10 +1122,12 @@ export function App() {
     }
     // Free strokes sit above the cells and the notes (note 3, D-101).
     for (const stroke of draftContext.strokes ?? []) {
-      drawFreeStroke(context, stroke, cellSize, offset, strokeMove?.id === stroke.id ? strokeMove : undefined, stroke.id === selectedStrokeId);
+      drawFreeStroke(context, strokeEdit?.id === stroke.id ? strokeEdit : stroke, cellSize, offset, strokeMove?.id === stroke.id ? strokeMove : undefined, stroke.id === selectedStrokeId && shownHandles.length === 0);
     }
     if (liveStroke) drawFreeStroke(context, liveStroke, cellSize, offset);
     if (liveStroke && tool === "free" && freeShape === "polygon") drawShapeGuide(context, liveStroke.points, polygonCursor, cellSize, offset);
+    if (shownHandles.length && !strokeMove) drawStrokeHandles(context, shownHandles, activePoint);
+    if (drawingAid) drawDrawingAid(context, drawingAid, cellSize, offset);
     if (tool === "lechi" && lechiPointer) {
       // Against an omed it snaps and turns with the wall; elsewhere it just follows the mouse, faded.
       const place = findLechiPlacement(lechiPointer, cells, diagonalAnalysis);
@@ -1086,7 +1140,7 @@ export function App() {
       context.fillRect(-cellSize / 2, -cellSize * LECHI_THICKNESS / 2, cellSize, cellSize * LECHI_THICKNESS);
       context.restore();
     }
-  }, [canvasSize, cellSize, cells, draftContext.strokes, lechiPointer, liveStroke, polygonCursor, freeShape, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectedPieceIds, selectedStrokeIds, selectionPreview, showRunNumbers, tool]);
+  }, [canvasSize, cellSize, cells, draftContext.strokes, lechiPointer, liveStroke, polygonCursor, freeShape, strokeMove, selectedStrokeId, strokeEdit, activePoint, drawingAid, canEditShapes, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectedPieceIds, selectedStrokeIds, selectionPreview, showRunNumbers, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -1204,7 +1258,12 @@ export function App() {
     const screen = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
     const cell = screenToWorld(screen, camera);
     const point = { x: (screen.x - offset.x) / cellSize, y: (screen.y - offset.y) / cellSize };
-    setCellContextMenu({ cell, point, left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 330) });
+    // A right click on a shape's corner or side offers to correct it, as in Office (D-168).
+    const onHandle = strokeHandleAt(shownHandles.filter((handle) => handle.kind === "point"), screen);
+    const shape = liveStroke ? undefined : onHandle ? selectedStroke : [...(draftContext.strokes ?? [])].reverse().find((item) => !isHandDrawn(item) && (nearestSide(item, point)?.distance ?? Infinity) <= 10 / cellSize);
+    if (shape) { setSelectedStrokeId(shape.id); setSelectedArea(undefined); if (!canEditShapes) setTool("select"); }
+    const corner = shape ? strokeHandleAt(strokeHandles(shape, cellSize, offset).filter((handle) => handle.kind === "point"), screen) : undefined;
+    setCellContextMenu({ cell, point, ...(shape ? { stroke: { id: shape.id, ...(corner?.kind === "point" ? { point: corner.index } : {}) } } : {}), left: Math.min(event.clientX, window.innerWidth - 230), top: Math.min(event.clientY, window.innerHeight - 330) });
   };
 
   /** Adds or removes a hand-placed post of a tzurat hapetach, as an undoable step (D-133). */
@@ -1281,6 +1340,32 @@ export function App() {
     }
   }, [updateCells]);
 
+  /** Where the next point of the shape in progress goes: Shift locks 45 degrees from the last point, otherwise it snaps. */
+  const polygonPoint = (stroke: FreeStroke, world: { x: number; y: number }, keys: { shiftKey: boolean; altKey: boolean }) =>
+    keys.shiftKey ? { point: lockAngle(stroke.points.at(-1)!, world), guides: [] } : snapShapePoint(world, stroke.points, stroke.id, keys.altKey);
+
+  /** The shape while one of its handles is dragged, with the aids to show (D-168). */
+  const editedStroke = (drag: Extract<Drag, { kind: "strokeEdit" }>, point: Point, keys: { shiftKey: boolean; altKey: boolean }): { stroke: FreeStroke; aid?: DrawingAid; index?: number } => {
+    const { handle, original, start } = drag;
+    // Measured from where the handle itself was, so it does not jump to the pointer.
+    const world = { x: (handle.x + point.x - start.x - offset.x) / cellSize, y: (handle.y + point.y - start.y - offset.y) / cellSize };
+    if (handle.kind === "size") {
+      const { minX, minY, maxX, maxY } = strokeBounds(original);
+      const edge = { x: (handle.size.x < 0 ? minX : maxX) + (point.x - start.x) / cellSize, y: (handle.size.y < 0 ? minY : maxY) + (point.y - start.y) / cellSize };
+      const target = keys.shiftKey ? edge : snapShapePoint(edge, [], original.id, keys.altKey).point;
+      return { stroke: resizeStroke(original, handle.size, target, keys.shiftKey) };
+    }
+    const base = handle.kind === "side" ? insertStrokePoint(original, handle.index, world) : original;
+    const index = handle.kind === "side" ? handle.index + 1 : handle.index;
+    const count = base.points.length;
+    const before = base.points[index - 1] ?? (base.closed ? base.points[count - 1] : undefined);
+    const after = base.points[index + 1] ?? (base.closed ? base.points[0] : undefined);
+    const anchor = before ?? after;
+    const { point: to, guides } = keys.shiftKey && anchor ? { point: lockAngle(anchor, world), guides: [] } : snapShapePoint(world, base.points.filter((_, at) => at !== index), original.id, keys.altKey);
+    const label = before && after ? `זווית ${Math.round(cornerAngle(before, to, after))}°` : anchor ? sideMeasure(anchor, to, before ? base.points[index - 2] : base.points[index + 2]) : undefined;
+    return { stroke: moveStrokePoint(base, index, to), index, aid: { point: to, guides, ...(label ? { label } : {}) } };
+  };
+
   const onPointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     if (!loaded) return;
     if (event.button === 0) event.currentTarget.focus({ preventScroll: true });
@@ -1304,7 +1389,22 @@ export function App() {
       event.preventDefault();
       return;
     }
+    const pressed = strokeHandleAt(shownHandles, point);
+    if (pressed && selectedStroke) {
+      event.preventDefault();
+      if (pressed.kind === "point" && (event.ctrlKey || event.metaKey)) { deleteStrokePoint(selectedStroke, pressed.index); return; }
+      setSelectedArea(undefined);
+      setActivePoint(pressed.kind === "point" ? pressed.index : undefined);
+      setStatus(pressed.kind === "point" ? "גררו כדי להזיז את הפינה. Delete מוחק אותה. Shift נועל זווית של 45°." : pressed.kind === "side" ? "גררו כדי להוסיף כאן פינה." : "גררו כדי לשנות את הגודל. Shift בפינה שומר על היחס.");
+      dragRef.current = { kind: "strokeEdit", original: selectedStroke, current: selectedStroke, handle: pressed, start: point, moved: false };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     if (tool === "free" && freeShape === "polygon") {
+      // A pointer press does not carry a click count, so a double click is recognised by time and place.
+      const lastClick = lastPolygonClickRef.current;
+      const doubleClick = Boolean(liveStroke && lastClick && event.timeStamp - lastClick.time < 450 && Math.hypot(point.x - lastClick.x, point.y - lastClick.y) <= 6);
+      lastPolygonClickRef.current = { time: event.timeStamp, x: point.x, y: point.y };
       // Clicking an existing line or shape selects it (as the selection tool does), so it can be moved, restyled or deleted.
       // Only when no shape is being clicked out: a click during drawing adds a point.
       const hitStroke = !liveStroke ? findStrokeAt(draftContext.strokes ?? [], worldPoint, 12 / cellSize) : undefined;
@@ -1316,14 +1416,14 @@ export function App() {
         event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
       }
       if (!liveStroke) {
-        setLiveStroke({ id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, fill: freeStyle.fill, dashed: freeStyle.dashed, points: [worldPoint] });
+        setLiveStroke({ id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, fill: freeStyle.fill, dashed: freeStyle.dashed, points: [snapShapePoint(worldPoint, [], undefined, event.altKey).point] });
         setStatus(polygonCloses ? "צורה חופשית: לחצו נקודות. לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחיצה כפולה במקום אחר, Enter או Esc מסיימים קו פתוח." : "צורה חופשית (סגירה כבויה): לחצו נקודות. לחיצה כפולה, Enter או Esc מסיימים קו פתוח.");
-      } else if (event.detail >= 2) {
+      } else if (doubleClick || event.detail >= 2) {
         // Double click: on the first point it closes the shape (when closing is on); anywhere else it ends the line as open.
         const onFirst = Math.hypot(worldPoint.x - liveStroke.points[0].x, worldPoint.y - liveStroke.points[0].y) <= 10 / cellSize;
         finishPolygon(onFirst && polygonCloses);
       } else if (liveStroke.points.length < FREE_STROKE_MAX_POINTS) {
-        setLiveStroke({ ...liveStroke, points: [...liveStroke.points, worldPoint] });
+        setLiveStroke({ ...liveStroke, points: [...liveStroke.points, polygonPoint(liveStroke, worldPoint, event).point] });
       }
       event.preventDefault(); return;
     }
@@ -1517,6 +1617,14 @@ export function App() {
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const drag = dragRef.current;
     const point = localPoint(event);
+    if (drag?.kind === "strokeEdit") {
+      if (!drag.moved && Math.hypot(point.x - drag.start.x, point.y - drag.start.y) <= 3) return;
+      const edited = editedStroke(drag, point, event);
+      dragRef.current = { ...drag, moved: true, current: edited.stroke };
+      setStrokeEdit(edited.stroke); setDrawingAid(edited.aid);
+      if (edited.index !== undefined) setActivePoint(edited.index);
+      return;
+    }
     if (drag?.kind === "stroke" || drag?.kind === "strokeMove") {
       const world = { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize };
       if (drag.kind === "stroke") {
@@ -1525,7 +1633,15 @@ export function App() {
         dragRef.current = { kind: "stroke", stroke };
         setLiveStroke(stroke);
       } else {
-        const dx = world.x - drag.startWorld.x; const dy = world.y - drag.startWorld.y;
+        let dx = world.x - drag.startWorld.x; let dy = world.y - drag.startWorld.y;
+        // A mere click must not nudge the shape; a real move keeps a shape made of corners on the squares.
+        if (drag.dx === 0 && drag.dy === 0 && Math.hypot(dx, dy) * cellSize <= 3) { dx = 0; dy = 0; }
+        const moving = (draftContext.strokes ?? []).find((item) => item.id === drag.id);
+        if (moving && !isHandDrawn(moving) && (dx !== 0 || dy !== 0)) {
+          const first = moving.points[0];
+          const to = snapShapePoint({ x: first.x + dx, y: first.y + dy }, [], drag.id, event.altKey).point;
+          dx = to.x - first.x; dy = to.y - first.y;
+        }
         dragRef.current = { ...drag, dx, dy };
         setStrokeMove({ id: drag.id, dx, dy });
       }
@@ -1533,7 +1649,13 @@ export function App() {
     }
     if (!drag) {
       if (tool === "lechi") setLechiPointer({ x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize });
-      if (tool === "free" && freeShape === "polygon" && liveStroke) setPolygonCursor({ x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize });
+      if (tool === "free" && freeShape === "polygon" && liveStroke) {
+        const { point: next, guides } = polygonPoint(liveStroke, { x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize }, event);
+        setPolygonCursor(next);
+        setDrawingAid({ point: next, guides, label: sideMeasure(liveStroke.points.at(-1)!, next, liveStroke.points.at(-2)) });
+      }
+      const hovered = strokeHandleAt(shownHandles, point);
+      if (hovered) { event.currentTarget.style.cursor = strokeHandleCursor(hovered); return; }
       if (tool !== "text") {
         const owner = noteOwnership.drawingByCell.get(cellKey(screenToWorld(point, camera)));
         const icon = commentIconSize(cellSize);
@@ -1653,6 +1775,13 @@ export function App() {
       if ((draftContext.strokes ?? []).length >= FREE_STROKE_MAX_COUNT) setStatus("הלוח מלא בציורים חופשיים. מחקו קווים כדי להמשיך.");
       else { changeStrokes("ציור חופשי", (current) => [...current, stroke]); setSelectedStrokeId(stroke.id); }
       setLiveStroke(undefined);
+    }
+    else if (drag?.kind === "strokeEdit") {
+      if (drag.moved) {
+        replaceStroke(drag.handle.kind === "size" ? "שינוי גודל צורה" : drag.handle.kind === "side" ? "הוספת נקודה" : "הזזת נקודה", drag.current);
+        setStatus(drag.handle.kind === "size" ? "גודל הצורה שונה." : drag.handle.kind === "side" ? "נוספה פינה." : "הפינה הוזזה.");
+      }
+      setStrokeEdit(undefined); setDrawingAid(undefined);
     }
     else if (drag?.kind === "strokeMove") {
       const { id, dx, dy } = drag;
@@ -2344,6 +2473,10 @@ export function App() {
                 <button type="button" className="free-option" aria-pressed={!polygonCloses} title={polygonCloses ? "סגירה פעילה: לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחצו כדי לכבות ולהשאיר קו פתוח לפי הזוויות שבחרתם" : "סגירה כבויה: הצורה נשארת קו פתוח לפי הנקודות. לחצו כדי להפעיל סגירה"} onClick={() => setPolygonCloses((on) => !on)}><FreeOptionIcon name="close" /><span>{polygonCloses ? "סגירה" : "בלי סגירה"}</span></button>
               </div><span className="ribbon-group-title">צורה</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
+                <button type="button" className="free-option" aria-pressed={snapDrawing} title="הצמדה בצורה חופשית: הנקודות נצמדות לקווי המשבצות, לאמצען ולנקודות אחרות. החזקת Alt מבטלת לרגע" onClick={() => setSnapDrawing((on) => !on)}><FreeOptionIcon name="snap" /><span>הצמדה</span></button>
+                <button type="button" className="free-option" disabled={!selectedStroke || isHandDrawn(selectedStroke) || Boolean(liveStroke)} title="יישור הצורה הנבחרת: צלעות כמעט ישרות נעשות ישרות, וזוויות כמעט ישרות נעשות 90°" onClick={() => { if (selectedStroke) straightenShape(selectedStroke); }}><FreeOptionIcon name="straighten" /><span>יישור</span></button>
+              </div><span className="ribbon-group-title">דיוק</span></div>
+              <div className="ribbon-group free-group"><div className="ribbon-group-actions">
                 <button type="button" className="free-option" aria-pressed={freeStyle.kind === "pen"} title="עט: קו אטום" onClick={() => restyleSelected({ kind: "pen" })}><FreeOptionIcon name="pen" /><span>עט</span></button>
                 <button type="button" className="free-option" aria-pressed={freeStyle.kind === "marker"} title="טוש: קו שקוף למחצה" onClick={() => restyleSelected({ kind: "marker" })}><FreeOptionIcon name="marker" /><span>טוש</span></button>
               </div><span className="ribbon-group-title">סוג</span></div>
@@ -2464,6 +2597,20 @@ export function App() {
       {cellContextMenu && <>
         <button type="button" className="context-menu-dismiss" aria-label="סגור תפריט משבצת" onClick={() => setCellContextMenu(undefined)} />
         <div className="cell-context-menu" role="menu" style={{ left: cellContextMenu.left, top: cellContextMenu.top }}>
+          {cellContextMenu.stroke && (() => {
+            const { id, point } = cellContextMenu.stroke;
+            const shape = (draftContext.strokes ?? []).find((item) => item.id === id);
+            if (!shape) return null;
+            const side = nearestSide(shape, cellContextMenu.point);
+            const run = (action: () => void) => () => { action(); setCellContextMenu(undefined); };
+            return <>
+              {point !== undefined && shape.points.length > 2 && <button type="button" role="menuitem" onClick={run(() => deleteStrokePoint(shape, point))}>מחק נקודה</button>}
+              {point === undefined && side && <button type="button" role="menuitem" onClick={run(() => { replaceStroke("הוספת נקודה", insertStrokePoint(shape, side.index, side.point)); setStatus("נוספה נקודה. גררו אותה למקום הרצוי."); })}>הוסף נקודה כאן</button>}
+              <button type="button" role="menuitem" onClick={run(() => straightenShape(shape))}>יישר את הצורה</button>
+              <button type="button" role="menuitem" onClick={run(() => { changeStrokes("ציור חופשי", (current) => current.filter((item) => item.id !== id)); setSelectedStrokeId(undefined); setStatus("הצורה נמחקה."); })}>מחק צורה</button>
+              <hr />
+            </>;
+          })()}
           {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { setTool("select"); selectContextDrawing(); setStatus("הציור נבחר. פקודות העריכה בלשונית בית."); setCellContextMenu(undefined); }}>בחר ציור</button>}
           {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { selectContextDrawing(); copySelectedArea(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>העתק <kbd>Ctrl+C</kbd></button>}
           {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { cutSelectedArea(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>גזור <kbd>Ctrl+X</kbd></button>}
@@ -2515,13 +2662,15 @@ export function App() {
 };
 
 /** Small line icons for the free drawing tab (D-106). */
-function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "polygon" | "close" | "pen" | "marker" | "erase" | "solid" | "dashed" | "arrow" }) {
+function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "polygon" | "close" | "pen" | "marker" | "erase" | "solid" | "dashed" | "arrow" | "snap" | "straighten" }) {
   const common = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   if (name === "freehand") return <svg {...common}><path d="M3 17c2.5-6 4.5 5 7-2s4.5-5 6-1 2.5 2.5 5-4" /></svg>;
   if (name === "polygon") return <svg {...common}><path d="M5 7l8-3 6 6-3 8H7z" fill="rgba(156,195,221,0.45)" /></svg>;
   if (name === "close") return <svg {...common}><path d="M5 7l8-3 6 6-3 8" strokeDasharray="2 2" /></svg>;
   if (name === "straight") return <svg {...common}><path d="M4 19L20 5" /><circle cx="4" cy="19" r="1.2" fill="currentColor" stroke="none" /><circle cx="20" cy="5" r="1.2" fill="currentColor" stroke="none" /></svg>;
   if (name === "arrow") return <svg {...common}><path d="M4 19L20 5" /><path d="M11 5h9v9" /></svg>;
+  if (name === "snap") return <svg {...common}><path d="M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4M10 4v8a2 2 0 0 0 4 0V4M6 4h4M14 4h4" /></svg>;
+  if (name === "straighten") return <svg {...common}><path d="M5 4v15h15" /><path d="M5 14h5v5" /></svg>;
   if (name === "solid") return <svg {...common}><path d="M3 12h18" /></svg>;
   if (name === "dashed") return <svg {...common}><path d="M3 12h18" strokeDasharray="4 4" /></svg>;
   if (name === "pen") return <svg {...common}><path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5 4 20z" /><path d="M13.5 7l3 3" /></svg>;

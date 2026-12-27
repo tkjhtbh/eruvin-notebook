@@ -344,6 +344,7 @@ kbd { font: inherit; color: #526272; background: #f4f6f8; border: 1px solid #dfe
 .cell-context-menu button { display: flex; justify-content: space-between; gap: 18px; }
 .cell-context-menu kbd { color: #8a98a2; font: .72rem system-ui, sans-serif; direction: ltr; }
 .cell-context-menu hr { margin: 4px 6px; border: 0; border-top: 1px solid #e3e9ed; }
+.cell-context-menu hr:last-child { display: none; }
 .cell-context-menu .danger-text { color: #a33b2f; }
 .cell-context-menu button:hover, .cell-context-menu button:focus-visible { background: #edf3f7; }
 .form-wide { grid-column: 1 / -1; }
@@ -631,8 +632,8 @@ button.part-badge:hover { background: #dde9f2; }
 
 /* Free drawing tab (D-106): roomy groups, labelled options, clear selected state. */
 .ribbon-tabs button { white-space: nowrap; }
-.free-group .ribbon-group-actions { align-items: center; gap: 6px; }
-.free-option { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 52px; height: 46px; padding: 4px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #263544; font-size: 0.7rem; cursor: pointer; }
+.free-group .ribbon-group-actions { align-items: center; gap: 3px; }
+.free-option { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-width: 46px; height: 46px; padding: 4px 6px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: #263544; font-size: 0.7rem; cursor: pointer; }
 .free-option:hover:not(:disabled) { background: #f3f6f8; border-color: #e4e8eb; }
 .free-option[aria-pressed="true"] { background: #e3f0f8; border-color: #9cc3dd; color: #1d4e6f; font-weight: 600; }
 .free-option:disabled { opacity: 0.4; cursor: default; }
