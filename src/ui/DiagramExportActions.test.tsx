@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fullCell } from "../domain/model";
 import type { FreeStroke } from "../domain/freeStrokes";
-import { DiagramExportActions } from "./DiagramExportActions";
+import { copyDrawingAsPicture, DiagramExportActions } from "./DiagramExportActions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const cells = [fullCell(0, 0, "built"), fullCell(1, 0, "open")];
@@ -46,5 +46,36 @@ describe("export window (D-150)", () => {
     await act(async () => button("ייצוא PDF").click());
     expect(open).not.toHaveBeenCalled();
     expect(document.querySelector<HTMLIFrameElement>("#eruvin-print-frame")!.srcdoc).toContain("window.print()");
+  });
+});
+
+describe("copying straight from the board (D-172)", () => {
+  /** jsdom draws no pictures: loading the SVG succeeds at once and the canvas returns a tiny PNG. */
+  const png = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (letter) => letter.charCodeAt(0));
+  let svg: string;
+  beforeEach(() => {
+    svg = "";
+    vi.stubGlobal("Image", class { onload?: () => void; set src(_value: string) { queueMicrotask(() => this.onload?.()); } });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (blob: Blob) => { if (blob.type.startsWith("image/svg")) void blob.text().then((text) => { svg = text; }); return "blob:test"; }, revokeObjectURL: () => undefined }));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ fillRect: () => undefined, drawImage: () => undefined } as never);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((done) => done(new Blob([png], { type: "image/png" })));
+  });
+  afterEach(() => { vi.unstubAllGlobals(); Reflect.deleteProperty(navigator, "clipboard"); });
+
+  it("puts a PNG on the clipboard, with the free drawing", async () => {
+    const write = vi.fn(async (_items: unknown[]) => undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { write } });
+    vi.stubGlobal("ClipboardItem", class { constructor(readonly data: Record<string, Blob>) {} });
+    expect(await copyDrawingAsPicture({ cells, strokes: [stroke], showDimensions: true, downloadIfBlocked: true })).toBe("copied");
+    expect((write.mock.calls[0]![0]![0] as { data: Record<string, Blob> }).data["image/png"]!.size).toBeGreaterThan(0);
+    expect(svg).toContain("free-stroke-s1");
+  });
+
+  it("downloads only when asked, if the clipboard is blocked", async () => {
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    expect(await copyDrawingAsPicture({ cells, showDimensions: true, downloadIfBlocked: false })).toBe("blocked");
+    expect(click).not.toHaveBeenCalled();
+    expect(await copyDrawingAsPicture({ cells, showDimensions: true, downloadIfBlocked: true })).toBe("downloaded");
+    expect(click).toHaveBeenCalledOnce();
   });
 });

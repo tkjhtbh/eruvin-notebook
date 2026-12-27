@@ -379,3 +379,7 @@
 ## 28.12.2026 — מניעת אובדן ציורים ועותקים קודמים (D-171, Claude מקומי)
 - שונה: `src/storage/folderSync.ts` ו-`server/dataCopies.ts` (חדשים, עם בדיקות), `server/notebookApi.ts` (`/copies`, `keepCopy`, קובץ פגום), `src/storage/localFolderData.ts`, `src/ui/App.tsx`, `src/ui/FolderSettingsDialog.tsx`, `vite.config.ts` (בדיקות `server`, החרגת תיקיות אריזה מהמעקב).
 - פתוח: לא נארז; בחירת תיקייה אחרת, exe ואוצריא לא נבדקו בפועל.
+
+## 28.12.2026 — העתקת ציור כתמונה מהלוח (D-172, Claude מקומי)
+- שונה: `src/ui/DiagramExportActions.tsx` (`copyDrawingAsPicture`), `src/ui/App.tsx` (`copyPicture`, `copyBoth`, הודעה קצרה), `src/ui/ToolbarIconButton.tsx`, `src/ui/styles.css`, בדיקות.
+- פתוח: לא נארז; הדבקה ב-Word, אוצריא ו-exe לא נבדקו בפועל.

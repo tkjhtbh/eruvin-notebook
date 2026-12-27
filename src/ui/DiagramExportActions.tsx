@@ -79,6 +79,26 @@ function downloadPng(blob: Blob, title?: string): void {
   downloadBlob(blob, makeSvgFilename(title).replace(/\.svg$/i, ".png"));
 }
 
+/** Puts the drawing on the computer's clipboard as a picture. Returns false when the browser does not allow it. */
+async function writePngToClipboard(png: Blob): Promise<boolean> {
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return false;
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    return true;
+  } catch { return false; }
+}
+
+/** Copies a drawing straight from the board, looking like "העתק ל-Word" with the export window's first settings (D-172). */
+export async function copyDrawingAsPicture(drawing: Pick<Props, "cells" | "overlayCells" | "annotations" | "strokes" | "title"> & { showDimensions: boolean; downloadIfBlocked: boolean }): Promise<"copied" | "downloaded" | "blocked"> {
+  const { cells, overlayCells = NO_OVERLAYS, annotations = NO_ANNOTATIONS, strokes = NO_STROKES, showDimensions } = drawing;
+  const scene = buildVectorScene({ cells }, { overlayCells, annotations, strokes });
+  const png = await svgToPng(renderVectorSceneToSvg(scene, { cells, overlayCells, annotations, style: "monochrome", diagramMode: "cells", figureSize: "inline", showDimensions }), "white");
+  if (await writePngToClipboard(png)) return "copied";
+  if (!drawing.downloadIfBlocked) return "blocked";
+  downloadPng(png, drawing.title);
+  return "downloaded";
+}
+
 /** A missing layer must be the same array in every render: a new one each time restarts the preview endlessly (D-150). */
 const NO_OVERLAYS: OverlayCell[] = [];
 const NO_ANNOTATIONS: CanvasText[] = [];
@@ -124,11 +144,8 @@ function ExportDialog({ cells, title, source, geometryId, geometryVersion, overl
     setStatus("מכין תמונה להדבקה…");
     try {
       const png = await svgToPng(svg, "white");
-      try {
-        if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("הלוח אינו זמין בדפדפן הזה.");
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
-        setStatus("התרשים הועתק. אפשר להדביק אותו במסמך Word.");
-      } catch {
+      if (await writePngToClipboard(png)) setStatus("התרשים הועתק. אפשר להדביק אותו במסמך Word.");
+      else {
         downloadPng(png, title);
         setStatus("הדפדפן חסם העתקה ללוח; הורדתי את התמונה כקובץ PNG. אפשר להוסיף אותה ב-Word דרך הוספה > תמונות.");
       }

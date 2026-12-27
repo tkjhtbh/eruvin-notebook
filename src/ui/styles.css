@@ -743,3 +743,5 @@ button.part-badge:hover { background: #dde9f2; }
 .data-copies ul { max-height: 190px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .data-copies li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid rgba(74, 91, 105, .18); }
 .folder-notice { bottom: 92px; max-width: min(460px, calc(100vw - 44px)); font-size: .875rem; }
+
+.copy-notice { left: 50%; bottom: 28px; transform: translateX(-50%); max-width: calc(100vw - 44px); font-size: .875rem; }

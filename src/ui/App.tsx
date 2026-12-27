@@ -31,7 +31,7 @@ import { chooseLocalDataFolder, FolderConflictError, getLocalDataFolder, readDat
 import { hasNotebookContent, reconcileWithFolder, rememberFolderSync, storedNotebookBackup } from "../storage/folderSync";
 import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
-import { DiagramExportActions } from "./DiagramExportActions";
+import { copyDrawingAsPicture, DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
 import { findLechiPlacement, LECHI_COLOR, orphanLechis, upgradeLechis } from "../domain/lechi";
 import { drawDrawingAid, drawFreeStroke, drawShapeGuide, drawStrokeHandles, strokeHandleAt, strokeHandleCursor, strokeHandles, type DrawingAid, type StrokeHandle } from "./freeStrokeCanvas";
@@ -351,6 +351,13 @@ export function App() {
     }
   };
   const [showRunNumbers, setShowRunNumbers] = useState(true);
+  /** A short visible answer to a copy; it goes away by itself. */
+  const [copyNotice, setCopyNotice] = useState<string>();
+  useEffect(() => {
+    if (!copyNotice) return;
+    const timer = window.setTimeout(() => setCopyNotice(undefined), 5000);
+    return () => window.clearTimeout(timer);
+  }, [copyNotice]);
   const [showTextDiagramExperiment, setShowTextDiagramExperiment] = useState(false);
   const [showRecentDrafts, setShowRecentDrafts] = useState(false);
   const [recentDrafts, setRecentDrafts] = useState<StoredDraft[]>([]);
@@ -569,6 +576,32 @@ export function App() {
     setStatus("השטח הועבר ללוח המקומי. בחרו מקום והדביקו אותו.");
   }, [copySelectedArea, deleteSelectedArea, selectedArea, selectedStrokeIds]);
 
+  /**
+   * The chosen drawings, or the whole board when nothing is chosen, as a picture for Word and other programs (D-172).
+   * `alongside`: part of an ordinary copy, which also works inside the notebook, so nothing is downloaded if the browser refuses.
+   */
+  const copyPicture = async (area: CellRecord[] | undefined = selectedArea, strokeIds: readonly string[] = area === selectedArea ? selectedStrokeIds : [], alongside = false) => {
+    const board = { cells: cellList, overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [], strokes: draftContext.strokes ?? [] };
+    let drawing = board;
+    if (area) {
+      const layers = drawingLayers(area, strokeIds);
+      const keys = new Set(area.map(cellKey));
+      // Free drawing is not part of a selection, but what is drawn on the chosen drawing belongs in its picture.
+      const strokes = splitBoardIntoDrawings(board).filter((item) => item.cells.some((cell) => keys.has(cellKey(cell))) || item.overlayCells.some((piece) => layers.pieceIds.has(piece.id))).flatMap((item) => item.strokes ?? []);
+      drawing = { cells: area, overlayCells: layers.pieces, annotations: layers.annotations, strokes };
+    }
+    if (!drawing.cells.length && !drawing.overlayCells.length && !drawing.annotations.length && !drawing.strokes.length) { setCopyNotice("הלוח ריק, אין מה להעתיק."); return; }
+    try {
+      const result = await copyDrawingAsPicture({ ...drawing, title: draftContext.title, showDimensions: showRunNumbers, downloadIfBlocked: !alongside });
+      if (alongside) setCopyNotice(result === "copied" ? "הציור הועתק. אפשר להדביק אותו כאן בלוח, או כתמונה ב-Word." : "הציור הועתק להדבקה כאן בלוח. הדפדפן לא אפשר להעתיק אותו כתמונה.");
+      else setCopyNotice(result === "copied" ? `${area ? "הציור שנבחר הועתק" : "כל הלוח הועתק"} כתמונה. אפשר להדביק ב-Word.` : "הדפדפן חסם את ההעתקה, ולכן התמונה ירדה כקובץ PNG.");
+    } catch (error) { setCopyNotice(error instanceof Error ? error.message : "העתקת התמונה נכשלה."); }
+  };
+  const copyBoth = (area: CellRecord[] | undefined = selectedArea, strokeIds: readonly string[] = selectedStrokeIds) => {
+    copySelectedArea(area, strokeIds);
+    void copyPicture(area, strokeIds, true);
+  };
+
   useEffect(() => startFeedbackAutoSend(undefined, isOtzariaHost() ? "otzaria" : "browser"), []);
 
   useEffect(() => {
@@ -760,7 +793,7 @@ export function App() {
       if (isTextEntryTarget(target)) return;
       // Letter shortcuts use the physical key (event.code), so Ctrl+Z works on a Hebrew layout too, where event.key is "ז".
       const key = event.code.startsWith("Key") ? event.code.slice(3).toLowerCase() : event.key.toLowerCase();
-      if ((event.ctrlKey || event.metaKey) && key === "c" && selectedArea) { event.preventDefault(); copySelectedArea(); return; }
+      if ((event.ctrlKey || event.metaKey) && key === "c" && selectedArea) { event.preventDefault(); copyBoth(); return; }
       if ((event.ctrlKey || event.metaKey) && key === "x" && selectedArea) { event.preventDefault(); cutSelectedArea(); return; }
       if ((event.ctrlKey || event.metaKey) && key === "v" && hasCanvasClipboard) { event.preventDefault(); setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); return; }
       // While a shape is being clicked out, undo and Backspace take back its last point (D-168).
@@ -2493,7 +2526,8 @@ export function App() {
                 <ToolbarIconButton icon="close" label="בטל בחירה (Esc)" disabled={!selectedArea} onClick={() => { setSelectedArea(undefined); setCountEditMode(false); setCountEditor(undefined); }} />
               </div><span className="ribbon-group-title">בחירה</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
-                <ToolbarIconButton icon="copy" label="העתק (Ctrl+C)" disabled={!selectedArea} onClick={() => copySelectedArea()} />
+                <ToolbarIconButton icon="copy" label="העתק (Ctrl+C) — להדבקה בלוח או כתמונה ב-Word" disabled={!selectedArea} onClick={() => copyBoth()} />
+                <ToolbarIconButton icon="copyPicture" label="העתק כתמונה ל-Word — הציור שנבחר, ובלי בחירה כל הלוח" disabled={!cellList.length && !draftContext.overlayCells?.length && !draftContext.annotations?.length && !draftContext.strokes?.length} onClick={() => void copyPicture()} />
                 <ToolbarIconButton icon="cut" label="גזור (Ctrl+X)" disabled={!selectedArea} onClick={() => cutSelectedArea()} />
                 <ToolbarIconButton icon="paste" label="הדבק (Ctrl+V) — לחצו במקום הרצוי" disabled={!hasCanvasClipboard} aria-pressed={tool === "paste"} className={tool === "paste" ? "selected" : ""} onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); }} />
                 <ToolbarIconButton icon="clear" label="נקה את כל העמוד (מוחק את הלוח והקווים, אפשר לבטל)" className="danger-icon" onClick={clearBoard} />
@@ -2633,6 +2667,7 @@ export function App() {
       {textDialog && <CanvasTextDialog value={textDialog.annotation} isNew={textDialog.isNew} onSave={saveCanvasText} onDelete={deleteCanvasText} onCancel={() => setTextDialog(undefined)} />}
       {showRecentDrafts && <RecentDraftsDialog drafts={recentDrafts} onClose={() => setShowRecentDrafts(false)} onOpen={(draft) => void openSavedDraft(draft)} onDelete={(draft) => void removeSavedDraft(draft)} />}
       {folderNotice && <div className="saved-draft-toast folder-notice" role="alert"><span>{folderNotice.text}</span><button type="button" className="text-button" onClick={() => { setShowFolderSettings(true); setFolderNotice(undefined); }}>תיקיית נתונים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setFolderNotice(undefined)}>×</button></div>}
+      {copyNotice && <div className="saved-draft-toast copy-notice" role="status"><span>{copyNotice}</span></div>}
       {previousDraftSaved && <div className="saved-draft-toast" role="status"><span>הציור הקודם נשמר.</span><button type="button" className="text-button" onClick={() => void showDraftHistory()}>פתח ציורים קודמים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setPreviousDraftSaved(false)}>×</button></div>}
       <FeedbackButton variant="floating" label="הערה למפתח" context={{ location: "לוח הציור", targetId: draftContext.explanationId ?? draftContext.baseGeometryId, targetLabel: draftContext.title?.trim() || "ציור ללא שם", details: `כלי פעיל: ${tool}` }} />
       <ToolbarIconButton icon="new" label="הוסף ציור חדש" className="floating-new-button" onClick={startNewDrawing} />
@@ -2654,7 +2689,8 @@ export function App() {
             </>;
           })()}
           {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { setTool("select"); selectContextDrawing(); setStatus("הציור נבחר. פקודות העריכה בלשונית בית."); setCellContextMenu(undefined); }}>בחר ציור</button>}
-          {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { selectContextDrawing(); copySelectedArea(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>העתק <kbd>Ctrl+C</kbd></button>}
+          {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { selectContextDrawing(); copyBoth(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>העתק <kbd>Ctrl+C</kbd></button>}
+          {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { void copyPicture(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>העתק כתמונה ל-Word</button>}
           {contextHasDrawing && <button type="button" role="menuitem" onClick={() => { cutSelectedArea(contextDrawing, contextPick.strokeIds); setCellContextMenu(undefined); }}>גזור <kbd>Ctrl+X</kbd></button>}
           {hasCanvasClipboard && <button type="button" role="menuitem" onClick={() => { setTool("paste"); setStatus("לחצו בלוח כדי למקם את הציור שהועתק."); setCellContextMenu(undefined); }}>הדבק <kbd>Ctrl+V</kbd></button>}
           {contextPart && <><hr />
