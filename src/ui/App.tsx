@@ -26,8 +26,9 @@ import { ENABLE_TEXT_DIAGRAM_EXPERIMENT } from "../features/text-diagram-experim
 import type { ExperimentSegment } from "../features/text-diagram-experiment/types";
 import { canvasTextHitTest } from "./canvasTextHitTest";
 import { BackupDialog } from "./BackupDialog";
-import { createNotebookBackup, importNotebookBackup, replaceNotebookWithBackup } from "../storage/backupStorage";
-import { chooseLocalDataFolder, getLocalDataFolder, readSharedFolderBackup, writeSharedFolderBackup, type LocalDataFolder } from "../storage/localFolderData";
+import { createNotebookBackup, importNotebookBackup, replaceNotebookWithBackup, validateNotebookBackup } from "../storage/backupStorage";
+import { chooseLocalDataFolder, FolderConflictError, getLocalDataFolder, readDataCopy, readSharedFolderBackup, saveDataCopy, writeSharedFolderBackup, type LocalDataFolder } from "../storage/localFolderData";
+import { hasNotebookContent, reconcileWithFolder, rememberFolderSync, storedNotebookBackup } from "../storage/folderSync";
 import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 import { DiagramExportActions } from "./DiagramExportActions";
@@ -65,6 +66,7 @@ type Drag =
   | { kind: "shapeMove"; sourceCells: CellRecord[]; beforeCells: Map<string, CellRecord>; startWorld: Point; layersBefore: CanvasLayerState; currentLayers: CanvasLayerState; overlayIds: Set<string>; annotationIds: Set<string>; strokeIds: string[]; currentDelta: Point; moved: boolean; blocked: boolean }
   | { kind: "pan"; start: Point; offset: Point };
 
+const KEPT_COPY_MESSAGE = "בדפדפן הזה היו נתונים שונים מאלה שבתיקייה. נטענו נתוני התיקייה, והאחרים נשמרו ב„תיקיית נתונים” ברשימת העותקים הקודמים.";
 const DEFAULT_CELL_SIZE = 32;
 const MIN_CELL_SIZE = 16;
 const MAX_CELL_SIZE = 64;
@@ -192,6 +194,8 @@ export function App() {
   const folderReadyRef = useRef(false);
   const pluginStorageReadyRef = useRef(false);
   const folderWriteTimerRef = useRef<number | undefined>(undefined);
+  /** Folder saves run one after another: two at once would look like a change from another browser. */
+  const folderWriteChainRef = useRef<Promise<void>>(Promise.resolve());
   const autoSaveSignatureRef = useRef("");
   const autoSaveInFlightRef = useRef<Promise<unknown> | null>(null);
   /** Grows whenever another drawing takes over the board, so a slow automatic save cannot link it to the previous card (D-151). */
@@ -229,6 +233,8 @@ export function App() {
   const [dataFolder, setDataFolder] = useState<LocalDataFolder>();
   const [folderSyncStatus, setFolderSyncStatus] = useState("נתוני המחברת מסונכרנים עם התיקייה המקומית.");
   const [folderSyncError, setFolderSyncError] = useState("");
+  /** A visible message about the data folder; `untilSaved` goes away by itself once a save succeeds (D-171). */
+  const [folderNotice, setFolderNotice] = useState<{ text: string; untilSaved?: boolean }>();
   const [backupStatus, setBackupStatus] = useState(getBackupReminderStatus);
   const [showExplanationDialog, setShowExplanationDialog] = useState(false);
   const [cellContextMenu, setCellContextMenu] = useState<{ cell: Point; point: Point; left: number; top: number; stroke?: { id: string; point?: number } }>();
@@ -607,25 +613,24 @@ export function App() {
           const settings = await getLocalDataFolder();
           if (!active) return;
           setDataFolder(settings);
-          const shared = await readSharedFolderBackup();
-          if (shared.exists && shared.backup) {
+          const folder = await reconcileWithFolder();
+          if (folder.take) {
             replacingFolderDataRef.current = true;
-            try { await replaceNotebookWithBackup(shared.backup); }
+            try { await replaceNotebookWithBackup(folder.take); }
             finally { replacingFolderDataRef.current = false; }
-            folderRevisionRef.current = shared.revision;
             draft = await loadActiveDraft();
-            setFolderSyncStatus("הנתונים נטענו מתיקיית המחברת.");
-          } else {
-            const backup = await createNotebookBackup(draft?.cells ?? [], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode, strokes: draft?.strokes });
-            const saved = await writeSharedFolderBackup(backup, shared.revision);
-            folderRevisionRef.current = saved.revision;
-            setFolderSyncStatus("הנתונים נשמרו בתיקיית המחברת.");
+            await rememberFolderSync(folder.revision, await storedNotebookBackup());
           }
+          folderRevisionRef.current = folder.revision;
+          setFolderSyncStatus(folder.take ? "הנתונים נטענו מתיקיית המחברת." : "הנתונים נשמרו בתיקיית המחברת.");
+          if (folder.kept) setFolderNotice({ text: KEPT_COPY_MESSAGE });
+          else if (folder.pushed) setStatus("ציורים שלא הספיקו להישמר בתיקייה נשמרו בה עכשיו.");
           folderReadyRef.current = true;
         } catch (error) {
           folderReadyRef.current = false;
           setFolderSyncError(error instanceof Error ? error.message : "החיבור לתיקיית הנתונים נכשל.");
           setFolderSyncStatus("הנתונים עדיין זמינים באחסון המקומי של הדפדפן.");
+          setFolderNotice({ text: "אין חיבור לתיקיית הנתונים. הציורים נשמרים בינתיים רק בדפדפן הזה." });
         }
       }
       if (!active) return;
@@ -671,21 +676,29 @@ export function App() {
       if (replacingFolderDataRef.current || (!folderReadyRef.current && !(isOtzariaHost() && pluginStorageReadyRef.current))) return;
       window.clearTimeout(folderWriteTimerRef.current);
       folderWriteTimerRef.current = window.setTimeout(() => {
-        void (async () => {
+        folderWriteChainRef.current = folderWriteChainRef.current.then(async () => {
+          if (replacingFolderDataRef.current || (!isOtzariaHost() && !folderReadyRef.current)) return false;
           const draft = await loadActiveDraft();
           const backup = await createNotebookBackup(draft?.cells ?? [...cellsRef.current.values()], { explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title, explanation: draft?.explanation, overlayCells: draft?.overlayCells, annotations: draft?.annotations, saveMode: draft?.saveMode, strokes: draft?.strokes });
           if (isOtzariaHost()) await saveOtzariaBackup(backup);
           else {
             const saved = await writeSharedFolderBackup(backup, folderRevisionRef.current);
             folderRevisionRef.current = saved.revision;
+            await rememberFolderSync(saved.revision, backup);
           }
-        })().then(() => {
+          return true;
+        }).then((saved) => {
+          if (!saved) return;
+          setFolderNotice((current) => current?.untilSaved ? undefined : current);
           setFolderSyncStatus(isOtzariaHost() ? "נשמר באוצריא." : "נשמר בתיקיית הנתונים.");
           setFolderSyncError("");
         }).catch((error: unknown) => {
           // In Otzaria the next change tries again; stopping here would leave the rest of the session without a copy (D-151).
           if (isOtzariaHost()) setStatus("השמירה באוצריא נכשלה. הציור שמור במחשב הזה, וננסה שוב בשינוי הבא.");
-          else folderReadyRef.current = false;
+          else if (error instanceof FolderConflictError) {
+            folderReadyRef.current = false;
+            setFolderNotice({ text: "המחברת השתנתה בחלון או בדפדפן אחר, ולכן השינויים כאן נשמרים רק בדפדפן הזה. סגרו את החלון האחר ורעננו; עותק של השינויים יישמר." });
+          } else setFolderNotice({ text: "השמירה בתיקיית הנתונים נכשלה. הציור שמור בדפדפן הזה, וננסה שוב בשינוי הבא.", untilSaved: true });
           setFolderSyncError(error instanceof Error ? error.message : "שמירה בתיקיית הנתונים נכשלה.");
           setFolderSyncStatus(isOtzariaHost() ? "העריכה נשמרה מקומית, אך לא באוצריא." : "העריכה נשמרה בדפדפן, אך לא בתיקייה המשותפת.");
         });
@@ -1207,26 +1220,36 @@ export function App() {
     finally { replacingFolderDataRef.current = false; }
     folderRevisionRef.current = revision;
     const draft = await loadActiveDraft();
+    await rememberFolderSync(revision, await storedNotebookBackup());
     beginBoard();
     updateCells(new Map((draft?.cells ?? []).map((cell) => [cellKey({ x: cell.x, y: cell.y }), cell])));
     setDraftContext({ explanationId: draft?.explanationId, baseGeometryId: draft?.baseGeometryId, title: draft?.title ?? "", explanation: draft?.explanation ?? "", overlayCells: draft?.overlayCells ?? [], strokes: draft?.strokes ?? [], annotations: draft?.annotations ?? [], saveMode: draft?.saveMode });
+  };
+
+  /**
+   * Before the notebook is replaced: the board as it is now is stored, and folder saves stop until
+   * `folderReadyRef` is set again. Returns whether they were on.
+   */
+  const settleBoard = async (): Promise<boolean> => {
+    window.clearTimeout(folderWriteTimerRef.current);
+    await folderWriteChainRef.current;
+    const wasReady = folderReadyRef.current;
+    folderReadyRef.current = false;
+    if (!draftLoadFailedRef.current) await saveActiveDraft([...cellsRef.current.values()], draftContextRef.current);
+    return wasReady;
   };
 
   const chooseDataFolder = async () => {
     try {
       const chosen = await chooseLocalDataFolder();
       if (chosen.cancelled) return;
+      await settleBoard();
       setDataFolder(chosen);
-      const shared = await readSharedFolderBackup();
-      if (shared.exists && shared.backup) {
-        await applyFolderBackup(shared.backup, shared.revision);
-        setFolderSyncStatus("הנתונים נטענו מהתיקייה שנבחרה.");
-      } else {
-        const backup = await createNotebookBackup([...cellsRef.current.values()], draftContext);
-        const saved = await writeSharedFolderBackup(backup, shared.revision);
-        folderRevisionRef.current = saved.revision;
-        setFolderSyncStatus("התיקייה ריקה; הנתונים הנוכחיים הועתקו אליה.");
-      }
+      const folder = await reconcileWithFolder();
+      if (folder.take) await applyFolderBackup(folder.take, folder.revision);
+      else folderRevisionRef.current = folder.revision;
+      setFolderSyncStatus(folder.take ? "הנתונים נטענו מהתיקייה שנבחרה." : "הנתונים הנוכחיים הועתקו לתיקייה שנבחרה.");
+      if (folder.kept) setFolderNotice({ text: KEPT_COPY_MESSAGE });
       folderReadyRef.current = true;
       setFolderSyncError("");
     } catch (error) {
@@ -1236,14 +1259,37 @@ export function App() {
   };
 
   const reloadDataFolder = async () => {
+    let wasReady = folderReadyRef.current;
     try {
-      const shared = await readSharedFolderBackup();
-      if (!shared.exists || !shared.backup) throw new Error("לא נמצא קובץ נתונים בתיקייה.");
-      await applyFolderBackup(shared.backup, shared.revision);
+      wasReady = await settleBoard();
+      const folder = await reconcileWithFolder({ preferFolder: true });
+      if (!folder.take) { folderRevisionRef.current = folder.revision; wasReady = true; }
+      if (!folder.take) throw new Error("לא נמצא קובץ נתונים בתיקייה, ולכן נשמרו בה הנתונים שבדפדפן.");
+      await applyFolderBackup(folder.take, folder.revision);
+      if (folder.kept) setFolderNotice({ text: KEPT_COPY_MESSAGE });
       folderReadyRef.current = true;
       setFolderSyncStatus("הנתונים נטענו מחדש מהתיקייה.");
       setFolderSyncError("");
-    } catch (error) { setFolderSyncError(error instanceof Error ? error.message : "טעינת התיקייה נכשלה."); }
+    } catch (error) { folderReadyRef.current = wasReady; setFolderSyncError(error instanceof Error ? error.message : "טעינת התיקייה נכשלה."); }
+  };
+
+  /** Goes back to an earlier copy; the notebook as it is now is kept as a copy first (D-171). */
+  const restoreDataCopy = async (name: string) => {
+    let wasReady = folderReadyRef.current;
+    try {
+      const backup = validateNotebookBackup(await readDataCopy(name));
+      wasReady = await settleBoard();
+      const current = await storedNotebookBackup();
+      if (hasNotebookContent(current)) await saveDataCopy(current, "restore");
+      const shared = await readSharedFolderBackup();
+      const saved = await writeSharedFolderBackup(backup, shared.revision, shared.revision !== folderRevisionRef.current);
+      await applyFolderBackup(backup, saved.revision);
+      folderReadyRef.current = true;
+      setFolderSyncError("");
+      setFolderSyncStatus("המחברת חזרה לעותק שנבחר.");
+      setFolderNotice(undefined);
+      setStatus("המחברת חזרה לעותק שנבחר. המצב שהיה לפני כן נשמר ברשימת העותקים הקודמים.");
+    } catch (error) { folderReadyRef.current = wasReady; setFolderSyncError(error instanceof Error ? error.message : "החזרה לעותק הקודם נכשלה."); }
   };
 
   const localPoint = (event: PointerEvent<HTMLCanvasElement>): Point => {
@@ -2583,9 +2629,10 @@ export function App() {
 
       {partDetails && <PartDetailsDialog card={partDetails.card} containerTitle={partDetails.containerTitle} onCancel={() => setPartDetails(undefined)} onSave={savePartDetails} />}
       {showBackupDialog && <BackupDialog onClose={() => setShowBackupDialog(false)} onExport={exportBackup} onImport={importBackup} backupStatus={backupStatus} />}
-      {showFolderSettings && <FolderSettingsDialog path={dataFolder?.dataDirectory ?? ""} fileName={dataFolder?.fileName ?? "eruvin-notebook-data.json"} syncStatus={folderSyncStatus} error={folderSyncError} onChoose={() => void chooseDataFolder()} onReload={() => void reloadDataFolder()} onClose={() => setShowFolderSettings(false)} />}
+      {showFolderSettings && <FolderSettingsDialog path={dataFolder?.dataDirectory ?? ""} fileName={dataFolder?.fileName ?? "eruvin-notebook-data.json"} syncStatus={folderSyncStatus} error={folderSyncError} onChoose={() => void chooseDataFolder()} onReload={() => void reloadDataFolder()} onRestore={restoreDataCopy} onClose={() => setShowFolderSettings(false)} />}
       {textDialog && <CanvasTextDialog value={textDialog.annotation} isNew={textDialog.isNew} onSave={saveCanvasText} onDelete={deleteCanvasText} onCancel={() => setTextDialog(undefined)} />}
       {showRecentDrafts && <RecentDraftsDialog drafts={recentDrafts} onClose={() => setShowRecentDrafts(false)} onOpen={(draft) => void openSavedDraft(draft)} onDelete={(draft) => void removeSavedDraft(draft)} />}
+      {folderNotice && <div className="saved-draft-toast folder-notice" role="alert"><span>{folderNotice.text}</span><button type="button" className="text-button" onClick={() => { setShowFolderSettings(true); setFolderNotice(undefined); }}>תיקיית נתונים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setFolderNotice(undefined)}>×</button></div>}
       {previousDraftSaved && <div className="saved-draft-toast" role="status"><span>הציור הקודם נשמר.</span><button type="button" className="text-button" onClick={() => void showDraftHistory()}>פתח ציורים קודמים</button><button type="button" className="icon-button" aria-label="סגור הודעה" onClick={() => setPreviousDraftSaved(false)}>×</button></div>}
       <FeedbackButton variant="floating" label="הערה למפתח" context={{ location: "לוח הציור", targetId: draftContext.explanationId ?? draftContext.baseGeometryId, targetLabel: draftContext.title?.trim() || "ציור ללא שם", details: `כלי פעיל: ${tool}` }} />
       <ToolbarIconButton icon="new" label="הוסף ציור חדש" className="floating-new-button" onClick={startNewDrawing} />

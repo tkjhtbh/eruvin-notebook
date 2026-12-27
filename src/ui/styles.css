@@ -737,3 +737,9 @@ button.part-badge:hover { background: #dde9f2; }
 .ribbon-tabs { flex-wrap: wrap; height: auto; min-height: 36px; }
 .ribbon-tabs > button, .ribbon-tabs .workspace-tab { flex: 0 0 auto; min-height: 35px; }
 @media (max-width: 700px) { .ribbon-tabs { min-height: 39px; } .ribbon-tabs > button, .ribbon-tabs .workspace-tab { min-height: 38px; } }
+
+/* Earlier copies of the data file (D-171) */
+.data-copies h3 { margin: 12px 0 6px; font-size: 1rem; }
+.data-copies ul { max-height: 190px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
+.data-copies li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 5px 0; border-bottom: 1px solid rgba(74, 91, 105, .18); }
+.folder-notice { bottom: 92px; max-width: min(460px, calc(100vw - 44px)); font-size: .875rem; }

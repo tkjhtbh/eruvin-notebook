@@ -375,3 +375,7 @@
 ## 28.12.2026 — תיקון צורה חופשית ועזרי דיוק (D-168, Claude מקומי)
 - שונה: `src/domain/strokeEditing.ts` (חדש: הזזה, הוספה ומחיקה של נקודה, שינוי גודל, הצמדה, יישור) ובדיקותיו; `src/ui/freeStrokeCanvas.ts` (ידיות, קווים מנחים ותווית); `src/ui/App.tsx` (גרירת `strokeEdit`, מקלדת, תפריט ימני, קבוצת „דיוק”); `src/ui/styles.css`.
 - פתוח: מסך מגע, אוצריא ו-exe לא נבדקו; עדיין לא נארז.
+
+## 28.12.2026 — מניעת אובדן ציורים ועותקים קודמים (D-171, Claude מקומי)
+- שונה: `src/storage/folderSync.ts` ו-`server/dataCopies.ts` (חדשים, עם בדיקות), `server/notebookApi.ts` (`/copies`, `keepCopy`, קובץ פגום), `src/storage/localFolderData.ts`, `src/ui/App.tsx`, `src/ui/FolderSettingsDialog.tsx`, `vite.config.ts` (בדיקות `server`, החרגת תיקיות אריזה מהמעקב).
+- פתוח: לא נארז; בחירת תיקייה אחרת, exe ואוצריא לא נבדקו בפועל.

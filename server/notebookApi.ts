@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { keepBeforeSave, listCopies, readCopy, saveCopy } from "./dataCopies";
 
 /**
  * The local data API of the notebook (`/api/notebook/*`). It is shared by the Vite dev server
@@ -118,11 +119,14 @@ export async function handleNotebookApi(req: IncomingMessage, res: ServerRespons
       const file = await dataFile();
       const revision = await fileRevision(file);
       if (!revision) { send(res, 200, { exists: false, revision: null, backup: null }); return true; }
-      send(res, 200, { exists: true, revision, backup: JSON.parse(await fs.readFile(file, "utf8")) });
+      let backup: unknown = null;
+      // A damaged file is reported with its revision, so the user can go back to an earlier copy (D-171).
+      try { backup = JSON.parse(await fs.readFile(file, "utf8")); } catch (error) { if (!(error instanceof SyntaxError)) throw error; }
+      send(res, 200, { exists: true, revision, backup });
       return true;
     }
     if (pathname === "/api/notebook/data" && req.method === "PUT") {
-      const body = await readBody(req) as { backup?: unknown; expectedRevision?: unknown };
+      const body = await readBody(req) as { backup?: unknown; expectedRevision?: unknown; keepCopy?: unknown };
       if (!body || typeof body !== "object" || !body.backup || typeof body.expectedRevision !== "string" && body.expectedRevision !== null) {
         send(res, 400, { error: "מבנה קובץ הנתונים אינו תקין." });
         return true;
@@ -130,11 +134,30 @@ export async function handleNotebookApi(req: IncomingMessage, res: ServerRespons
       const file = await dataFile();
       const currentRevision = await fileRevision(file);
       if (currentRevision !== body.expectedRevision) { send(res, 409, { error: "התיקייה עודכנה ממקום אחר. טען מחדש לפני שמירה.", revision: currentRevision }); return true; }
+      // A copy that cannot be written must not stop the save itself, unless it was asked for.
+      try { await keepBeforeSave(path.dirname(file), file, body.keepCopy === true); }
+      catch (error) { if (body.keepCopy === true) throw error; }
       const serialized = JSON.stringify(body.backup, null, 2);
       const temporary = `${file}.${process.pid}.tmp`;
       await fs.writeFile(temporary, serialized, "utf8");
       await fs.rename(temporary, file);
       send(res, 200, { revision: createHash("sha256").update(serialized).digest("hex") });
+      return true;
+    }
+    if (pathname === "/api/notebook/copies" && req.method === "GET") {
+      const directory = path.dirname(await dataFile());
+      const name = new URL(req.url ?? "/", "http://localhost").searchParams.get("name");
+      if (name === null) send(res, 200, { copies: await listCopies(directory) });
+      else send(res, 200, { backup: await readCopy(directory, name) });
+      return true;
+    }
+    if (pathname === "/api/notebook/copies" && req.method === "POST") {
+      const body = await readBody(req) as { backup?: unknown; kind?: unknown };
+      if (!body || typeof body.backup !== "object" || !body.backup || (body.kind !== "unsynced" && body.kind !== "restore")) {
+        send(res, 400, { error: "מבנה העותק אינו תקין." });
+        return true;
+      }
+      send(res, 200, { name: await saveCopy(path.dirname(await dataFile()), body.kind, JSON.stringify(body.backup, null, 2)) });
       return true;
     }
     send(res, 404, { error: "פעולת תיקיית הנתונים אינה מוכרת." });

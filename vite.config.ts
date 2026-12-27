@@ -55,9 +55,11 @@ export default defineConfig(({ mode }) => ({
     host: "localhost",
     port: 5173,
     strictPort: true,
+    // Packing locks files there for a moment, and watching a locked file stops the whole server (D-171).
+    watch: { ignored: ["**/releases/**", "**/dist/**", "**/dist-desktop/**", "**/desktop-app/**"] },
   },
   test: {
     environment: "jsdom",
-    include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    include: ["src/**/*.{test,spec}.{ts,tsx}", "server/**/*.test.ts"],
   },
 }));
