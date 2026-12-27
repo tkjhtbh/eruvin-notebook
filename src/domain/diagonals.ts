@@ -1,4 +1,4 @@
-import { DOORFRAME } from "./cellTypes";
+import { BEAM, DOORFRAME } from "./cellTypes";
 import { findDrawingComponent } from "./geometry";
 import type { CellRecord, OverlayCell } from "./model";
 
@@ -317,17 +317,18 @@ export function drawingWithDiagonals(cells: readonly CellRecord[], overlays: rea
   return cells.filter((cell) => cellGroup.get(cellKeyAt(cell.x, cell.y)) === group).sort((left, right) => left.y - right.y || left.x - right.x);
 }
 
-/** `doorframe` is present only when there is some tzurat hapetach (D-133). */
-export interface LengthTotals { total: number; built: number; open: number; doorframe?: number }
+/** `doorframe` and `beam` are present only when there is some tzurat hapetach (D-133) or beam (D-162). */
+export interface LengthTotals { total: number; built: number; open: number; doorframe?: number; beam?: number }
 
 export function diagonalTotals(sides: readonly DiagonalSide[]): LengthTotals {
   const doorframe = sides.reduce((sum, side) => sum + (side.typeId === DOORFRAME ? side.length : 0), 0);
+  const beam = sides.reduce((sum, side) => sum + (side.typeId === BEAM ? side.length : 0), 0);
   const totals = sides.reduce((sum, side) => ({
     total: sum.total + side.length,
     built: sum.built + (side.typeId === "built" ? side.length : 0),
     open: sum.open + (side.typeId === "open" ? side.length : 0),
   }), { total: 0, built: 0, open: 0 });
-  return doorframe ? { ...totals, doorframe } : totals;
+  return { ...totals, ...(doorframe ? { doorframe } : {}), ...(beam ? { beam } : {}) };
 }
 
 function convexHull(points: Pt[]): Pt[] {

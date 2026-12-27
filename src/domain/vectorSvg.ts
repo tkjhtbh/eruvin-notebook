@@ -1,6 +1,6 @@
 import type { CanvasText, CellRecord, OverlayCell } from "./model";
-import { DOORFRAME, hasOpenBackground } from "./cellTypes";
-import { doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS, type FrameShapes } from "./tzuratHapetach";
+import { BEAM, DOORFRAME, hasOpenBackground } from "./cellTypes";
+import { BEAM_COLOR, BEAM_WIDTH, beamLines, doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS, type FrameShapes } from "./tzuratHapetach";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys, type CellRun } from "./geometry";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
 import { analyzeDiagonals, diagonalDrawingGroups, jointIsBuiltCorner, jointPolygon, type DiagonalAnalysis } from "./diagonals";
@@ -87,6 +87,12 @@ function frameMarkup(shapes: FrameShapes, style: SvgStyle, diagramMode: DiagramM
   const beam = lines ? "#8c8c8c" : ink;
   return shapes.lines.map((line, index) => `<line id="frame-beam-${index}" x1="${formatNumber(line.x1)}" y1="${formatNumber(line.y1)}" x2="${formatNumber(line.x2)}" y2="${formatNumber(line.y2)}" stroke="${beam}" stroke-width="${lines ? 0.05 : FRAME_LINE_WIDTH}"/>`).join("")
     + shapes.posts.map((post, index) => `<circle id="frame-post-${index}" cx="${formatNumber(post.x)}" cy="${formatNumber(post.y)}" r="${lines ? 0.12 : FRAME_POST_RADIUS}" fill="${ink}"/>`).join("");
+}
+
+/** Beam (D-162): a thick dark-brown line in both export modes; black in monochrome. */
+function beamMarkup(lines: ReturnType<typeof beamLines>, style: SvgStyle): string {
+  const ink = style === "monochrome" ? "#000000" : BEAM_COLOR;
+  return lines.map((line, index) => `<line id="beam-${index}" x1="${formatNumber(line.x1)}" y1="${formatNumber(line.y1)}" x2="${formatNumber(line.x2)}" y2="${formatNumber(line.y2)}" stroke="${ink}" stroke-width="${formatNumber(BEAM_WIDTH)}"/>`).join("");
 }
 
 /** A centerline piece in the lines export. `overlay` marks diagonal strokes (D-062). */
@@ -321,7 +327,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const metadataText = escapeXml(metadata(scene, options));
   const drawingMarkup = diagramMode === "cells"
     ? `${polygons.map((item) => (item.layer === "corner" ? item.dark : !item.layer && corners.has(`${item.cellX},${item.cellY}`)) ? `<polygon id="region-${escapeXml(item.id)}" points="${item.points.map(point).join(" ")}" fill="#000000"/>` : polygonMarkup(item, style)).join("")}${[...openCorners].map((key) => { const [x, y] = key.split(",").map(Number); return `<path d="M ${formatNumber(x + 0.25)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.75)} ${formatNumber(y + 0.75)} M ${formatNumber(x + 0.75)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.25)} ${formatNumber(y + 0.75)}" fill="none" stroke="#46545b" stroke-opacity="0.82" stroke-width="0.045" stroke-linecap="round"/>`; }).join("")}${lines.map(lineMarkup).join("")}`
-    : `${[...centerlineSegments(options.cells, diagonals.gridJointKeys), ...overlaySegments].filter((segment) => segment.typeId !== DOORFRAME).map(segmentMarkup).join("")}${lineJointMarkup(diagonals, corners)}`;
+    : `${[...centerlineSegments(options.cells, diagonals.gridJointKeys), ...overlaySegments].filter((segment) => segment.typeId !== DOORFRAME && segment.typeId !== BEAM).map(segmentMarkup).join("")}${lineJointMarkup(diagonals, corners)}`;
   const frames = frameMarkup(doorframeShapes(options.cells, diagonals, diagramMode === "lines" ? 0.12 : undefined), style, diagramMode);
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,
@@ -330,7 +336,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     `<desc id="desc">${escapeXml(description)}</desc>`,
     `<metadata>${metadataText}</metadata>`,
     `<defs>${styleDefs(style)}</defs>`,
-    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${frames}${labels.map((label) => labelMarkup(label, diagramMode)).join("")}${annotations.map(textMarkup).join("")}${strokeMarkup}</g>${captionMarkup}`,
+    `<g id="diagram" shape-rendering="geometricPrecision">${drawingMarkup}${beamMarkup(beamLines(options.cells, diagonals), style)}${frames}${labels.map((label) => labelMarkup(label, diagramMode)).join("")}${annotations.map(textMarkup).join("")}${strokeMarkup}</g>${captionMarkup}`,
     `</svg>`,
   ].join("");
 }

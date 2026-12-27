@@ -1,4 +1,4 @@
-import { DOORFRAME } from "./cellTypes";
+import { BEAM, DOORFRAME } from "./cellTypes";
 import type { DiagonalAnalysis, Pt } from "./diagonals";
 import { isFullRegion } from "./geometry";
 import type { CellRecord } from "./model";
@@ -16,24 +16,41 @@ export interface FrameShapes { lines: FrameLine[]; posts: Pt[] }
 export const FRAME_INSET = 0.22;
 export const FRAME_LINE_WIDTH = 0.1;
 export const FRAME_POST_RADIUS = 0.2;
+/** Beam (D-162): a third of a cell thick, over the whole length of its run. */
+export const BEAM_WIDTH = 1 / 3;
+export const BEAM_COLOR = "#5b3413";
 
 type Direction = "horizontal" | "vertical";
 
 const key = (x: number, y: number) => `${x},${y}`;
 
+function isWholeCellOf(cell: CellRecord | undefined, typeId: string): boolean {
+  return Boolean(cell && cell.regions.length === 1 && cell.regions[0]!.typeId === typeId && isFullRegion(cell.regions[0]!));
+}
+
 export function isDoorframeCell(cell: CellRecord | undefined): boolean {
-  return Boolean(cell && cell.regions.length === 1 && cell.regions[0]!.typeId === DOORFRAME && isFullRegion(cell.regions[0]!));
+  return isWholeCellOf(cell, DOORFRAME);
 }
 
 export function doorframeShapes(cells: readonly CellRecord[], analysis?: DiagonalAnalysis, inset = FRAME_INSET): FrameShapes {
+  return runShapes(cells, analysis, DOORFRAME, inset, 0);
+}
+
+/** The beam lines (D-162): edge to edge, and at a turn they overlap by half a width so the corner is filled. */
+export function beamLines(cells: readonly CellRecord[], analysis?: DiagonalAnalysis): FrameLine[] {
+  return runShapes(cells, analysis, BEAM, 0, BEAM_WIDTH / 2).lines;
+}
+
+function runShapes(cells: readonly CellRecord[], analysis: DiagonalAnalysis | undefined, typeId: string, inset: number, turnReach: number): FrameShapes {
   const lines: FrameLine[] = [];
   const posts = new Map<string, Pt>();
   const addPost = (point: Pt) => posts.set(`${point.x.toFixed(3)},${point.y.toFixed(3)}`, point);
   const addLine = (from: Pt, to: Pt) => { lines.push({ x1: from.x, y1: from.y, x2: to.x, y2: to.y }); addPost(from); addPost(to); };
 
   const all = new Map(cells.map((cell) => [key(cell.x, cell.y), cell]));
-  const frames = cells.filter(isDoorframeCell);
-  const isFrame = (x: number, y: number) => isDoorframeCell(all.get(key(x, y)));
+  const member = (cell: CellRecord | undefined) => isWholeCellOf(cell, typeId);
+  const frames = cells.filter(member);
+  const isFrame = (x: number, y: number) => member(all.get(key(x, y)));
 
   /** The directions in which a frame cell carries a beam. A lone cell follows the wall it stands in. */
   const directions = (cell: CellRecord): Record<Direction, boolean> => {
@@ -64,15 +81,15 @@ export function doorframeShapes(cells: readonly CellRecord[], analysis?: Diagona
       const before = all.get(key(first.x - (flat ? 1 : 0), first.y - (flat ? 0 : 1)));
       const after = all.get(key(last.x + (flat ? 1 : 0), last.y + (flat ? 0 : 1)));
       // A post added by hand sits exactly on the boundary the two runs share.
-      const start = first.post?.[direction] && isDoorframeCell(before) ? along(first) : along(first) + (turns(first) ? 0.5 : inset);
-      const end = after?.post?.[direction] && isDoorframeCell(after) ? along(last) + 1 : along(last) + (turns(last) ? 0.5 : 1 - inset);
+      const start = first.post?.[direction] && member(before) ? along(first) : along(first) + (turns(first) ? 0.5 - turnReach : inset);
+      const end = after?.post?.[direction] && member(after) ? along(last) + 1 : along(last) + (turns(last) ? 0.5 + turnReach : 1 - inset);
       const line = across(first) + 0.5;
       addLine(flat ? { x: start, y: line } : { x: line, y: start }, flat ? { x: end, y: line } : { x: line, y: end });
     }
   }
 
   for (const side of analysis?.sides ?? []) {
-    if (side.typeId !== DOORFRAME) continue;
+    if (side.typeId !== typeId) continue;
     const dx = side.end.x - side.start.x; const dy = side.end.y - side.start.y;
     const length = Math.hypot(dx, dy) || 1;
     const pulled = (point: Pt, sign: number): Pt => analysis!.joints.some((joint) => Math.hypot(joint.vertex.x - point.x, joint.vertex.y - point.y) < 1e-3)

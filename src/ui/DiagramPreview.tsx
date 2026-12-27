@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { CELL_TYPES, hasOpenBackground } from "../domain/cellTypes";
-import { doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS } from "../domain/tzuratHapetach";
+import { BEAM_COLOR, BEAM_WIDTH, beamLines, doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS } from "../domain/tzuratHapetach";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys } from "../domain/geometry";
 import type { DiagramGeometry } from "../domain/model";
 import { visibleRunLabels } from "./runLabels";
@@ -75,6 +75,7 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
         const typeId = joint.cellKey ? geometry.cells.find((cell) => `${cell.x},${cell.y}` === joint.cellKey)?.regions[0]?.typeId : "open";
         return <polygon key={`joint-${index}`} points={polygonPoints(points)} fill={dark ? "#25292d" : CELL_TYPES.find((type) => type.id === typeId)?.color ?? "#aeb8c0"} />;
       })}
+      {beamLines(geometry.cells, diagonals).map((line, index) => <line key={`beam-${index}`} {...line} stroke={BEAM_COLOR} strokeWidth={BEAM_WIDTH} />)}
       {frames.lines.map((line, index) => <line key={`frame-${index}`} {...line} stroke="#1f2a35" strokeWidth={FRAME_LINE_WIDTH} />)}
       {frames.posts.map((post, index) => <circle key={`post-${index}`} cx={post.x} cy={post.y} r={FRAME_POST_RADIUS} fill="#1f2a35" />)}
       {(geometry.annotations ?? []).map((item) => <text key={item.id} x={item.x} y={item.y} fill={item.color} fontSize={item.fontSize / 32} fontWeight={item.bold ? 700 : 400} fontStyle={item.italic ? "italic" : "normal"} textDecoration={item.underline ? "underline" : "none"}>{item.text}</text>)}
