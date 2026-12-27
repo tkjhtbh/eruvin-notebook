@@ -1,4 +1,4 @@
-import { BEAM, DOORFRAME, LECHI } from "./cellTypes";
+import { BEAM, DOORFRAME, LECHI, LECHI_THICKNESS } from "./cellTypes";
 import { findDrawingComponent } from "./geometry";
 import type { CellRecord, OverlayCell } from "./model";
 import { piecesOverlap } from "./lechi";
@@ -30,11 +30,17 @@ export function pieceLength(piece: OverlayCell): number {
   return piece.length && piece.length > 0 ? piece.length : 1;
 }
 
-/** The four corners of a piece (a rotated rectangle, `length` along the stroke and 1 across). */
+/** How wide a piece is across its direction: a whole cell, except the thin lechi (D-165). */
+export function pieceThickness(piece: OverlayCell): number {
+  return piece.typeId === LECHI ? LECHI_THICKNESS : 1;
+}
+
+/** The four corners of a piece (a rotated rectangle, `length` along and `pieceThickness` across). */
 export function pieceCorners(piece: OverlayCell): Pt[] {
   const half = pieceLength(piece) / 2;
   const cosine = Math.cos(piece.angle); const sine = Math.sin(piece.angle);
-  return [[-half, -0.5], [half, -0.5], [half, 0.5], [-half, 0.5]].map(([along, across]) => ({
+  const side = pieceThickness(piece) / 2;
+  return [[-half, -side], [half, -side], [half, side], [-half, side]].map(([along, across]) => ({
     x: piece.x + along! * cosine - across! * sine,
     y: piece.y + along! * sine + across! * cosine,
   }));
@@ -43,7 +49,7 @@ export function pieceCorners(piece: OverlayCell): Pt[] {
 export function pieceContains(piece: OverlayCell, point: Pt): boolean {
   const dx = point.x - piece.x; const dy = point.y - piece.y;
   const cosine = Math.cos(piece.angle); const sine = Math.sin(piece.angle);
-  return Math.abs(dx * cosine + dy * sine) <= pieceLength(piece) / 2 && Math.abs(-dx * sine + dy * cosine) <= 0.5;
+  return Math.abs(dx * cosine + dy * sine) <= pieceLength(piece) / 2 && Math.abs(-dx * sine + dy * cosine) <= pieceThickness(piece) / 2;
 }
 
 /** Number of middle cells between two end cells. The caps are added on top. */
@@ -223,7 +229,7 @@ export interface DiagonalAnalysis {
 export function analyzeDiagonals(cells: readonly CellRecord[], savedOverlays: readonly OverlayCell[]): DiagonalAnalysis {
   const overlays = upgradeLegacyDiagonals(cells, savedOverlays);
   const byPosition = new Map<string, CellRecord>();
-  for (const cell of cells) if (cell.regions.length > 0) byPosition.set(cellKeyAt(cell.x, cell.y), cell);
+  for (const cell of cells) if (cell.regions.length > 0 && !cell.regions.some((region) => region.typeId === LECHI)) byPosition.set(cellKeyAt(cell.x, cell.y), cell);
   const strokes = groupStrokes(overlays);
   const capsAtVertex = new Map<string, Array<{ cap: OverlayCell; stroke: DiagonalStroke; away: Pt }>>();
   for (const stroke of strokes) {
@@ -293,6 +299,7 @@ export function analyzeDiagonals(cells: readonly CellRecord[], savedOverlays: re
     };
     for (let index = 0; index < stroke.pieces.length; index++) {
       const piece = stroke.pieces[index]!;
+      if (piece.typeId === LECHI) { flush(undefined); continue; } // never counted (D-164)
       if (hiddenCaps.has(piece.id)) { flush(run.length ? piece : undefined); continue; }
       const previous = run.at(-1);
       const touching = previous && Math.abs(along(piece) - along(previous) - (pieceLength(piece) + pieceLength(previous)) / 2) < 1e-3;
@@ -319,18 +326,17 @@ export function drawingWithDiagonals(cells: readonly CellRecord[], overlays: rea
 }
 
 /** `doorframe` and `beam` are present only when there is some tzurat hapetach (D-133) or beam (D-162). */
-export interface LengthTotals { total: number; built: number; open: number; doorframe?: number; beam?: number; lechi?: number }
+export interface LengthTotals { total: number; built: number; open: number; doorframe?: number; beam?: number }
 
 export function diagonalTotals(sides: readonly DiagonalSide[]): LengthTotals {
   const doorframe = sides.reduce((sum, side) => sum + (side.typeId === DOORFRAME ? side.length : 0), 0);
   const beam = sides.reduce((sum, side) => sum + (side.typeId === BEAM ? side.length : 0), 0);
-  const lechi = sides.reduce((sum, side) => sum + (side.typeId === LECHI ? side.length : 0), 0);
   const totals = sides.reduce((sum, side) => ({
     total: sum.total + side.length,
     built: sum.built + (side.typeId === "built" ? side.length : 0),
     open: sum.open + (side.typeId === "open" ? side.length : 0),
   }), { total: 0, built: 0, open: 0 });
-  return { ...totals, ...(doorframe ? { doorframe } : {}), ...(beam ? { beam } : {}), ...(lechi ? { lechi } : {}) };
+  return { ...totals, ...(doorframe ? { doorframe } : {}), ...(beam ? { beam } : {}) };
 }
 
 function convexHull(points: Pt[]): Pt[] {

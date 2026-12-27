@@ -14,8 +14,9 @@ export const DOORFRAME = "doorframe";
 /** Beam (korah, D-162): drawn only by its own tool, like tzurat hapetach: a thick dark-brown line, no posts. */
 export const BEAM = "beam";
 
-/** Lechi (D-163): a whole cell placed by its own tool, always against a standing wall. */
+/** Lechi (D-163, D-165): placed by its own tool, always against a standing wall, a third of a cell thick. */
 export const LECHI = "lechi";
+export const LECHI_THICKNESS = 1 / 3;
 
 export const CELL_TYPES: readonly CellTypeDefinition[] = [
   { id: "built", label: "עומד", color: "#536579", order: 1, pattern: "solid" },

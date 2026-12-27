@@ -62,3 +62,15 @@ describe("dashed free strokes", () => {
     expect(renderVectorSceneToSvg(buildVectorScene({ cells }, { strokes: [stroke] }), { cells })).not.toContain("stroke-dasharray=\"0.5");
   });
 });
+
+describe("arrow (D-166)", () => {
+  const arrow: FreeStroke = { id: "a", kind: "pen", color: "#c62828", width: 8, fill: "#bbdefb", dashed: true, arrow: true, points: [{ x: 0, y: 0 }, { x: 3, y: 0 }] };
+
+  it("keeps the flag and exports a solid head in both colors", () => {
+    expect(sanitizeFreeStrokes([arrow])?.[0].arrow).toBe(true);
+    const svg = renderVectorSceneToSvg(buildVectorScene({ cells }, { strokes: [arrow] }), { cells });
+    expect(svg).toContain('id="free-stroke-a-head"');
+    expect(svg).toContain('id="free-stroke-a-head-body"');
+    expect(svg.match(/stroke-dasharray="0\.5 0\.5"/g)).toHaveLength(2);
+  });
+});

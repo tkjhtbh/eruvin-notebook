@@ -317,9 +317,12 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
     const tag = (id: string, color: string, width: number) => item.closed && item.points.length > 2
       ? `<polygon id="${id}" points="${points}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`
       : `<polyline id="${id}" points="${points}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
-    const frame = tag(`free-stroke-${escapeXml(item.id)}`, item.color, item.width);
+    const headTag = (id: string, color: string, width: number) => item.head
+      ? `<polyline id="${id}" points="${item.head.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(" ")}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`
+      : "";
+    const frame = tag(`free-stroke-${escapeXml(item.id)}`, item.color, item.width) + headTag(`free-stroke-${escapeXml(item.id)}-head`, item.color, item.width);
     if (item.fill === undefined || item.bodyWidth === undefined || item.bodyWidth <= 0) return frame;
-    return frame + tag(`free-stroke-${escapeXml(item.id)}-body`, item.fill, item.bodyWidth);
+    return frame + headTag(`free-stroke-${escapeXml(item.id)}-head-body`, item.fill, item.bodyWidth) + tag(`free-stroke-${escapeXml(item.id)}-body`, item.fill, item.bodyWidth);
   }).join("");
   const captionMarkup = captions.map((line, index) => {
     const y = maxY + 0.32 + index * 0.38;

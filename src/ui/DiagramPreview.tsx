@@ -1,4 +1,5 @@
 import { memo } from "react";
+import { arrowHead, arrowHeadSize, outlinePoints, strokeBodyWidth, strokeDashPattern } from "../domain/freeStrokes";
 import { CELL_TYPES, hasOpenBackground } from "../domain/cellTypes";
 import { BEAM_COLOR, BEAM_WIDTH, beamLines, doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS } from "../domain/tzuratHapetach";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys } from "../domain/geometry";
@@ -81,9 +82,20 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
       {(geometry.annotations ?? []).map((item) => <text key={item.id} x={item.x} y={item.y} fill={item.color} fontSize={item.fontSize / 32} fontWeight={item.bold ? 700 : 400} fontStyle={item.italic ? "italic" : "normal"} textDecoration={item.underline ? "underline" : "none"}>{item.text}</text>)}
       {(geometry.strokes ?? []).map((stroke) => {
         const common = { fill: "none", stroke: stroke.color, strokeWidth: stroke.width / 32, strokeOpacity: stroke.kind === "marker" ? 0.4 : 1, strokeLinecap: "round" as const, strokeLinejoin: "round" as const };
-        return stroke.points.length === 1
-          ? <circle key={stroke.id} cx={stroke.points[0].x} cy={stroke.points[0].y} r={stroke.width / 64} fill={stroke.color} opacity={common.strokeOpacity} />
-          : <polyline key={stroke.id} {...common} points={stroke.points.map((point) => `${point.x},${point.y}`).join(" ")} />;
+        if (stroke.points.length === 1) return <circle key={stroke.id} cx={stroke.points[0].x} cy={stroke.points[0].y} r={stroke.width / 64} fill={stroke.color} opacity={common.strokeOpacity} />;
+        const joined = (points: readonly { x: number; y: number }[]) => points.map((point) => `${point.x},${point.y}`).join(" ");
+        const line = joined(outlinePoints(stroke));
+        const head = stroke.arrow ? arrowHead(stroke.points, arrowHeadSize(stroke.width) / 32) : undefined;
+        const dash = stroke.dashed ? strokeDashPattern(stroke.width).map((length) => length / 32).join(" ") : undefined;
+        const body = strokeBodyWidth(stroke);
+        return <g key={stroke.id}>
+          <polyline {...common} strokeDasharray={dash} points={line} />
+          {head && <polyline {...common} points={joined(head)} />}
+          {body >= 1 && <>
+            {head && <polyline {...common} stroke={stroke.fill} strokeWidth={body / 32} points={joined(head)} />}
+            <polyline {...common} stroke={stroke.fill} strokeWidth={body / 32} strokeDasharray={dash} points={line} />
+          </>}
+        </g>;
       })}
       {runLabels.map((label, index) => {
         const labelWidth = Math.max(0.34, label.text.length * 0.22 + 0.12);

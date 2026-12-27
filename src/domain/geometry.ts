@@ -1,6 +1,6 @@
 import type { CellRecord, Fraction, SubCellRegion } from "./model";
 import type { Point } from "./coordinates";
-import { DOORFRAME } from "./cellTypes";
+import { DOORFRAME, LECHI } from "./cellTypes";
 
 const MAX_DENOMINATOR = 24;
 const ZERO: Fraction = { n: 0, d: 1 };
@@ -320,20 +320,25 @@ function fullTypeKeysExcludedBothWays(cells: Iterable<CellRecord>, typeId: strin
   }).map((cell) => `${cell.x},${cell.y}`));
 }
 
+/** A lechi is never counted and never changes how its neighbours are counted (D-164). */
+function withoutLechi(cells: Iterable<CellRecord>): CellRecord[] {
+  return [...cells].filter((cell) => !cell.regions.some((region) => region.typeId === LECHI));
+}
+
 /** Built cells that are counted in neither direction: dark corners, plus manual "skip both". */
 export function cornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
-  const all = [...cells];
+  const all = withoutLechi(cells);
   return fullTypeKeysExcludedBothWays(all, "built", autoDarkCornerKeys(all));
 }
 
 /** Open cells that are counted in neither direction: open corners, plus manual "skip both". */
 export function openCornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
-  const all = [...cells];
+  const all = withoutLechi(cells);
   return fullTypeKeysExcludedBothWays(all, "open", autoOpenCornerKeys(all));
 }
 
 export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection, options: { includeCorners?: boolean } = {}): CellRun[] {
-  const all = [...cells];
+  const all = withoutLechi(cells);
   const corners = options.includeCorners ? new Set<string>() : excludedCellKeys(all, direction);
   const segments = all.filter((cell) => !corners.has(`${cell.x},${cell.y}`)).flatMap((cell) => cell.regions.map((region) => {
     const crossStart = direction === "horizontal" ? cell.y + region.yStart.n / region.yStart.d : cell.x + region.xStart.n / region.xStart.d;

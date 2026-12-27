@@ -27,6 +27,8 @@ export interface FreeStroke {
   fill?: string;
   /** A dashed (broken) line. Absent = continuous line. */
   dashed?: boolean;
+  /** An arrow: a head at the last point (D-166). Absent = a plain line. */
+  arrow?: boolean;
 }
 
 export const FREE_STROKE_COLORS = ["#263544", "#c62828", "#1565c0", "#2e7d32", "#f9a825"] as const;
@@ -89,6 +91,25 @@ export function strokeBodyWidth(stroke: Pick<FreeStroke, "width" | "fill">): num
   return stroke.fill === undefined ? 0 : stroke.width - 2 * strokeFrameWidth(stroke.width);
 }
 
+/** Length of each side of an arrow head, in screen pixels: grows with the line width. */
+export function arrowHeadSize(width: number): number {
+  return Math.max(10, width * 3);
+}
+
+/**
+ * The two sides of an arrow head as one path (side, tip, side), in the units of
+ * `points` and `size`. The direction is taken from the last point that differs
+ * from the tip. Undefined when the line has no length.
+ */
+export function arrowHead(points: readonly FreeStrokePoint[], size: number): FreeStrokePoint[] | undefined {
+  const tip = points.at(-1);
+  const from = tip && [...points].reverse().find((point) => Math.hypot(tip.x - point.x, tip.y - point.y) > 1e-9);
+  if (!tip || !from) return undefined;
+  const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+  const side = (turn: number) => ({ x: tip.x - size * Math.cos(angle + turn), y: tip.y - size * Math.sin(angle + turn) });
+  return [side(Math.PI / 6), tip, side(-Math.PI / 6)];
+}
+
 /**
  * Dash and gap lengths of a dashed line, in screen pixels. Round caps add the line width
  * to every dash and take it from every gap, so the gap includes the width and stays visible.
@@ -143,10 +164,12 @@ export function sanitizeFreeStrokes(value: unknown): FreeStroke[] | undefined {
     if (row.closed !== undefined && typeof row.closed !== "boolean") return undefined;
     if (row.fill !== undefined && (typeof row.fill !== "string" || !/^#[0-9a-fA-F]{6}$/.test(row.fill))) return undefined;
     if (row.dashed !== undefined && typeof row.dashed !== "boolean") return undefined;
+    if (row.arrow !== undefined && typeof row.arrow !== "boolean") return undefined;
     const stroke: FreeStroke = { id: row.id, kind: row.kind as FreeStrokeKind, color: row.color, width: row.width, points };
     if (row.closed === true) stroke.closed = true;
     if (row.fill !== undefined) stroke.fill = row.fill as string;
     if (row.dashed === true) stroke.dashed = true;
+    if (row.arrow === true) stroke.arrow = true;
     result.push(stroke);
   }
   return result;

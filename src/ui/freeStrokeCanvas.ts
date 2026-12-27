@@ -1,4 +1,4 @@
-import { strokeAlpha, strokeBodyWidth, strokeDashPattern, type FreeStroke, type FreeStrokePoint } from "../domain/freeStrokes";
+import { arrowHead, arrowHeadSize, strokeAlpha, strokeBodyWidth, strokeDashPattern, type FreeStroke, type FreeStrokePoint } from "../domain/freeStrokes";
 
 /** Traces the stroke's path (open line, or closed shape) on the context, in screen pixels. */
 function tracePath(context: CanvasRenderingContext2D, points: readonly { x: number; y: number }[], closed: boolean): void {
@@ -38,6 +38,16 @@ export function drawFreeStroke(
   context.globalAlpha = strokeAlpha(stroke.kind);
   context.lineCap = "round";
   context.lineJoin = "round";
+  // The head is always drawn whole, also on a dashed line.
+  const head = stroke.arrow ? arrowHead(screenPoints, arrowHeadSize(stroke.width)) : undefined;
+  const drawHead = () => {
+    if (!head) return;
+    context.save();
+    context.setLineDash([]);
+    tracePath(context, head, false);
+    context.stroke();
+    context.restore();
+  };
   // The body uses the same dashes, so every dash keeps its frame.
   if (stroke.dashed && screenPoints.length > 1) context.setLineDash(strokeDashPattern(stroke.width));
   // Frame (outline color) at full width.
@@ -45,6 +55,7 @@ export function drawFreeStroke(
   context.lineWidth = stroke.width;
   tracePath(context, drawn, closed);
   context.stroke();
+  drawHead();
   // Body (fill color) on top, narrower, so the frame shows on both sides.
   const body = strokeBodyWidth(stroke);
   if (body >= 1) {
@@ -52,6 +63,7 @@ export function drawFreeStroke(
     context.lineWidth = body;
     tracePath(context, drawn, closed);
     context.stroke();
+    drawHead();
   }
   if (selected && stroke.points.length > 0) {
     const xs = screenPoints.map((point) => point.x);
