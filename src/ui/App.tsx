@@ -239,7 +239,7 @@ export function App() {
   const [activeRibbonTab, setActiveRibbonTab] = useState<"home" | "free" | "view" | "file" | "description">("home");
   // Free drawing (note 3, D-101): style for new strokes, the stroke being drawn, the selected stroke and a move in progress.
   // The fill starts as the same color as the outline; the two can be changed separately afterwards.
-  const [freeStyle, setFreeStyle] = useState<{ kind: FreeStrokeKind; color: string; width: number; fill?: string }>({ kind: "pen", color: FREE_STROKE_COLORS[0], width: FREE_STROKE_WIDTHS[0], fill: FREE_STROKE_COLORS[0] });
+  const [freeStyle, setFreeStyle] = useState<{ kind: FreeStrokeKind; color: string; width: number; fill?: string; dashed?: boolean }>({ kind: "pen", color: FREE_STROKE_COLORS[0], width: FREE_STROKE_WIDTHS[0], fill: FREE_STROKE_COLORS[0] });
   useEffect(() => { setWidthText(String(freeStyle.width)); }, [freeStyle.width]);
   const [liveStroke, setLiveStroke] = useState<FreeStroke>();
   // Freehand follows the mouse; straight keeps only the start and end points (D-105); polygon is a freeform shape clicked point by point.
@@ -261,7 +261,7 @@ export function App() {
     setDraftContext((current) => ({ ...current, strokes: after }));
   };
   /** Changes the kind, color or width of the new-stroke style and of the selected stroke. */
-  const restyleSelected = (patch: Partial<{ kind: FreeStrokeKind; color: string; width: number; fill: string | undefined }>) => {
+  const restyleSelected = (patch: Partial<{ kind: FreeStrokeKind; color: string; width: number; fill: string | undefined; dashed: boolean | undefined }>) => {
     // While the fill is the same color as the outline (the default), it follows the outline. A different fill stays as chosen.
     const linked = patch.color !== undefined && freeStyle.fill !== undefined && freeStyle.fill === freeStyle.color ? { fill: patch.color } : {};
     const full = { ...patch, ...linked };
@@ -283,7 +283,7 @@ export function App() {
     if (points.length < 2) { setStatus("צורה חופשית: נדרשות לפחות שתי נקודות."); return; }
     if ((draftContext.strokes ?? []).length >= FREE_STROKE_MAX_COUNT) { setStatus("הלוח מלא בציורים חופשיים. מחקו קווים כדי להמשיך."); return; }
     const closed = close && points.length >= 3;
-    const shape: FreeStroke = { id: stroke.id, kind: stroke.kind, color: stroke.color, width: stroke.width, points, ...(closed ? { closed: true } : {}), ...(closed && stroke.fill !== undefined ? { fill: stroke.fill } : {}) };
+    const shape: FreeStroke = { id: stroke.id, kind: stroke.kind, color: stroke.color, width: stroke.width, points, ...(stroke.dashed ? { dashed: true } : {}), ...(closed ? { closed: true } : {}), ...(closed && stroke.fill !== undefined ? { fill: stroke.fill } : {}) };
     changeStrokes("צורה חופשית", (current) => [...current, shape]);
     setSelectedStrokeId(shape.id);
     setStatus(closed ? "הצורה נסגרה. אפשר לשנות את המסגרת והמילוי בלשונית צורה." : "הקו הפתוח נשמר.");
@@ -1249,13 +1249,13 @@ export function App() {
       const hitStroke = !liveStroke ? findStrokeAt(draftContext.strokes ?? [], worldPoint, 12 / cellSize) : undefined;
       if (hitStroke) {
         setSelectedStrokeId(hitStroke.id); setSelectedArea(undefined);
-        setFreeStyle({ kind: hitStroke.kind, color: hitStroke.color, width: hitStroke.width, fill: hitStroke.fill });
+        setFreeStyle({ kind: hitStroke.kind, color: hitStroke.color, width: hitStroke.width, fill: hitStroke.fill, dashed: hitStroke.dashed });
         setStatus("הצורה נבחרה. גררו כדי להזיז, שנו מסגרת, מילוי או עובי, Delete כדי למחוק.");
         dragRef.current = { kind: "strokeMove", id: hitStroke.id, startWorld: worldPoint, dx: 0, dy: 0 };
         event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
       }
       if (!liveStroke) {
-        setLiveStroke({ id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, fill: freeStyle.fill, points: [worldPoint] });
+        setLiveStroke({ id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, fill: freeStyle.fill, dashed: freeStyle.dashed, points: [worldPoint] });
         setStatus(polygonCloses ? "צורה חופשית: לחצו נקודות. לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחיצה כפולה במקום אחר, Enter או Esc מסיימים קו פתוח." : "צורה חופשית (סגירה כבויה): לחצו נקודות. לחיצה כפולה, Enter או Esc מסיימים קו פתוח.");
       } else if (event.detail >= 2) {
         // Double click: on the first point it closes the shape (when closing is on); anywhere else it ends the line as open.
@@ -1267,7 +1267,7 @@ export function App() {
       event.preventDefault(); return;
     }
     if (tool === "free") {
-      const stroke: FreeStroke = { id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, points: freeShape === "straight" ? [worldPoint, worldPoint] : [worldPoint] };
+      const stroke: FreeStroke = { id: crypto.randomUUID(), kind: freeStyle.kind, color: freeStyle.color, width: freeStyle.width, ...(freeStyle.dashed ? { dashed: true } : {}), points: freeShape === "straight" ? [worldPoint, worldPoint] : [worldPoint] };
       setLiveStroke(stroke);
       dragRef.current = { kind: "stroke", stroke };
       event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
@@ -1276,7 +1276,7 @@ export function App() {
       const hitStroke = findStrokeAt(draftContext.strokes ?? [], worldPoint, 12 / cellSize);
       if (hitStroke) {
         setSelectedStrokeId(hitStroke.id); setSelectedArea(undefined);
-        setFreeStyle({ kind: hitStroke.kind, color: hitStroke.color, width: hitStroke.width, fill: hitStroke.fill });
+        setFreeStyle({ kind: hitStroke.kind, color: hitStroke.color, width: hitStroke.width, fill: hitStroke.fill, dashed: hitStroke.dashed });
         setStatus("הציור החופשי נבחר. גררו כדי להזיז, Delete כדי למחוק.");
         dragRef.current = { kind: "strokeMove", id: hitStroke.id, startWorld: worldPoint, dx: 0, dy: 0 };
         event.currentTarget.setPointerCapture(event.pointerId); event.preventDefault(); return;
@@ -2264,9 +2264,13 @@ export function App() {
                 <button type="button" className="free-option" aria-pressed={!polygonCloses} title={polygonCloses ? "סגירה פעילה: לחיצה כפולה על הנקודה הראשונה סוגרת את הצורה. לחצו כדי לכבות ולהשאיר קו פתוח לפי הזוויות שבחרתם" : "סגירה כבויה: הצורה נשארת קו פתוח לפי הנקודות. לחצו כדי להפעיל סגירה"} onClick={() => setPolygonCloses((on) => !on)}><FreeOptionIcon name="close" /><span>{polygonCloses ? "סגירה" : "בלי סגירה"}</span></button>
               </div><span className="ribbon-group-title">צורה</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions">
-                <button type="button" className="free-option" aria-pressed={freeStyle.kind === "pen"} title="עט: קו מלא" onClick={() => restyleSelected({ kind: "pen" })}><FreeOptionIcon name="pen" /><span>עט</span></button>
+                <button type="button" className="free-option" aria-pressed={freeStyle.kind === "pen"} title="עט: קו אטום" onClick={() => restyleSelected({ kind: "pen" })}><FreeOptionIcon name="pen" /><span>עט</span></button>
                 <button type="button" className="free-option" aria-pressed={freeStyle.kind === "marker"} title="טוש: קו שקוף למחצה" onClick={() => restyleSelected({ kind: "marker" })}><FreeOptionIcon name="marker" /><span>טוש</span></button>
               </div><span className="ribbon-group-title">סוג</span></div>
+              <div className="ribbon-group free-group"><div className="ribbon-group-actions">
+                <button type="button" className="free-option" aria-pressed={!freeStyle.dashed} title="קו רצוף" onClick={() => restyleSelected({ dashed: undefined })}><FreeOptionIcon name="solid" /><span>רצוף</span></button>
+                <button type="button" className="free-option" aria-pressed={Boolean(freeStyle.dashed)} title="קו מקווקו (שבור למקטעים)" onClick={() => restyleSelected({ dashed: true })}><FreeOptionIcon name="dashed" /><span>מקווקו</span></button>
+              </div><span className="ribbon-group-title">קו</span></div>
               <div className="ribbon-group free-group"><div className="ribbon-group-actions free-swatches">
                 {FREE_STROKE_COLORS.map((color) => <button key={color} type="button" className={`free-color-swatch${freeStyle.color === color ? " selected" : ""}`} style={{ background: color }} title={`צבע ${color}`} aria-label={`צבע ${color}`} aria-pressed={freeStyle.color === color} onClick={() => restyleSelected({ color })} />)}
               </div><span className="ribbon-group-title">מסגרת הקו</span></div>
@@ -2423,12 +2427,14 @@ export function App() {
 };
 
 /** Small line icons for the free drawing tab (D-106). */
-function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "polygon" | "close" | "pen" | "marker" | "erase" }) {
+function FreeOptionIcon({ name }: { name: "freehand" | "straight" | "polygon" | "close" | "pen" | "marker" | "erase" | "solid" | "dashed" }) {
   const common = { width: 22, height: 22, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   if (name === "freehand") return <svg {...common}><path d="M3 17c2.5-6 4.5 5 7-2s4.5-5 6-1 2.5 2.5 5-4" /></svg>;
   if (name === "polygon") return <svg {...common}><path d="M5 7l8-3 6 6-3 8H7z" fill="rgba(156,195,221,0.45)" /></svg>;
   if (name === "close") return <svg {...common}><path d="M5 7l8-3 6 6-3 8" strokeDasharray="2 2" /></svg>;
   if (name === "straight") return <svg {...common}><path d="M4 19L20 5" /><circle cx="4" cy="19" r="1.2" fill="currentColor" stroke="none" /><circle cx="20" cy="5" r="1.2" fill="currentColor" stroke="none" /></svg>;
+  if (name === "solid") return <svg {...common}><path d="M3 12h18" /></svg>;
+  if (name === "dashed") return <svg {...common}><path d="M3 12h18" strokeDasharray="4 4" /></svg>;
   if (name === "pen") return <svg {...common}><path d="M4 20l1-4.5L15.5 5a2.1 2.1 0 0 1 3 3L8 18.5 4 20z" /><path d="M13.5 7l3 3" /></svg>;
   if (name === "marker") return <svg {...common} strokeWidth={5} opacity={0.55}><path d="M5 17L19 7" /></svg>;
   return <svg {...common}><path d="M5 19h14" /><path d="M7 15l8-8 4 4-6 6H7z" /></svg>;

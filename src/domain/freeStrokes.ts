@@ -25,6 +25,8 @@ export interface FreeStroke {
   closed?: boolean;
   /** Body color of the line, drawn inside its frame (`color`). Absent = the whole line in `color`. */
   fill?: string;
+  /** A dashed (broken) line. Absent = continuous line. */
+  dashed?: boolean;
 }
 
 export const FREE_STROKE_COLORS = ["#263544", "#c62828", "#1565c0", "#2e7d32", "#f9a825"] as const;
@@ -87,6 +89,14 @@ export function strokeBodyWidth(stroke: Pick<FreeStroke, "width" | "fill">): num
   return stroke.fill === undefined ? 0 : stroke.width - 2 * strokeFrameWidth(stroke.width);
 }
 
+/**
+ * Dash and gap lengths of a dashed line, in screen pixels. Round caps add the line width
+ * to every dash and take it from every gap, so the gap includes the width and stays visible.
+ */
+export function strokeDashPattern(width: number): [number, number] {
+  return [Math.max(4, width * 2), Math.max(3, width) + width];
+}
+
 /** True when the point is within `tolerance` board units of the stroke's line, or inside a closed shape. */
 export function strokeHit(stroke: FreeStroke, point: FreeStrokePoint, tolerance: number): boolean {
   const points = outlinePoints(stroke);
@@ -132,9 +142,11 @@ export function sanitizeFreeStrokes(value: unknown): FreeStroke[] | undefined {
     // Shape fields are optional: drawings saved before shapes existed have neither, and stay open and unfilled.
     if (row.closed !== undefined && typeof row.closed !== "boolean") return undefined;
     if (row.fill !== undefined && (typeof row.fill !== "string" || !/^#[0-9a-fA-F]{6}$/.test(row.fill))) return undefined;
+    if (row.dashed !== undefined && typeof row.dashed !== "boolean") return undefined;
     const stroke: FreeStroke = { id: row.id, kind: row.kind as FreeStrokeKind, color: row.color, width: row.width, points };
     if (row.closed === true) stroke.closed = true;
     if (row.fill !== undefined) stroke.fill = row.fill as string;
+    if (row.dashed === true) stroke.dashed = true;
     result.push(stroke);
   }
   return result;

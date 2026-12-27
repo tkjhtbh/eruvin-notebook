@@ -1,4 +1,4 @@
-import { strokeAlpha, strokeBodyWidth, type FreeStroke, type FreeStrokePoint } from "../domain/freeStrokes";
+import { strokeAlpha, strokeBodyWidth, strokeDashPattern, type FreeStroke, type FreeStrokePoint } from "../domain/freeStrokes";
 
 /** Traces the stroke's path (open line, or closed shape) on the context, in screen pixels. */
 function tracePath(context: CanvasRenderingContext2D, points: readonly { x: number; y: number }[], closed: boolean): void {
@@ -38,6 +38,8 @@ export function drawFreeStroke(
   context.globalAlpha = strokeAlpha(stroke.kind);
   context.lineCap = "round";
   context.lineJoin = "round";
+  // The body uses the same dashes, so every dash keeps its frame.
+  if (stroke.dashed && screenPoints.length > 1) context.setLineDash(strokeDashPattern(stroke.width));
   // Frame (outline color) at full width.
   context.strokeStyle = stroke.color;
   context.lineWidth = stroke.width;

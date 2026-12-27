@@ -305,10 +305,11 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const strokeMarkup = scene.primitives.filter((item): item is Extract<VectorScene["primitives"][number], { kind: "stroke" }> => item.kind === "stroke").map((item) => {
     if (item.points.length === 1) return `<circle cx="${formatNumber(item.points[0].x)}" cy="${formatNumber(item.points[0].y)}" r="${formatNumber(item.width / 2)}" fill="${escapeXml(item.color)}" fill-opacity="${item.opacity}"/>`;
     const points = item.points.map((point) => `${formatNumber(point.x)},${formatNumber(point.y)}`).join(" ");
+    const dash = item.dash ? ` stroke-dasharray="${item.dash.map(formatNumber).join(" ")}"` : "";
     // A closed shape is a polygon, an open line a polyline. Both are unfilled: the line is a frame, with the body drawn inside it.
     const tag = (id: string, color: string, width: number) => item.closed && item.points.length > 2
-      ? `<polygon id="${id}" points="${points}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`
-      : `<polyline id="${id}" points="${points}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"/>`;
+      ? `<polygon id="${id}" points="${points}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`
+      : `<polyline id="${id}" points="${points}" fill="none" stroke="${escapeXml(color)}" stroke-width="${formatNumber(width)}" stroke-opacity="${item.opacity}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
     const frame = tag(`free-stroke-${escapeXml(item.id)}`, item.color, item.width);
     if (item.fill === undefined || item.bodyWidth === undefined || item.bodyWidth <= 0) return frame;
     return frame + tag(`free-stroke-${escapeXml(item.id)}-body`, item.fill, item.bodyWidth);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fullCell } from "./model";
-import type { FreeStroke } from "./freeStrokes";
+import { sanitizeFreeStrokes, type FreeStroke } from "./freeStrokes";
 import { buildVectorScene } from "./vectorScene";
 import { renderVectorSceneToSvg } from "./vectorSvg";
 
@@ -42,5 +42,23 @@ describe("free strokes in export (D-103)", () => {
     const shape: FreeStroke = { ...stroke, id: "plain", kind: "pen", closed: true, points: [{ x: 4.5, y: 0.5 }, { x: 6.5, y: 0.5 }, { x: 6.5, y: 2 }] };
     const svg = renderVectorSceneToSvg(buildVectorScene({ cells }, { strokes: [shape] }), { cells });
     expect(svg).toMatch(/<polygon id="free-stroke-plain" points="[^"]+" fill="none"/);
+  });
+});
+
+describe("dashed free strokes", () => {
+  const dashed: FreeStroke = { ...stroke, id: "d", kind: "pen", dashed: true, fill: "#bbdefb" };
+
+  it("keeps the flag when read from storage and refuses a bad value", () => {
+    expect(sanitizeFreeStrokes([dashed])?.[0].dashed).toBe(true);
+    expect(sanitizeFreeStrokes([{ ...dashed, dashed: "yes" }])).toBeUndefined();
+  });
+
+  it("exports the same dashes on the frame and the body", () => {
+    const svg = renderVectorSceneToSvg(buildVectorScene({ cells }, { strokes: [dashed] }), { cells });
+    expect(svg.match(/stroke-dasharray="0\.5 0\.5"/g)).toHaveLength(2);
+  });
+
+  it("leaves a continuous line without dashes", () => {
+    expect(renderVectorSceneToSvg(buildVectorScene({ cells }, { strokes: [stroke] }), { cells })).not.toContain("stroke-dasharray=\"0.5");
   });
 });
