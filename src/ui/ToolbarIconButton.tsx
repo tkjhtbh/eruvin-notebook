@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "diagonal" | "text" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers" | "folder" | "feedback" | "edit" | "copy" | "cut" | "paste" | "select" | "split" | "fullscreen" | "pen" | "marker" | "clearPage" | "doorframe" | "beam";
+export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "diagonal" | "text" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers" | "folder" | "feedback" | "edit" | "copy" | "cut" | "paste" | "select" | "split" | "fullscreen" | "pen" | "marker" | "clearPage" | "doorframe" | "beam" | "lechi";
 
 const paths: Record<ToolbarIcon, ReactNode> = {
   new: <><path d="M12 5v14M5 12h14" /></>,
@@ -12,6 +12,7 @@ const paths: Record<ToolbarIcon, ReactNode> = {
   redo: <><path d="M9 4 4 9l5 5" /><path d="M4 9h9a7 7 0 0 1 0 14h-2" /></>,
   erase: <><path d="m3 14 9-10a2 2 0 0 1 3 0l6 6a2 2 0 0 1 0 3l-7 7H8z" /><path d="m9 8 8 8" /></>,
   beam: <rect x="2.5" y="9" width="19" height="6" rx="1" fill="#5b3413" stroke="#5b3413" />,
+  lechi: <rect x="6" y="6" width="12" height="12" rx="1" fill="#a8672f" stroke="#a8672f" />,
   doorframe: <><path d="M7 12h10" /><circle cx="4.5" cy="12" r="2.8" fill="currentColor" /><circle cx="19.5" cy="12" r="2.8" fill="currentColor" /></>,
   quick: <><path d="M4 8h14l-3-3M20 16H6l3 3" /><path d="M18 5v6M6 13v6" /></>,
   courtyard: <><path d="M4 4h16v16H4z" /><path d="M7 7h10v10H7z" /></>,

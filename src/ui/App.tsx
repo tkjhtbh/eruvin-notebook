@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent, type WheelEvent } from "react";
-import { BEAM, CELL_TYPES, DOORFRAME, nextQuickType, type CellValue } from "../domain/cellTypes";
+import { BEAM, CELL_TYPES, DOORFRAME, LECHI, nextQuickType, type CellValue } from "../domain/cellTypes";
 import { BEAM_COLOR, BEAM_WIDTH, beamLines, doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS, postTargetAt, togglePost, type PostTarget } from "../domain/tzuratHapetach";
 import { cellKey, chooseDragDirection, constrainCellToDragDirection, screenToWorld, type Camera, type DragDirection, type Point } from "../domain/coordinates";
 import { computeRuns, cornerCellKeys, excludedCellKeys, isFullRegion, openCornerCellKeys, rectanglePerimeter } from "../domain/geometry";
@@ -32,6 +32,7 @@ import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
+import { findLechiPlacement, LECHI_COLOR } from "../domain/lechi";
 import { drawFreeStroke, drawShapeGuide } from "./freeStrokeCanvas";
 import { textFontFamily } from "../domain/textFont";
 import { FREE_STROKE_COLORS, FREE_STROKE_FILL_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
@@ -49,7 +50,7 @@ import { startFeedbackAutoSend } from "../storage/feedbackSender";
 
 const LazyTextDiagramPanel = lazy(() => import("../features/text-diagram-experiment/TextDiagramPanel").then((module) => ({ default: module.TextDiagramPanel })));
 
-type Tool = "quick" | "erase" | "doorframe" | "beam" | "courtyard" | "diagonal" | "text" | "paste" | "select" | "free";
+type Tool = "quick" | "erase" | "doorframe" | "beam" | "lechi" | "courtyard" | "diagonal" | "text" | "paste" | "select" | "free";
 type Drag =
   | { kind: "stroke"; stroke: FreeStroke }
   | { kind: "strokeMove"; id: string; startWorld: { x: number; y: number }; dx: number; dy: number }
@@ -97,8 +98,8 @@ function formatRunLength(value: number): string {
 }
 
 /** Status-bar numbers in the requested form "34 – 20\14": total, then built (dark blue), open (grey) and, when there is any, tzurat hapetach (D-133). */
-function SummaryNumbers({ value }: { value: { total: number; built: number; open: number; doorframe?: number; beam?: number } }) {
-  return <span className="summary-numbers"><b>{formatRunLength(value.total)}</b> – <span className="summary-pair"><i className="summary-built" title="עומד">{formatRunLength(value.built)}</i>\<i className="summary-open" title="פרוץ">{formatRunLength(value.open)}</i>{value.doorframe ? <>\<i className="summary-doorframe" title="צורת הפתח">{formatRunLength(value.doorframe)}</i></> : null}{value.beam ? <>\<i className="summary-beam" title="קורה">{formatRunLength(value.beam)}</i></> : null}</span></span>;
+function SummaryNumbers({ value }: { value: { total: number; built: number; open: number; doorframe?: number; beam?: number; lechi?: number } }) {
+  return <span className="summary-numbers"><b>{formatRunLength(value.total)}</b> – <span className="summary-pair"><i className="summary-built" title="עומד">{formatRunLength(value.built)}</i>\<i className="summary-open" title="פרוץ">{formatRunLength(value.open)}</i>{value.doorframe ? <>\<i className="summary-doorframe" title="צורת הפתח">{formatRunLength(value.doorframe)}</i></> : null}{value.beam ? <>\<i className="summary-beam" title="קורה">{formatRunLength(value.beam)}</i></> : null}{value.lechi ? <>\<i className="summary-lechi" title="לחי">{formatRunLength(value.lechi)}</i></> : null}</span></span>;
 }
 
 /** Cells of a diagonal dragged from grid cell `start` towards grid cell `end`; Shift keeps it at exactly 45° (D-126). */
@@ -246,6 +247,8 @@ export function App() {
   const [freeShape, setFreeShape] = useState<"freehand" | "straight" | "polygon">("freehand");
   // Where the mouse is while a freeform shape is being clicked out (board units), for the guide line.
   const [polygonCursor, setPolygonCursor] = useState<{ x: number; y: number }>();
+  /** Board point under the mouse while the lechi tool is on: the lechi follows it (D-163). */
+  const [lechiPointer, setLechiPointer] = useState<{ x: number; y: number }>();
   // On: a click on the first point closes the shape. Off: the shape stays a line that follows the clicked corners.
   const [polygonCloses, setPolygonCloses] = useState(true);
   // The width box: kept as text while typing, so "2." or an empty box does not fight the user.
@@ -1034,7 +1037,19 @@ export function App() {
     }
     if (liveStroke) drawFreeStroke(context, liveStroke, cellSize, offset);
     if (liveStroke && tool === "free" && freeShape === "polygon") drawShapeGuide(context, liveStroke.points, polygonCursor, cellSize, offset);
-  }, [canvasSize, cellSize, cells, draftContext.strokes, liveStroke, polygonCursor, freeShape, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectedPieceIds, selectedStrokeIds, selectionPreview, showRunNumbers, tool]);
+    if (tool === "lechi" && lechiPointer) {
+      // Against an omed it snaps and turns with the wall; elsewhere it just follows the mouse, faded.
+      const place = findLechiPlacement(lechiPointer, cells, diagonalAnalysis);
+      const center = !place ? lechiPointer : place.kind === "cell" ? { x: place.x + 0.5, y: place.y + 0.5 } : place;
+      context.save();
+      context.translate(center.x * cellSize + offset.x, center.y * cellSize + offset.y);
+      context.rotate(place?.kind === "piece" ? place.angle : 0);
+      context.globalAlpha = place ? 0.75 : 0.35;
+      context.fillStyle = LECHI_COLOR;
+      context.fillRect(-cellSize / 2, -cellSize / 2, cellSize, cellSize);
+      context.restore();
+    }
+  }, [canvasSize, cellSize, cells, draftContext.strokes, lechiPointer, liveStroke, polygonCursor, freeShape, strokeMove, selectedStrokeId, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectedPieceIds, selectedStrokeIds, selectionPreview, showRunNumbers, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -1397,6 +1412,24 @@ export function App() {
       }
     }
     const cell = screenToWorld(point, camera);
+    if (tool === "lechi" && !erasing) {
+      const place = findLechiPlacement(worldPoint, cellsRef.current, diagonalAnalysis);
+      if (!place) setStatus("לחי ניתן להציב רק צמוד לעומד.");
+      else if (place.kind === "cell") {
+        const changes = new Map<string, CellChange>();
+        setCell(place, LECHI, changes);
+        commitAction("הוספת לחי", [...changes.values()]);
+        setStatus("הלחי הוצב.");
+      } else {
+        const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+        const after = { ...before, overlayCells: [...before.overlayCells, { id: crypto.randomUUID(), x: place.x, y: place.y, angle: place.angle, typeId: LECHI }] };
+        setDraftContext((current) => ({ ...current, ...after }));
+        commitAction("הוספת לחי", [], { before, after });
+        setStatus("הלחי הוצב בזווית העומד.");
+      }
+      event.preventDefault();
+      return;
+    }
     if (tool === "courtyard") {
       dragRef.current = { kind: "courtyard", startCell: cell, currentCell: cell };
       setCourtyardBounds({ startCell: cell, currentCell: cell });
@@ -1408,7 +1441,7 @@ export function App() {
     if ((tool === "quick" || tool === "doorframe" || tool === "beam" || erasing) && !cellsRef.current.has(cellKey(cell))) {
       // A diagonal switches built ↔ open (or is erased) one cell at a time, like a grid cell, so each side can be set separately.
       const hitCell = overlayCellAtPoint(diagonalAnalysis.visible, worldPoint);
-      if (hitCell && (tool === "doorframe" || tool === "beam") && !erasing) {
+      if (hitCell && (tool === "doorframe" || tool === "beam") && hitCell.typeId !== LECHI && !erasing) {
         // The tzurat hapetach and beam tools mark the whole diagonal (D-133, D-162).
         const strokeKey = hitCell.strokeId ?? hitCell.id;
         setDiagonalType(new Set((draftContext.overlayCells ?? []).filter((item) => (item.strokeId ?? item.id) === strokeKey).map((item) => item.id)), tool === "beam" ? BEAM : DOORFRAME, tool === "beam" ? "אלכסון קורה" : "אלכסון צורת הפתח");
@@ -1427,10 +1460,12 @@ export function App() {
         const id = hitCell.id;
         const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
         const nextType = nextQuickType(hitCell.typeId) ?? "built";
-        const after = { ...before, overlayCells: erasing ? withoutDiagonalPiece(before.overlayCells, id) : before.overlayCells.map((item) => item.id === id ? { ...item, typeId: nextType } : item) };
+        // A rotated lechi has nothing to switch to: a click removes it.
+        const remove = erasing || hitCell.typeId === LECHI;
+        const after = { ...before, overlayCells: remove ? withoutDiagonalPiece(before.overlayCells, id) : before.overlayCells.map((item) => item.id === id ? { ...item, typeId: nextType } : item) };
         setDraftContext((current) => ({ ...current, ...after }));
-        commitAction(erasing ? "מחיקת אלכסון" : "החלפת סוג אלכסון", [], { before, after });
-        setStatus(erasing ? "האלכסון נמחק." : `המשבצת האלכסונית היא עכשיו ${nextType === "open" ? "פרוצה" : "עומדת"}.`);
+        commitAction(remove ? "מחיקת אלכסון" : "החלפת סוג אלכסון", [], { before, after });
+        setStatus(hitCell.typeId === LECHI ? "הלחי הוסר." : erasing ? "האלכסון נמחק." : `המשבצת האלכסונית היא עכשיו ${nextType === "open" ? "פרוצה" : "עומדת"}.`);
         event.preventDefault();
         return;
       }
@@ -1465,6 +1500,7 @@ export function App() {
       return;
     }
     if (!drag) {
+      if (tool === "lechi") setLechiPointer({ x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize });
       if (tool === "free" && freeShape === "polygon" && liveStroke) setPolygonCursor({ x: (point.x - offset.x) / cellSize, y: (point.y - offset.y) / cellSize });
       if (tool !== "text") {
         const owner = noteOwnership.drawingByCell.get(cellKey(screenToWorld(point, camera)));
@@ -1647,7 +1683,7 @@ export function App() {
         for (const point of perimeter) {
           const key = cellKey(point);
           const before = next.get(key);
-          if (typeAtCell(before) === "built" || typeAtCell(before) === DOORFRAME || typeAtCell(before) === BEAM) continue;
+          if (typeAtCell(before) === "built" || typeAtCell(before) === DOORFRAME || typeAtCell(before) === BEAM || typeAtCell(before) === LECHI) continue;
           const after = fullCell(point.x, point.y, "built");
           next.set(key, after);
           changes.push({ key, before, after });
@@ -2237,6 +2273,7 @@ export function App() {
                 <ToolbarIconButton icon="erase" label="מחיקה" aria-pressed={tool === "erase"} className={tool === "erase" ? "selected" : ""} onClick={() => setTool("erase")} />
                 <ToolbarIconButton icon="doorframe" label="צורת הפתח — לחיצה או גרירה מציירות" aria-pressed={tool === "doorframe"} className={tool === "doorframe" ? "selected" : ""} onClick={() => setTool("doorframe")} />
                 <ToolbarIconButton icon="beam" label="קורה — לחיצה או גרירה מציירות" aria-pressed={tool === "beam"} className={tool === "beam" ? "selected" : ""} onClick={() => setTool("beam")} />
+                <ToolbarIconButton icon="lechi" label="לחי — לחיצה ליד עומד מציבה" aria-pressed={tool === "lechi"} className={tool === "lechi" ? "selected" : ""} onClick={() => { setTool("lechi"); setLechiPointer(undefined); setStatus("לחי: הזיזו את העכבר אל עומד ולחצו להצבה."); }} />
                 <ToolbarIconButton icon="courtyard" label="חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
                 <ToolbarIconButton icon="diagonal" label="קו אלכסוני — מתחיל מנקודת רשת, בזוויות של 45°" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
                 <ToolbarIconButton icon="split" label="חלוקת משבצת — אחרי הלחיצה לחצו על משבצת בציור" aria-pressed={subdividePicking} className={subdividePicking ? "selected" : ""} onClick={() => { setSubdividePicking((on) => !on); setStatus("חלוקת משבצת: לחצו על משבצת בציור."); }} />
@@ -2325,7 +2362,7 @@ export function App() {
             onPointerMove={onPointerMove}
             onPointerUp={(event) => { onPointerMove(event); endPointer(); }}
             onPointerCancel={endPointer}
-            onPointerLeave={() => { setHoveredNoteId(undefined); setHoveredPartId(undefined); }}
+            onPointerLeave={() => { setLechiPointer(undefined); setHoveredNoteId(undefined); setHoveredPartId(undefined); }}
             onContextMenu={onCanvasContextMenu}
           />
           {cardContext.containers.length > 0 && !isMultiCard(cardContext.current) && <div className="part-of-banner" role="note">{cardContext.containers.map((container) => <span key={container.id}>חלק מ: <button type="button" className="text-button" title="פתח את הכרטיס מרובה הציורים" onClick={() => void openCardById(container.id, true)}>{container.title}</button></span>)}</div>}
@@ -2403,7 +2440,14 @@ export function App() {
             <button type="button" role="menuitem" onClick={() => { setCellContextMenu(undefined); const card = cardContext.current && cardContext.titles.has(contextPart.explanationId) ? contextPart.explanationId : undefined; if (card) void loadLibrary().then((library) => { const found = library.explanations.find((item) => item.id === card); if (found) setPartDetails({ card: found, containerTitle: cardContext.current?.title ?? "" }); }); }}>פרטי הכרטיס…</button>
             <button type="button" role="menuitem" onClick={() => { setCellContextMenu(undefined); void detachDrawing(contextPart.explanationId); }}>נתק מהכרטיס המרובה</button>
           </>}
-          {contextPiece && (() => {
+          {contextPiece?.typeId === LECHI && <><hr /><button type="button" role="menuitem" onClick={() => {
+            const before = { overlayCells: draftContext.overlayCells ?? [], annotations: draftContext.annotations ?? [] };
+            const after = { ...before, overlayCells: withoutDiagonalPiece(before.overlayCells, contextPiece.id) };
+            setDraftContext((current) => ({ ...current, ...after }));
+            commitAction("הסרת לחי", [], { before, after });
+            setCellContextMenu(undefined);
+          }}>הסר לחי</button></>}
+          {contextPiece && contextPiece.typeId !== LECHI && (() => {
             const strokeKey = contextPiece.strokeId ?? contextPiece.id;
             const strokePieces = new Set((draftContext.overlayCells ?? []).filter((item) => (item.strokeId ?? item.id) === strokeKey).map((item) => item.id));
             const otherType = contextPiece.typeId === "open" ? "built" : "open";

@@ -1,6 +1,7 @@
-import { BEAM, DOORFRAME } from "./cellTypes";
+import { BEAM, DOORFRAME, LECHI } from "./cellTypes";
 import { findDrawingComponent } from "./geometry";
 import type { CellRecord, OverlayCell } from "./model";
+import { piecesOverlap } from "./lechi";
 
 /**
  * Diagonal walls (D-126). A diagonal behaves like a straight wall:
@@ -108,7 +109,7 @@ export function withoutDiagonalPiece(overlays: readonly OverlayCell[], id: strin
 export function upgradeLegacyDiagonals(cells: readonly CellRecord[], overlays: readonly OverlayCell[]): OverlayCell[] {
   if (!overlays.length) return [...overlays];
   const capped = new Set(overlays.filter((piece) => piece.cap).map((piece) => piece.strokeId ?? piece.id));
-  const legacy = overlays.filter((piece) => !capped.has(piece.strokeId ?? piece.id) && !piece.cap);
+  const legacy = overlays.filter((piece) => !capped.has(piece.strokeId ?? piece.id) && !piece.cap && piece.typeId !== LECHI);
   if (!legacy.length) return [...overlays];
   const walls = new Set(cells.filter((cell) => cell.regions.length > 0).map((cell) => cellKeyAt(cell.x, cell.y)));
   // Old pieces without a stroke id: chain neighbours of the same direction into one stroke.
@@ -318,17 +319,18 @@ export function drawingWithDiagonals(cells: readonly CellRecord[], overlays: rea
 }
 
 /** `doorframe` and `beam` are present only when there is some tzurat hapetach (D-133) or beam (D-162). */
-export interface LengthTotals { total: number; built: number; open: number; doorframe?: number; beam?: number }
+export interface LengthTotals { total: number; built: number; open: number; doorframe?: number; beam?: number; lechi?: number }
 
 export function diagonalTotals(sides: readonly DiagonalSide[]): LengthTotals {
   const doorframe = sides.reduce((sum, side) => sum + (side.typeId === DOORFRAME ? side.length : 0), 0);
   const beam = sides.reduce((sum, side) => sum + (side.typeId === BEAM ? side.length : 0), 0);
+  const lechi = sides.reduce((sum, side) => sum + (side.typeId === LECHI ? side.length : 0), 0);
   const totals = sides.reduce((sum, side) => ({
     total: sum.total + side.length,
     built: sum.built + (side.typeId === "built" ? side.length : 0),
     open: sum.open + (side.typeId === "open" ? side.length : 0),
   }), { total: 0, built: 0, open: 0 });
-  return { ...totals, ...(doorframe ? { doorframe } : {}), ...(beam ? { beam } : {}) };
+  return { ...totals, ...(doorframe ? { doorframe } : {}), ...(beam ? { beam } : {}), ...(lechi ? { lechi } : {}) };
 }
 
 function convexHull(points: Pt[]): Pt[] {
@@ -427,6 +429,18 @@ export function diagonalDrawingGroups(cells: readonly CellRecord[], analysis: Di
     for (const arm of joint.arms) union(first, `stroke:${arm.strokeId}`);
     const component = joint.cellKey ? componentOf.get(joint.cellKey) : undefined;
     if (component) union(first, component);
+  }
+  // A rotated lechi has no joint: it belongs to the drawing of the standing wall it touches (D-163).
+  for (const stroke of analysis.strokes) {
+    for (const lechi of stroke.pieces.filter((piece) => piece.typeId === LECHI)) {
+      for (const other of analysis.strokes) {
+        if (other.pieces.some((piece) => piece.typeId === "built" && piecesOverlap(lechi, piece, -0.08))) union(`stroke:${stroke.id}`, `stroke:${other.id}`);
+      }
+      for (const cell of cells) {
+        const component = componentOf.get(cellKeyAt(cell.x, cell.y));
+        if (component && piecesOverlap(lechi, { id: "", x: cell.x + 0.5, y: cell.y + 0.5, angle: 0, typeId: "" }, -0.08)) union(`stroke:${stroke.id}`, component);
+      }
+    }
   }
   const numbers = new Map<string, number>();
   const numberOf = (node: string) => { const root = find(node); if (!numbers.has(root)) numbers.set(root, numbers.size); return numbers.get(root)!; };

@@ -1,11 +1,11 @@
-import { BEAM, DOORFRAME } from "./cellTypes";
+import { BEAM, DOORFRAME, LECHI } from "./cellTypes";
 import { computeRuns, findDrawingComponent, isFullRegion, type CellRun } from "./geometry";
 import type { CellRecord, OverlayCell } from "./model";
 import { analyzeDiagonals, diagonalDrawingGroups, diagonalTotals } from "./diagonals";
 import { findRectangleOutlines } from "./rectangleOutlines";
 
 /** `doorframe` and `beam` are present only when there is some tzurat hapetach (D-133) or beam (D-162). */
-export interface LengthSummary { total: number; built: number; open: number; doorframe?: number; beam?: number }
+export interface LengthSummary { total: number; built: number; open: number; doorframe?: number; beam?: number; lechi?: number }
 export interface SideSummary extends LengthSummary { name: string }
 export interface DrawingSummary {
   /** Number of separate drawings in the selection. */
@@ -30,7 +30,7 @@ export function perimeterCells(cells: readonly CellRecord[]): CellRecord[] {
   return cells.filter((cell) => !(occupied.has(key(cell.x - 1, cell.y)) && occupied.has(key(cell.x + 1, cell.y)) && occupied.has(key(cell.x, cell.y - 1)) && occupied.has(key(cell.x, cell.y + 1))));
 }
 
-const withExtras = (value: LengthSummary, doorframe: number, beam: number): LengthSummary => ({ ...value, ...(doorframe ? { doorframe } : {}), ...(beam ? { beam } : {}) });
+const withExtras = (value: LengthSummary, doorframe: number, beam: number, lechi: number): LengthSummary => ({ ...value, ...(doorframe ? { doorframe } : {}), ...(beam ? { beam } : {}), ...(lechi ? { lechi } : {}) });
 
 function measure(runs: CellRun[]): LengthSummary {
   return withExtras({
@@ -38,7 +38,8 @@ function measure(runs: CellRun[]): LengthSummary {
     built: runs.filter((run) => run.typeId === "built").reduce((sum, run) => sum + run.length, 0),
     open: runs.filter((run) => run.typeId === "open").reduce((sum, run) => sum + run.length, 0),
   }, runs.filter((run) => run.typeId === DOORFRAME).reduce((sum, run) => sum + run.length, 0),
-  runs.filter((run) => run.typeId === BEAM).reduce((sum, run) => sum + run.length, 0));
+  runs.filter((run) => run.typeId === BEAM).reduce((sum, run) => sum + run.length, 0),
+  runs.filter((run) => run.typeId === LECHI).reduce((sum, run) => sum + run.length, 0));
 }
 
 /** Counts every cell once even though it lies on both a horizontal and a vertical run (D-089). */
@@ -57,11 +58,12 @@ function uniqueLength(horizontal: CellRun[], vertical: CellRun[]): LengthSummary
   }
   const doorframe = [...unique.values()].reduce((sum, item) => sum + (item.typeId === DOORFRAME ? item.length : 0), 0);
   const beam = [...unique.values()].reduce((sum, item) => sum + (item.typeId === BEAM ? item.length : 0), 0);
+  const lechi = [...unique.values()].reduce((sum, item) => sum + (item.typeId === LECHI ? item.length : 0), 0);
   return withExtras([...unique.values()].reduce((sum, item) => ({
     total: sum.total + item.length,
     built: sum.built + (item.typeId === "built" ? item.length : 0),
     open: sum.open + (item.typeId === "open" ? item.length : 0),
-  }), { total: 0, built: 0, open: 0 }), doorframe, beam);
+  }), { total: 0, built: 0, open: 0 }), doorframe, beam, lechi);
 }
 
 /**
@@ -98,6 +100,7 @@ export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays:
     total.total += part.total; total.built += part.built; total.open += part.open;
     if (part.doorframe) total.doorframe = (total.doorframe ?? 0) + part.doorframe;
     if (part.beam) total.beam = (total.beam ?? 0) + part.beam;
+    if (part.lechi) total.lechi = (total.lechi ?? 0) + part.lechi;
   }
   const drawings = selectedGroups.size;
   if (drawings !== 1) return { drawings, total, isRectangle: false };
@@ -106,7 +109,7 @@ export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays:
   const outline = attachedSides.length ? perimeterCells(selection) : perimeterCells(single);
   if (!outline.length) {
     const strokes = [...new Set(attachedSides.map((side) => side.strokeId))];
-    const sides = strokes.map((strokeId, index) => ({ name: strokes.length > 1 ? `אלכסון ${index + 1}` : "אלכסון", ...diagonalTotals(attachedSides.filter((side) => side.strokeId === strokeId)) }));
+    const sides = strokes.map((strokeId, index) => ({ name: attachedSides.every((side) => side.strokeId !== strokeId || side.typeId === LECHI) ? "לחי" : strokes.length > 1 ? `אלכסון ${index + 1}` : "אלכסון", ...diagonalTotals(attachedSides.filter((side) => side.strokeId === strokeId)) }));
     return { drawings: 1, total, sides, isRectangle: false };
   }
   const horizontal = computeRuns(outline, "horizontal");

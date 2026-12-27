@@ -23,9 +23,10 @@ const ACTIVE_DRAFT_ID = "active-board";
  * files load unchanged; older app versions reject version 5 instead of silently
  * not showing those cells.
  */
+/** 7 (D-163): the lechi cell type. */
 /** 6 (D-162): the beam cell type. Older app versions reject version 6 instead of silently not showing it. */
-export const BACKUP_SCHEMA_VERSION = 6;
-const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2, 3, 4, 5, 6]);
+export const BACKUP_SCHEMA_VERSION = 7;
+const SUPPORTED_BACKUP_SCHEMA_VERSIONS = new Set([1, 2, 3, 4, 5, 6, 7]);
 const STORE_NAMES = ["drafts", "geometries", "explanations", "collections", "customTags", "personalNotes", "links"] as const;
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {

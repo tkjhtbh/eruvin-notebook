@@ -1,6 +1,7 @@
 import type { CanvasText, CellRecord, OverlayCell } from "./model";
-import { BEAM, DOORFRAME, hasOpenBackground } from "./cellTypes";
+import { BEAM, DOORFRAME, LECHI, hasOpenBackground } from "./cellTypes";
 import { BEAM_COLOR, BEAM_WIDTH, beamLines, doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS, type FrameShapes } from "./tzuratHapetach";
+import { LECHI_COLOR } from "./lechi";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys, type CellRun } from "./geometry";
 import type { VectorLabelPrimitive, VectorLinePrimitive, VectorPoint, VectorPolygonPrimitive, VectorScene } from "./vectorScene";
 import { analyzeDiagonals, diagonalDrawingGroups, jointIsBuiltCorner, jointPolygon, type DiagonalAnalysis } from "./diagonals";
@@ -52,8 +53,8 @@ function polygonMarkup(item: VectorPolygonPrimitive, style: SvgStyle): string {
   // A diagonal cell carries its own outline: it lies under the wall cells, which then cover it where they overlap (D-126).
   const outline = item.layer === "diagonal" ? ` stroke="${style === "monochrome" ? "#000000" : "#344858"}" stroke-width="0.03" stroke-linejoin="miter"` : "";
   const fill = style === "monochrome"
-    ? item.typeId === "built" ? "#222222" : hasOpenBackground(item.typeId) ? "url(#open-hatch)" : "#ffffff"
-    : item.typeId === "built" ? "#536579" : hasOpenBackground(item.typeId) ? "url(#open-dots)" : "#e5e9ec";
+    ? item.typeId === "built" ? "#222222" : item.typeId === LECHI ? "#777777" : hasOpenBackground(item.typeId) ? "url(#open-hatch)" : "#ffffff"
+    : item.typeId === "built" ? "#536579" : item.typeId === LECHI ? LECHI_COLOR : hasOpenBackground(item.typeId) ? "url(#open-dots)" : "#e5e9ec";
   return `<polygon id="region-${escapeXml(item.id)}" points="${points}" fill="${fill}"${outline}/>`;
 }
 
@@ -327,7 +328,7 @@ export function renderVectorSceneToSvg(scene: VectorScene, options: SvgExportOpt
   const metadataText = escapeXml(metadata(scene, options));
   const drawingMarkup = diagramMode === "cells"
     ? `${polygons.map((item) => (item.layer === "corner" ? item.dark : !item.layer && corners.has(`${item.cellX},${item.cellY}`)) ? `<polygon id="region-${escapeXml(item.id)}" points="${item.points.map(point).join(" ")}" fill="#000000"/>` : polygonMarkup(item, style)).join("")}${[...openCorners].map((key) => { const [x, y] = key.split(",").map(Number); return `<path d="M ${formatNumber(x + 0.25)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.75)} ${formatNumber(y + 0.75)} M ${formatNumber(x + 0.75)} ${formatNumber(y + 0.25)} L ${formatNumber(x + 0.25)} ${formatNumber(y + 0.75)}" fill="none" stroke="#46545b" stroke-opacity="0.82" stroke-width="0.045" stroke-linecap="round"/>`; }).join("")}${lines.map(lineMarkup).join("")}`
-    : `${[...centerlineSegments(options.cells, diagonals.gridJointKeys), ...overlaySegments].filter((segment) => segment.typeId !== DOORFRAME && segment.typeId !== BEAM).map(segmentMarkup).join("")}${lineJointMarkup(diagonals, corners)}`;
+    : `${[...centerlineSegments(options.cells, diagonals.gridJointKeys), ...overlaySegments].filter((segment) => segment.typeId !== DOORFRAME && segment.typeId !== BEAM && segment.typeId !== LECHI).map(segmentMarkup).join("")}${lineJointMarkup(diagonals, corners)}${polygons.filter((item) => item.typeId === LECHI).map((item) => polygonMarkup(item, style)).join("")}`;
   const frames = frameMarkup(doorframeShapes(options.cells, diagonals, diagramMode === "lines" ? 0.12 : undefined), style, diagramMode);
   return [
     `<?xml version="1.0" encoding="UTF-8"?>`,

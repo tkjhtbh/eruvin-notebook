@@ -14,11 +14,15 @@ export const DOORFRAME = "doorframe";
 /** Beam (korah, D-162): drawn only by its own tool, like tzurat hapetach: a thick dark-brown line, no posts. */
 export const BEAM = "beam";
 
+/** Lechi (D-163): a whole cell placed by its own tool, always against a standing wall. */
+export const LECHI = "lechi";
+
 export const CELL_TYPES: readonly CellTypeDefinition[] = [
   { id: "built", label: "עומד", color: "#536579", order: 1, pattern: "solid" },
   { id: "open", label: "פרוץ", color: "#e5e7e7", order: 2, pattern: "dots" },
   { id: DOORFRAME, label: "צורת הפתח", color: "#e5e7e7", order: 3, pattern: "dots" },
   { id: BEAM, label: "קורה", color: "#e5e7e7", order: 4, pattern: "dots" },
+  { id: LECHI, label: "לחי", color: "#a8672f", order: 5, pattern: "solid" },
 ];
 
 export const EMPTY: null = null;
