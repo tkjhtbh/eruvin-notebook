@@ -32,7 +32,7 @@ import { isTextEntryTarget } from "./keyboard";
 import { formatBackupDate, getBackupReminderStatus, markBackupCompleted } from "../storage/backupReminder";
 import { DiagramExportActions } from "./DiagramExportActions";
 import { FeedbackButton } from "./FeedbackButton";
-import { findLechiPlacement, LECHI_COLOR, orphanLechis, upgradeLechiCells } from "../domain/lechi";
+import { findLechiPlacement, LECHI_COLOR, orphanLechis, upgradeLechis } from "../domain/lechi";
 import { drawFreeStroke, drawShapeGuide } from "./freeStrokeCanvas";
 import { textFontFamily } from "../domain/textFont";
 import { FREE_STROKE_COLORS, FREE_STROKE_FILL_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
@@ -345,16 +345,18 @@ export function App() {
     const upgraded = upgradeLegacyDiagonals(cellList, overlays);
     if (upgraded.length !== overlays.length || upgraded.some((piece, index) => piece !== overlays[index])) setDraftContext((current) => ({ ...current, overlayCells: upgraded }));
   }, [cellList, draftContext.overlayCells]);
-  // Lechis drawn as whole cells (before D-165) become thin strips against their wall.
+  // Lechis from before D-167 (a whole cell, or standing on the narrow end) are laid on their wall.
   useEffect(() => {
-    if (!cellList.some((cell) => cell.regions.some((region) => region.typeId === LECHI))) return;
-    const upgrade = upgradeLechiCells(cellsRef.current, diagonalAnalysis, () => crypto.randomUUID());
-    if (!upgrade.cellKeys.length) return;
-    const next = new Map(cellsRef.current);
-    for (const key of upgrade.cellKeys) next.delete(key);
-    updateCells(next);
-    setDraftContext((current) => ({ ...current, overlayCells: [...(current.overlayCells ?? []), ...upgrade.pieces] }));
-  }, [cellList]);
+    if (dragRef.current) return;
+    const upgrade = upgradeLechis(cellsRef.current, diagonalAnalysis, () => crypto.randomUUID());
+    if (!upgrade.cellKeys.length && !upgrade.pieceIds.size) return;
+    if (upgrade.cellKeys.length) {
+      const next = new Map(cellsRef.current);
+      for (const key of upgrade.cellKeys) next.delete(key);
+      updateCells(next);
+    }
+    setDraftContext((current) => ({ ...current, overlayCells: [...(current.overlayCells ?? []).filter((item) => !upgrade.pieceIds.has(item.id)), ...upgrade.pieces] }));
+  }, [cellList, draftContext.overlayCells]);
   /** The diagonals of the selected drawing(s): those joined to the selected walls, and those selected directly. */
   const selectedStrokeIds = useMemo(() => selectedArea ? [...new Set([...strokesOfDrawings(cellList, draftContext.overlayCells ?? [], selectedArea), ...loneStrokeIds])] : [], [cellList, draftContext.overlayCells, loneStrokeIds, selectedArea]);
   const selectedPieceIds = useMemo(() => new Set(piecesOfStrokes(draftContext.overlayCells ?? [], selectedStrokeIds).map((piece) => piece.id)), [draftContext.overlayCells, selectedStrokeIds]);

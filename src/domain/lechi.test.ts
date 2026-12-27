@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { LECHI } from "./cellTypes";
 import { analyzeDiagonals, buildDiagonalStroke, diagonalDrawingGroups, pieceCorners } from "./diagonals";
 import { computeRuns, cornerCellKeys } from "./geometry";
-import { findLechiPlacement, orphanLechis, piecesOverlap, upgradeLechiCells } from "./lechi";
+import { findLechiPlacement, orphanLechis, piecesOverlap, upgradeLechis } from "./lechi";
 import { fullCell, type CellRecord, type OverlayCell } from "./model";
 
 const map = (cells: CellRecord[]) => new Map(cells.map((cell) => [`${cell.x},${cell.y}`, cell]));
@@ -15,8 +15,15 @@ describe("lechi placement (D-163)", () => {
     expect(place(1.5, 1.2)).toEqual({ x: 1.5, y: 1.166667, angle: 0 });
   });
 
-  it("continues the middle line past the end of a wall", () => {
-    expect(place(3.5, 0.5)).toEqual({ x: 3.5, y: 0.5, angle: 0 });
+  it("continues the wall past its end at its full width, lying on the end face", () => {
+    expect(place(3.5, 0.5)).toEqual({ x: 3.166667, y: 0.5, angle: Math.PI / 2 });
+  });
+
+  it("lays down a lechi that was left standing on its narrow end", () => {
+    const standing: OverlayCell = { id: "s", x: 3.5, y: 0.5, angle: 0, typeId: LECHI };
+    const upgraded = upgradeLechis(map(wall), analyzeDiagonals(wall, [standing]), () => "new");
+    expect(upgraded.pieces).toEqual([{ id: "s", x: 3.166667, y: 0.5, angle: Math.PI / 2, typeId: LECHI }]);
+    expect(upgradeLechis(map(wall), analyzeDiagonals(wall, upgraded.pieces), () => "new").pieceIds.size).toBe(0);
   });
 
   it("goes nowhere when far, and does not stand against a parutz wall", () => {
@@ -26,10 +33,11 @@ describe("lechi placement (D-163)", () => {
 
   it("is a third of a cell thick, and turns a whole-cell lechi into a strip", () => {
     const old = map([...wall, fullCell(3, 0, LECHI)]);
-    const upgraded = upgradeLechiCells(old, analyzeDiagonals([...old.values()], []), () => "l");
-    expect(upgraded).toEqual({ cellKeys: ["3,0"], pieces: [{ id: "l", x: 3.5, y: 0.5, angle: 0, typeId: LECHI }] });
-    const ys = pieceCorners(upgraded.pieces[0]!).map((point) => point.y);
-    expect(Math.max(...ys) - Math.min(...ys)).toBeCloseTo(1 / 3);
+    const upgraded = upgradeLechis(old, analyzeDiagonals([...old.values()], []), () => "l");
+    expect(upgraded.cellKeys).toEqual(["3,0"]);
+    expect(upgraded.pieces).toEqual([{ id: "l", x: 3.166667, y: 0.5, angle: Math.PI / 2, typeId: LECHI }]);
+    const xs = pieceCorners(upgraded.pieces[0]!).map((point) => point.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(1 / 3);
   });
 
   it("turns with a diagonal wall and belongs to its drawing", () => {
