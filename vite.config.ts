@@ -1,9 +1,22 @@
 import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { Plugin } from "vite";
 import { notebookDataPlugin } from "./server/notebookDataPlugin";
+import { RELEASE_NOTES } from "./src/domain/releaseNotes";
+
+/** No version is built without its "what is new" text (D-170). */
+function releaseNotesCheck(): Plugin {
+  return {
+    name: "release-notes-check",
+    apply: "build",
+    buildStart() {
+      const { version } = JSON.parse(readFileSync("public/manifest.json", "utf8")) as { version: string };
+      if (RELEASE_NOTES[0]?.version !== version) throw new Error(`חסר תיאור „מה חדש” לגרסה ${version}. הוסיפו אותו בראש src/domain/releaseNotes.ts (D-170).`);
+    },
+  };
+}
 
 /**
  * Otzaria opens an installed plugin straight from disk (file://). There the browser engine refuses
@@ -36,7 +49,7 @@ function otzariaClassicPage(): Plugin {
 
 export default defineConfig(({ mode }) => ({
   base: mode === "otzaria" ? "./" : "/",
-  plugins: [react(), notebookDataPlugin(), ...(mode === "otzaria" ? [otzariaClassicPage()] : [])],
+  plugins: [react(), notebookDataPlugin(), releaseNotesCheck(), ...(mode === "otzaria" ? [otzariaClassicPage()] : [])],
   ...(mode === "otzaria" ? { build: { modulePreload: false as const, rollupOptions: { output: { format: "iife" as const, inlineDynamicImports: true } } } } : {}),
   server: {
     host: "localhost",

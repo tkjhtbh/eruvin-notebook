@@ -157,3 +157,16 @@ export function connectOtzariaTheme(): void {
   api.on("plugin.boot", applyThemePayload);
   api.on("theme.changed", applyThemePayload);
 }
+
+const SEEN_VERSION_KEY = "eruvin-notebook.seen-version.v1";
+
+/** The version whose news were last shown, kept by Otzaria (D-170). */
+export async function loadOtzariaSeenVersion(): Promise<string | undefined> {
+  const { data } = await callOtzaria("storage.get", { key: SEEN_VERSION_KEY });
+  const version = (data as { version?: unknown } | null | undefined)?.version;
+  return typeof version === "string" ? version : undefined;
+}
+
+export async function saveOtzariaSeenVersion(version: string): Promise<void> {
+  await callOtzaria("storage.set", { key: SEEN_VERSION_KEY, value: { version } });
+}
