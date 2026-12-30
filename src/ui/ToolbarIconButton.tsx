@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 
-export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "diagonal" | "text" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers" | "folder" | "feedback" | "edit" | "copy" | "copyPicture" | "cut" | "paste" | "select" | "split" | "fullscreen" | "pen" | "marker" | "clearPage" | "doorframe" | "beam" | "lechi";
+export type ToolbarIcon = "new" | "save" | "undo" | "redo" | "erase" | "quick" | "courtyard" | "diagonal" | "text" | "resize" | "clear" | "zoomIn" | "zoomOut" | "reset" | "backup" | "export" | "close" | "note" | "recent" | "numbers" | "folder" | "feedback" | "edit" | "copy" | "copyPicture" | "cut" | "paste" | "select" | "split" | "tefach" | "fullscreen" | "pen" | "marker" | "clearPage" | "doorframe" | "beam" | "lechi";
 
 const paths: Record<ToolbarIcon, ReactNode> = {
   new: <><path d="M12 5v14M5 12h14" /></>,
@@ -37,6 +37,7 @@ const paths: Record<ToolbarIcon, ReactNode> = {
   copyPicture: <><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="8.5" cy="9" r="1.6" /><path d="m4 18 5.5-5.5 3.5 3.5 3-3 4.5 4.5" /></>,
   select: <><rect x="3.5" y="3.5" width="12" height="12" strokeDasharray="2.5 2" /><path d="M13 13l7.5 3-3.3 1.1-1.1 3.4z" /></>,
   split: <><path d="M4 4h16v16H4z" /><path d="M4 12h16M12 4v16" /></>,
+  tefach: <><path d="M3.5 3.5h17v17h-17z" strokeWidth="2.4" /><path d="M6.33 4v16M9.17 4v16M12 4v16M14.83 4v16M17.67 4v16M4 6.33h16M4 9.17h16M4 12h16M4 14.83h16M4 17.67h16" strokeWidth="0.8" /></>,
   cut: <><circle cx="6" cy="6" r="2.5" /><circle cx="6" cy="18" r="2.5" /><path d="m8 8 12 12M8 16 20 4" /></>,
   paste: <><path d="M8 4h8l1 2h3v15H4V6h3z" /><path d="M8 4a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2" /></>,
 };

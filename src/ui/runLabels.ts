@@ -11,13 +11,16 @@ export interface RunLabel {
   centerX: number;
   centerY: number;
   side: "top" | "bottom" | "left" | "right";
+  /** Present only on a run that is not a whole square thick (D-173). */
+  thickness?: number;
 }
 
 function toBoardLabel(run: CellRun, direction: "horizontal" | "vertical", side: RunLabel["side"], along = run.start + run.length / 2): RunLabel {
+  const thin = run.thickness === undefined ? {} : { thickness: run.thickness };
   if (direction === "horizontal") {
-    return { typeId: run.typeId, length: run.length, direction, centerX: along, centerY: side === "top" ? run.line - 0.25 : run.line + 1.25, side };
+    return { ...thin, typeId: run.typeId, length: run.length, direction, centerX: along, centerY: side === "top" ? run.line - 0.25 : run.line + 1.25, side };
   }
-  return { typeId: run.typeId, length: run.length, direction, centerX: side === "left" ? run.line - 0.25 : run.line + 1.25, centerY: along, side };
+  return { ...thin, typeId: run.typeId, length: run.length, direction, centerX: side === "left" ? run.line - 0.25 : run.line + 1.25, centerY: along, side };
 }
 
 /**
@@ -52,5 +55,22 @@ export function toInsideCellLabels(labels: RunLabel[]): RunLabel[] {
     return label.direction === "horizontal"
       ? { ...label, centerY: label.centerY + inward }
       : { ...label, centerX: label.centerX + inward };
+  });
+}
+
+/**
+ * Labels for the board. Usually inside the run; a number that would hide a narrow run
+ * (a few tefachim) is put just beside it instead (D-173).
+ */
+export function placeBoardLabels(labels: RunLabel[], cellSize: number): RunLabel[] {
+  return toInsideCellLabels(labels).map((label) => {
+    const thickness = label.thickness ?? 1;
+    if (label.length >= 1 && thickness === 1) return label;
+    const [width, height] = label.direction === "horizontal" ? [label.length, thickness] : [thickness, label.length];
+    if (width * cellSize >= 30 && height * cellSize >= 20) return label;
+    const sign = label.side === "top" || label.side === "left" ? -1 : 1;
+    return label.direction === "horizontal"
+      ? { ...label, centerY: label.centerY + sign * (thickness / 2 + 10 / cellSize) }
+      : { ...label, centerX: label.centerX + sign * (thickness / 2 + 16 / cellSize) };
   });
 }

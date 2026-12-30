@@ -82,11 +82,11 @@ describe("buildVectorScene", () => {
     expect(buildVectorScene({ cells }).primitives.filter((item) => item.kind === "label")).toHaveLength(2);
   });
 
-  it("labels a fractional extension of a run with its decimal length", () => {
+  it("labels a fractional extension of a run in amot and tefachim (D-173)", () => {
     const scene = buildVectorScene({ cells: [fullCell(0, 0, "built"), fullCell(1, 0, "built"), { x: 2, y: 0, regions: [
       region(f(0), f(1, 4), f(0), f(1), "built"), region(f(1, 4), f(1), f(0), f(1), "open"),
     ] }] });
-    expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "label", text: "2.25", direction: "horizontal" }));
+    expect(scene.primitives).toContainEqual(expect.objectContaining({ kind: "label", text: "\u200e2.1½\u200e", direction: "horizontal" }));
   });
 
   it("produces deterministic primitives regardless of cell insertion order", () => {

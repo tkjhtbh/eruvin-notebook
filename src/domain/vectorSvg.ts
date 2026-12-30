@@ -116,6 +116,9 @@ function centerlineSegments(cells: CellRecord[], jointKeys: ReadonlySet<string> 
   const primaryDirection = maxX - minX >= maxY - minY ? "horizontal" : "vertical";
   const byPosition = new Map(cells.map((cell) => [`${cell.x},${cell.y}`, cell]));
   const shouldKeep = (run: CellRun, direction: "horizontal" | "vertical", perpendicular: CellRun[]) => {
+    // The thickness of a thin wall is not a line of its own (D-173).
+    if (run.length < 1 && perpendicular.some((candidate) => candidate.typeId === run.typeId && candidate.length > 1
+      && Math.abs(candidate.line + 0.5 - run.start - run.length / 2) < 1e-8 && run.line + 0.5 >= candidate.start - 1e-8 && run.line + 0.5 <= candidate.start + candidate.length + 1e-8)) return false;
     if (run.length !== 1) return true;
     const x = Math.floor(direction === "horizontal" ? run.start : run.line);
     const y = Math.floor(direction === "horizontal" ? run.line : run.start);

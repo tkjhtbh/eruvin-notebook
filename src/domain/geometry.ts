@@ -210,10 +210,26 @@ export function isFullRegion(region: SubCellRegion): boolean {
 }
 
 export type RunDirection = "horizontal" | "vertical";
-export interface CellRun { typeId: string; line: number; start: number; length: number; }
+/** `thickness` is present only on a run that is not a whole square thick (D-173). */
+export interface CellRun { typeId: string; line: number; start: number; length: number; thickness?: number; }
 
-function isBuiltRegion(cell: CellRecord | undefined, edge?: "left" | "right" | "top" | "bottom"): boolean {
+type Edge = "left" | "right" | "top" | "bottom";
+const numeric = (value: Fraction) => value.n / value.d;
+
+/** True when the cell reaches one of its edges along the whole of it: a thin wall that only touches a square does not make it a corner (D-173). */
+function coversEdge(cell: CellRecord | undefined, edge: Edge): boolean {
   if (!cell) return false;
+  const covered = cell.regions.reduce((sum, region) => {
+    const touches = edge === "left" ? numeric(region.xStart) === 0 : edge === "right" ? numeric(region.xEnd) === 1
+      : edge === "top" ? numeric(region.yStart) === 0 : numeric(region.yEnd) === 1;
+    if (!touches) return sum;
+    return sum + (edge === "left" || edge === "right" ? numeric(region.yEnd) - numeric(region.yStart) : numeric(region.xEnd) - numeric(region.xStart));
+  }, 0);
+  return covered > 1 - 1e-8;
+}
+
+function isBuiltRegion(cell: CellRecord | undefined, edge?: Edge): boolean {
+  if (!cell || edge && !coversEdge(cell, edge)) return false;
   return cell.regions.some((region) => region.typeId === "built" && (!edge || (
     edge === "left" ? compareFractions(region.xStart, ZERO) === 0 :
     edge === "right" ? compareFractions(region.xEnd, ONE) === 0 :
@@ -223,11 +239,12 @@ function isBuiltRegion(cell: CellRecord | undefined, edge?: "left" | "right" | "
 
 function geometricCornerKeys(cells: Iterable<CellRecord>): Set<string> {
   const all = [...cells];
-  const occupied = new Set(all.filter((cell) => cell.regions.length > 0).map((cell) => `${cell.x},${cell.y}`));
+  const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
+  const reaches = (x: number, y: number, edge: Edge) => Number(coversEdge(byPosition.get(`${x},${y}`), edge));
   return new Set(all.filter((cell) => {
     if (cell.regions.length !== 1 || !isFullRegion(cell.regions[0]!)) return false;
-    const horizontalNeighbors = Number(occupied.has(`${cell.x - 1},${cell.y}`)) + Number(occupied.has(`${cell.x + 1},${cell.y}`));
-    const verticalNeighbors = Number(occupied.has(`${cell.x},${cell.y - 1}`)) + Number(occupied.has(`${cell.x},${cell.y + 1}`));
+    const horizontalNeighbors = reaches(cell.x - 1, cell.y, "right") + reaches(cell.x + 1, cell.y, "left");
+    const verticalNeighbors = reaches(cell.x, cell.y - 1, "bottom") + reaches(cell.x, cell.y + 1, "top");
     return horizontalNeighbors === 1 && verticalNeighbors === 1;
   })
     .map((cell) => `${cell.x},${cell.y}`));
@@ -337,10 +354,49 @@ export function openCornerCellKeys(cells: Iterable<CellRecord>): Set<string> {
   return fullTypeKeysExcludedBothWays(all, "open", autoOpenCornerKeys(all));
 }
 
+/**
+ * The regions of a cell as seen by a run in one direction. When a whole-square-thick wall goes on
+ * into a square that also holds a thinner wall, the stored regions are cut along the thin wall;
+ * here the slices that continue the thick wall are put back together, so it keeps its full length.
+ */
+function regionsForRun(cell: CellRecord, direction: RunDirection, byPosition: ReadonlyMap<string, CellRecord>): SubCellRegion[] {
+  const horizontal = direction === "horizontal";
+  const along = (region: SubCellRegion) => horizontal ? [region.xStart, region.xEnd] as const : [region.yStart, region.yEnd] as const;
+  const across = (region: SubCellRegion) => horizontal ? [region.yStart, region.yEnd] as const : [region.xStart, region.xEnd] as const;
+  const isThick = (region: SubCellRegion) => numeric(across(region)[0]) === 0 && numeric(across(region)[1]) === 1;
+  if (cell.regions.length < 2 || cell.regions.every(isThick)) return cell.regions;
+  const slices = new Map<string, SubCellRegion[]>();
+  for (const region of cell.regions) {
+    const id = along(region).map(fractionString).join("-");
+    slices.set(id, [...(slices.get(id) ?? []), region]);
+  }
+  const ordered = [...slices.values()].sort((left, right) => compareFractions(along(left[0]!)[0], along(right[0]!)[0]));
+  const wholeSlice = (slice: SubCellRegion[]) => slice.every((region) => region.typeId === slice[0]!.typeId)
+    && slice.reduce((sum, region) => sum + numeric(across(region)[1]) - numeric(across(region)[0]), 0) > 1 - 1e-8;
+  const merged = new Set<SubCellRegion[]>();
+  for (const side of [-1, 1]) {
+    const neighbour = byPosition.get(horizontal ? `${cell.x + side},${cell.y}` : `${cell.x},${cell.y + side}`);
+    const thick = neighbour?.regions.find((region) => isThick(region) && numeric(along(region)[side < 0 ? 1 : 0]) === (side < 0 ? 1 : 0));
+    if (!thick) continue;
+    let edge = side < 0 ? 0 : 1;
+    for (const slice of side < 0 ? ordered : [...ordered].reverse()) {
+      const [start, end] = along(slice[0]!).map(numeric) as [number, number];
+      if ((side < 0 ? start : end) !== edge || slice[0]!.typeId !== thick.typeId || !wholeSlice(slice)) break;
+      merged.add(slice);
+      edge = side < 0 ? end : start;
+    }
+  }
+  if (!merged.size) return cell.regions;
+  return ordered.flatMap((slice) => merged.has(slice)
+    ? [{ ...slice[0]!, ...(horizontal ? { yStart: ZERO, yEnd: ONE } : { xStart: ZERO, xEnd: ONE }) }]
+    : slice);
+}
+
 export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection, options: { includeCorners?: boolean } = {}): CellRun[] {
   const all = withoutLechi(cells);
   const corners = options.includeCorners ? new Set<string>() : excludedCellKeys(all, direction);
-  const segments = all.filter((cell) => !corners.has(`${cell.x},${cell.y}`)).flatMap((cell) => cell.regions.map((region) => {
+  const byPosition = new Map(all.map((cell) => [`${cell.x},${cell.y}`, cell]));
+  const segments = all.filter((cell) => !corners.has(`${cell.x},${cell.y}`)).flatMap((cell) => regionsForRun(cell, direction, byPosition).map((region) => {
     const crossStart = direction === "horizontal" ? cell.y + region.yStart.n / region.yStart.d : cell.x + region.xStart.n / region.xStart.d;
     const crossEnd = direction === "horizontal" ? cell.y + region.yEnd.n / region.yEnd.d : cell.x + region.xEnd.n / region.xEnd.d;
     const start = direction === "horizontal" ? cell.x + region.xStart.n / region.xStart.d : cell.y + region.yStart.n / region.yStart.d;
@@ -350,12 +406,15 @@ export function computeRuns(cells: Iterable<CellRecord>, direction: RunDirection
     return { typeId: region.typeId, crossStart, crossEnd, start, end, splits };
   })).sort((left, right) => left.crossStart - right.crossStart || left.crossEnd - right.crossEnd || left.start - right.start || left.typeId.localeCompare(right.typeId));
   const runs: CellRun[] = [];
+  const epsilon = 1e-8;
   let active: { typeId: string; crossStart: number; crossEnd: number; start: number; end: number } | undefined;
   const finish = () => {
-    if (active) runs.push({ typeId: active.typeId, line: (active.crossStart + active.crossEnd) / 2 - 0.5, start: active.start, length: active.end - active.start });
+    if (active) {
+      const thickness = active.crossEnd - active.crossStart;
+      runs.push({ typeId: active.typeId, line: (active.crossStart + active.crossEnd) / 2 - 0.5, start: active.start, length: active.end - active.start, ...(thickness < 1 - epsilon ? { thickness } : {}) });
+    }
     active = undefined;
   };
-  const epsilon = 1e-8;
 
   for (const segment of segments) {
     const sameBand = active && Math.abs(active.crossStart - segment.crossStart) < epsilon && Math.abs(active.crossEnd - segment.crossEnd) < epsilon;

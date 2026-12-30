@@ -3,6 +3,7 @@ import { arrowHead, arrowHeadSize, outlinePoints, strokeBodyWidth, strokeDashPat
 import { CELL_TYPES, hasOpenBackground } from "../domain/cellTypes";
 import { BEAM_COLOR, BEAM_WIDTH, beamLines, doorframeShapes, FRAME_LINE_WIDTH, FRAME_POST_RADIUS } from "../domain/tzuratHapetach";
 import { computeRuns, cornerCellKeys, isFullRegion, openCornerCellKeys } from "../domain/geometry";
+import { formatLength } from "../domain/lengthFormat";
 import type { DiagramGeometry } from "../domain/model";
 import { visibleRunLabels } from "./runLabels";
 import { analyzeDiagonals, jointIsBuiltCorner, jointPolygon, pieceCorners } from "../domain/diagonals";
@@ -38,12 +39,12 @@ function DiagramPreviewComponent({ geometry, className = "", showNumbers = false
     ...runs.horizontal.map((run) => ({
       x: run.start + run.length / 2,
       y: run.line + 0.25,
-      text: String(run.length),
+      text: formatLength(run.length),
     })),
     ...runs.vertical.map((run) => ({
       x: run.line + 0.5,
       y: run.start + run.length / 2 + 0.25,
-      text: String(run.length),
+      text: formatLength(run.length),
     })),
     ...diagonals.sides.map((side) => ({ x: (side.start.x + side.end.x) / 2, y: (side.start.y + side.end.y) / 2, text: String(side.length) })),
   ] : [];

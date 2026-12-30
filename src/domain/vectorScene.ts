@@ -5,6 +5,7 @@ import type { CanvasText, CellRecord, DiagramGeometry, Fraction, OverlayCell } f
 import { arrowHead, arrowHeadSize, strokeBodyWidth, strokeDashPattern, type FreeStroke } from "./freeStrokes";
 import { analyzeDiagonals, jointIsBuiltCorner, jointPolygon, pieceCorners } from "./diagonals";
 import { cornerCellKeys } from "./geometry";
+import { formatLength } from "./lengthFormat";
 
 /** Screen pixels per cell at the default zoom: free-stroke widths are converted with it (D-103). */
 const STROKE_CELL_PX = 32;
@@ -183,7 +184,7 @@ export function buildVectorScene(geometry: Pick<DiagramGeometry, "cells"> | { ce
     const center = fractionFromNumber(along);
     const fixed = fractionFromNumber(run.line + 0.5);
     const position = direction === "horizontal" ? { x: center, y: fixed } : { x: fixed, y: center };
-    return { kind: "label", id: `${direction}:${run.line}:${run.start}:${run.typeId}`, position, text: String(Number(run.length.toFixed(2))), role: "dimension", direction, side };
+    return { kind: "label", id: `${direction}:${run.line}:${run.start}:${run.typeId}`, position, text: formatLength(run.length), role: "dimension", direction, side };
   });
 
   const strokes: VectorStrokePrimitive[] = (options.strokes ?? []).map((stroke) => ({

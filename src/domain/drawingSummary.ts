@@ -1,6 +1,7 @@
 import { BEAM, DOORFRAME, LECHI } from "./cellTypes";
 import { computeRuns, findDrawingComponent, isFullRegion, type CellRun } from "./geometry";
 import type { CellRecord, OverlayCell } from "./model";
+import { runRow, visibleRunLabels } from "./dimensionLabels";
 import { analyzeDiagonals, diagonalDrawingGroups, diagonalTotals } from "./diagonals";
 import { findRectangleOutlines } from "./rectangleOutlines";
 
@@ -42,27 +43,46 @@ function measure(runs: CellRun[]): LengthSummary {
   runs.filter((run) => run.typeId === BEAM).reduce((sum, run) => sum + run.length, 0));
 }
 
-/** Counts every cell once even though it lies on both a horizontal and a vertical run (D-089). */
-function uniqueLength(horizontal: CellRun[], vertical: CellRun[]): LengthSummary {
-  const unique = new Map<string, { typeId: string; length: number }>();
-  for (const [direction, runs] of [["horizontal", horizontal], ["vertical", vertical]] as const) {
-    for (const run of runs) {
-      for (let position = Math.floor(run.start); position <= Math.ceil(run.start + run.length) - 1; position++) {
-        const length = Math.max(0, Math.min(run.start + run.length, position + 1) - Math.max(run.start, position));
-        if (length <= 0) continue;
-        const id = `${direction === "horizontal" ? key(position, run.line) : key(run.line, position)}:${run.typeId}`;
-        const previous = unique.get(id);
-        if (!previous || length > previous.length) unique.set(id, { typeId: run.typeId, length });
-      }
+/**
+ * Counts every part of a cell once even though it lies on both a horizontal and a vertical run (D-089):
+ * it is measured along the longer of the two, so the end of a wall that is one tefach long counts as
+ * one tefach and not as the thickness of the wall (D-173).
+ */
+function uniqueLength(cells: readonly CellRecord[], horizontal: CellRun[], vertical: CellRun[]): LengthSummary {
+  const runsByCell = (runs: CellRun[], isHorizontal: boolean) => {
+    const result = new Map<string, CellRun[]>();
+    for (const run of runs) for (let position = Math.floor(run.start); position <= Math.ceil(run.start + run.length) - 1; position++) {
+      const id = isHorizontal ? key(position, runRow(run)) : key(runRow(run), position);
+      const list = result.get(id); if (list) list.push(run); else result.set(id, [run]);
+    }
+    return result;
+  };
+  const rows = runsByCell(horizontal, true);
+  const columns = runsByCell(vertical, false);
+  const sums = new Map<string, number>();
+  for (const cell of cells) {
+    const id = key(cell.x, cell.y);
+    // Measured stretches per direction and type; parallel parts over the same stretch count once.
+    const stretches = new Map<string, Array<[number, number]>>();
+    for (const region of cell.regions) {
+      const x = [cell.x + region.xStart.n / region.xStart.d, cell.x + region.xEnd.n / region.xEnd.d] as const;
+      const y = [cell.y + region.yStart.n / region.yStart.d, cell.y + region.yEnd.n / region.yEnd.d] as const;
+      const longest = (runs: CellRun[] | undefined, along: readonly [number, number], across: readonly [number, number]) => Math.max(0, ...(runs ?? []).filter((run) =>
+        run.typeId === region.typeId && run.start <= along[0] + 1e-6 && run.start + run.length >= along[1] - 1e-6 &&
+        Math.abs(run.line + 0.5 - (across[0] + across[1]) / 2) <= (run.thickness ?? 1) / 2 + 1e-6).map((run) => run.length));
+      const across = longest(rows.get(id), x, y); const down = longest(columns.get(id), y, x);
+      if (!across && !down) continue;
+      const isHorizontal = across >= down - 1e-6;
+      const name = `${isHorizontal ? "h" : "v"}:${region.typeId}`;
+      stretches.set(name, [...(stretches.get(name) ?? []), [...(isHorizontal ? x : y)] as [number, number]]);
+    }
+    for (const [name, list] of stretches) {
+      let end = Number.NEGATIVE_INFINITY; let length = 0;
+      for (const [from, to] of list.sort((left, right) => left[0] - right[0])) { length += Math.max(0, to - Math.max(from, end)); end = Math.max(end, to); }
+      sums.set(name.slice(2), (sums.get(name.slice(2)) ?? 0) + length);
     }
   }
-  const doorframe = [...unique.values()].reduce((sum, item) => sum + (item.typeId === DOORFRAME ? item.length : 0), 0);
-  const beam = [...unique.values()].reduce((sum, item) => sum + (item.typeId === BEAM ? item.length : 0), 0);
-  return withExtras([...unique.values()].reduce((sum, item) => ({
-    total: sum.total + item.length,
-    built: sum.built + (item.typeId === "built" ? item.length : 0),
-    open: sum.open + (item.typeId === "open" ? item.length : 0),
-  }), { total: 0, built: 0, open: 0 }), doorframe, beam);
+  return withExtras({ total: [...sums.values()].reduce((sum, length) => sum + length, 0), built: sums.get("built") ?? 0, open: sums.get("open") ?? 0 }, sums.get(DOORFRAME) ?? 0, sums.get(BEAM) ?? 0);
 }
 
 /**
@@ -95,7 +115,7 @@ export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays:
     for (const cell of drawing) remaining.delete(key(cell.x, cell.y));
     single = drawing;
     const outline = perimeterCells(drawing);
-    const part = uniqueLength(computeRuns(outline, "horizontal"), computeRuns(outline, "vertical"));
+    const part = uniqueLength(outline, computeRuns(outline, "horizontal"), computeRuns(outline, "vertical"));
     total.total += part.total; total.built += part.built; total.open += part.open;
     if (part.doorframe) total.doorframe = (total.doorframe ?? 0) + part.doorframe;
     if (part.beam) total.beam = (total.beam ?? 0) + part.beam;
@@ -123,11 +143,18 @@ export function summarizeDrawings(rawSelection: readonly CellRecord[], overlays:
     minX: Math.min(...outline.map((cell) => cell.x)), maxX: Math.max(...outline.map((cell) => cell.x)),
     minY: Math.min(...outline.map((cell) => cell.y)), maxY: Math.max(...outline.map((cell) => cell.y)),
   };
+  // A wall one tefach thick lies on part of its row, so its runs are found by the row (D-173).
+  const partial = new Set(outline.filter((cell) => cell.regions.reduce((sum, region) => sum + (region.xEnd.n / region.xEnd.d - region.xStart.n / region.xStart.d) * (region.yEnd.n / region.yEnd.d - region.yStart.n / region.yStart.d), 0) < 1 - 1e-6).map((cell) => key(cell.x, cell.y)));
+  const visible = visibleRunLabels(horizontal, vertical);
+  const thin = (runs: CellRun[], row: number, isHorizontal: boolean) => runs.filter((run) => run.thickness !== undefined && run.length > run.thickness && runRow(run) === row
+    && partial.has(isHorizontal ? key(Math.floor(run.start + 1e-6), row) : key(row, Math.floor(run.start + 1e-6))));
+  const rowRuns = (row: number) => [...horizontal.filter((run) => run.line === row), ...thin(visible.horizontal, row, true).filter((run) => run.line !== row)];
+  const columnRuns = (column: number) => [...vertical.filter((run) => run.line === column), ...thin(visible.vertical, column, false).filter((run) => run.line !== column)];
   const sides: SideSummary[] = [
-    { name: "צפון", ...measure(horizontal.filter((run) => run.line === bounds.minY)) },
-    { name: "מזרח", ...measure(vertical.filter((run) => run.line === bounds.maxX)) },
-    { name: "דרום", ...measure(horizontal.filter((run) => run.line === bounds.maxY)) },
-    { name: "מערב", ...measure(vertical.filter((run) => run.line === bounds.minX)) },
+    { name: "צפון", ...measure(rowRuns(bounds.minY)) },
+    { name: "מזרח", ...measure(columnRuns(bounds.maxX)) },
+    { name: "דרום", ...measure(rowRuns(bounds.maxY)) },
+    { name: "מערב", ...measure(columnRuns(bounds.minX)) },
   ];
   // Every diagonal is its own wall, listed after the directions that have a wall (D-126).
   const strokeIds = [...new Set(attachedSides.map((side) => side.strokeId))];

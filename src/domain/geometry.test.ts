@@ -194,7 +194,7 @@ describe("counts, rectangle measurements, and runs", () => {
     ]);
     const partial: CellRecord = { x: -3, y: 0, regions: [region(f(0), f(1, 2), f(0), f(1), "open")] };
     expect(computeRuns([column[0]!, column[1]!, partial, column[3]!], "vertical")).toEqual([
-      { typeId: "open", line: -3.25, start: 0, length: 1 },
+      { typeId: "open", line: -3.25, start: 0, length: 1, thickness: 0.5 },
       { typeId: "open", line: -3, start: -2, length: 2 },
       { typeId: "open", line: -3, start: 2, length: 1 },
     ]);

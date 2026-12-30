@@ -16,7 +16,7 @@ import { describeBoardDrawings, effectiveSaveMode, placedPartsOf, saveBoard, typ
 import { automaticPartTitle, composeParts, containersOf, isMultiCard, matchDrawingsToParts, resolvePartCollisions, splitBoardIntoDrawings, type PlacedPart } from "../domain/multiDrawing";
 import { PartDetailsDialog } from "./PartDetailsDialog";
 import type { BoardSaveChoice } from "./ExplanationDialog";
-import { layoutRunLabels, toInsideCellLabels } from "./runLabels";
+import { layoutRunLabels, placeBoardLabels } from "./runLabels";
 import { findRectangleOutlines } from "../domain/rectangleOutlines";
 import { summarizeDrawings } from "../domain/drawingSummary";
 import { commentIconSize, commentOwnership } from "../domain/commentNotes";
@@ -38,6 +38,8 @@ import { drawDrawingAid, drawFreeStroke, drawShapeGuide, drawStrokeHandles, stro
 import { cornerAngle, insertStrokePoint, isHandDrawn, lockAngle, moveStrokePoint, nearestSide, removeStrokePoint, resizeStroke, sideMeasure, snapDrawingPoint, straightenStroke } from "../domain/strokeEditing";
 import { textFontFamily } from "../domain/textFont";
 import { FREE_STROKE_COLORS, FREE_STROKE_FILL_COLORS, FREE_STROKE_MAX_COUNT, FREE_STROKE_MAX_POINTS, FREE_STROKE_WIDTHS, findStrokeAt, strokeBounds, translateStroke, type FreeStroke, type FreeStrokeKind } from "../domain/freeStrokes";
+import { formatLength, TEFACHIM_IN_AMAH } from "../domain/lengthFormat";
+import { extendTefachStroke, paintTefachim, tefachStrokeRects, typeAtTefach, type TefachStroke } from "../domain/tefach";
 import { SubdivisionDialog } from "./SubdivisionDialog";
 import { SequenceComposer } from "./SequenceComposer";
 import { createSplitCell, type BuiltPosition, type SplitAxis } from "../domain/subdivision";
@@ -58,6 +60,7 @@ type Drag =
   | { kind: "strokeMove"; id: string; startWorld: { x: number; y: number }; dx: number; dy: number }
   | { kind: "strokeEdit"; original: FreeStroke; current: FreeStroke; handle: StrokeHandle; start: Point; moved: boolean }
   | { kind: "paint"; target: CellValue; lastCell: Point; startCell: Point; startPoint: Point; lastPoint: Point; direction?: DragDirection; changes: Map<string, CellChange>; capToggle?: string }
+  | { kind: "tefach"; base: Map<string, CellRecord>; stroke: TefachStroke; startPoint: Point; target: CellValue }
   | { kind: "courtyard"; startCell: Point; currentCell: Point }
   | { kind: "diagonal"; start: Point; current: Point; typeId: string; exact45?: boolean }
   | { kind: "overlayMove"; ids: Set<string>; startWorld: Point; currentOverlayCells: OverlayCell[]; layersBefore: CanvasLayerState; moved: boolean }
@@ -69,7 +72,9 @@ type Drag =
 const KEPT_COPY_MESSAGE = "בדפדפן הזה היו נתונים שונים מאלה שבתיקייה. נטענו נתוני התיקייה, והאחרים נשמרו ב„תיקיית נתונים” ברשימת העותקים הקודמים.";
 const DEFAULT_CELL_SIZE = 32;
 const MIN_CELL_SIZE = 16;
-const MAX_CELL_SIZE = 64;
+const MAX_CELL_SIZE = 128;
+/** Tefachim mode opens at least this large, so a single tefach is easy to click (D-173). */
+const TEFACH_MODE_CELL_SIZE = 64;
 const CELL_SIZE_STEP = 4;
 const CANVAS_CLIPBOARD_KEY = "eruvin-notebook.canvas-clipboard.v1";
 
@@ -97,13 +102,29 @@ function fractionValue(value: { n: number; d: number }): number {
   return value.n / value.d;
 }
 
-function formatRunLength(value: number): string {
-  return String(Number(value.toFixed(2)));
+/** Tefachim mode (D-173): a frame around every square and 6×6 thin lines inside it, over the drawing too. */
+function drawTefachGrid(context: CanvasRenderingContext2D, size: { width: number; height: number }, cellSize: number, offset: Point): void {
+  const lines = (step: number, color: string, width: number, skipFrames: boolean) => {
+    context.beginPath();
+    for (const [length, start, horizontal] of [[size.width, offset.x, false], [size.height, offset.y, true]] as const) {
+      for (let index = Math.floor(-start / step); index * step + start <= length; index++) {
+        if (skipFrames && index % TEFACHIM_IN_AMAH === 0) continue;
+        const at = Math.round(index * step + start) + (width % 2) / 2;
+        if (horizontal) { context.moveTo(0, at); context.lineTo(size.width, at); }
+        else { context.moveTo(at, 0); context.lineTo(at, size.height); }
+      }
+    }
+    context.strokeStyle = color; context.lineWidth = width; context.stroke();
+  };
+  context.save();
+  if (cellSize >= 24) lines(cellSize / TEFACHIM_IN_AMAH, "rgba(140, 158, 174, .42)", 1, true);
+  lines(cellSize, "rgba(116, 136, 154, .95)", 2, false);
+  context.restore();
 }
 
 /** Status-bar numbers in the requested form "34 – 20\14": total, then built (dark blue), open (grey) and, when there is any, tzurat hapetach (D-133). */
 function SummaryNumbers({ value }: { value: { total: number; built: number; open: number; doorframe?: number; beam?: number } }) {
-  return <span className="summary-numbers"><b>{formatRunLength(value.total)}</b> – <span className="summary-pair"><i className="summary-built" title="עומד">{formatRunLength(value.built)}</i>\<i className="summary-open" title="פרוץ">{formatRunLength(value.open)}</i>{value.doorframe ? <>\<i className="summary-doorframe" title="צורת הפתח">{formatRunLength(value.doorframe)}</i></> : null}{value.beam ? <>\<i className="summary-beam" title="קורה">{formatRunLength(value.beam)}</i></> : null}</span></span>;
+  return <span className="summary-numbers"><b>{formatLength(value.total)}</b> – <span className="summary-pair"><i className="summary-built" title="עומד">{formatLength(value.built)}</i>\<i className="summary-open" title="פרוץ">{formatLength(value.open)}</i>{value.doorframe ? <>\<i className="summary-doorframe" title="צורת הפתח">{formatLength(value.doorframe)}</i></> : null}{value.beam ? <>\<i className="summary-beam" title="קורה">{formatLength(value.beam)}</i></> : null}</span></span>;
 }
 
 /** Cells of a diagonal dragged from grid cell `start` towards grid cell `end`; Shift keeps it at exactly 45° (D-126). */
@@ -243,6 +264,8 @@ export function App() {
   const [availableTags, setAvailableTags] = useState<string[]>([...DEFAULT_TAGS]);
   const [duplicateGeometry, setDuplicateGeometry] = useState<DiagramGeometry>();
   const [tool, setTool] = useState<Tool>("quick");
+  /** Tefachim mode (D-173): drawing and erasing stop at any sixth of a square. A way of drawing only; what was drawn stays. */
+  const [tefachMode, setTefachMode] = useState(false);
   const [commentMode, setCommentMode] = useState(false);
   const [showCanvasExplanation, setShowCanvasExplanation] = useState(false);
   const [activeRibbonTab, setActiveRibbonTab] = useState<"home" | "free" | "view" | "file" | "description">("home");
@@ -1007,6 +1030,8 @@ export function App() {
       }
     }
 
+    if (tefachMode) drawTefachGrid(context, canvasSize, cellSize, offset);
+
     // Corners where diagonals meet a wall or each other (D-126): a mitred corner piece painted over both,
     // so the outside of the corner is one sharp point. Dark when it is an uncounted built corner.
     for (const joint of diagonalAnalysis.joints) {
@@ -1145,11 +1170,11 @@ export function App() {
       drawRunLabel(context, `${maxX - minX + 1} × ${maxY - minY + 1}`, left + width / 2, top + Math.min(14, height / 2));
     }
 
-    for (const label of showRunNumbers ? toInsideCellLabels(runLabels) : []) {
+    for (const label of showRunNumbers ? placeBoardLabels(runLabels, cellSize) : []) {
       const centerX = label.centerX * cellSize + offset.x;
       const centerY = label.centerY * cellSize + offset.y;
       if (centerX < -cellSize || centerX > canvasSize.width + cellSize || centerY < -cellSize || centerY > canvasSize.height + cellSize) continue;
-      drawRunLabel(context, formatRunLength(label.length), centerX, centerY);
+      drawRunLabel(context, formatLength(label.length), centerX, centerY);
     }
     // One number per diagonal side, on the side itself like the straight walls (D-126).
     for (const side of showRunNumbers ? diagonalAnalysis.sides : []) {
@@ -1185,7 +1210,7 @@ export function App() {
       context.fillRect(-cellSize / 2, -cellSize * LECHI_THICKNESS / 2, cellSize, cellSize * LECHI_THICKNESS);
       context.restore();
     }
-  }, [canvasSize, cellSize, cells, draftContext.strokes, lechiPointer, liveStroke, polygonCursor, freeShape, strokeMove, selectedStrokeId, strokeEdit, activePoint, drawingAid, canEditShapes, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectedPieceIds, selectedStrokeIds, selectionPreview, showRunNumbers, tool]);
+  }, [canvasSize, cellSize, cells, draftContext.strokes, lechiPointer, liveStroke, polygonCursor, freeShape, strokeMove, selectedStrokeId, strokeEdit, activePoint, drawingAid, canEditShapes, cornerKeys, openCornerKeys, courtyardBounds, diagonalAnalysis, draftContext.annotations, hoveredNoteId, hoveredTextId, offset, rectangleOutlines, runLabels, selectedArea, selectedPieceIds, selectedStrokeIds, selectionPreview, showRunNumbers, tefachMode, tool]);
 
   const zoomToAt = (point: Point, nextSize: number) => {
     if (nextSize === cellSize) return;
@@ -1198,6 +1223,14 @@ export function App() {
   const adjustZoom = (direction: -1 | 1) => {
     const nextSize = Math.max(MIN_CELL_SIZE, Math.min(MAX_CELL_SIZE, cellSize + direction * CELL_SIZE_STEP));
     zoomToAt({ x: canvasSize.width / 2, y: canvasSize.height / 2 }, nextSize);
+  };
+
+  const toggleTefachMode = () => {
+    if (tefachMode) { setTefachMode(false); setStatus("חזרתם למשבצות של אמה. מה שצויר בטפחים נשאר."); return; }
+    setTefachMode(true);
+    if (tool !== "erase") setTool("quick");
+    if (cellSize < TEFACH_MODE_CELL_SIZE) zoomToAt({ x: canvasSize.width / 2, y: canvasSize.height / 2 }, TEFACH_MODE_CELL_SIZE);
+    setStatus("מצב טפחים: לחיצה ממלאת טפח אחד. גרירה מציירת קיר ברוחב אמה, ועם Shift ברוחב טפח.");
   };
 
   const resetZoom = () => {
@@ -1682,6 +1715,17 @@ export function App() {
     }
     const isInsideSelectedArea = selectedArea?.some((item) => item.x === cell.x && item.y === cell.y) ?? false;
     if (selectedArea && !isInsideSelectedArea) setSelectedArea(undefined);
+    if (tefachMode && (tool === "quick" || erasing)) {
+      const start = { x: Math.floor(worldPoint.x * TEFACHIM_IN_AMAH), y: Math.floor(worldPoint.y * TEFACHIM_IN_AMAH) };
+      const base = cellsRef.current;
+      const stroke: TefachStroke = { start, thickness: event.shiftKey ? 1 : TEFACHIM_IN_AMAH, legs: [] };
+      const target: CellValue = erasing ? null : nextQuickType(typeAtTefach(base, start));
+      dragRef.current = { kind: "tefach", base, stroke, startPoint: point, target };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      updateCells(paintTefachim(base, tefachStrokeRects(stroke, start), target));
+      event.preventDefault();
+      return;
+    }
     const current = typeAtCell(cellsRef.current.get(cellKey(cell)));
     const target: CellValue = erasing ? null : tool === "doorframe" ? DOORFRAME : tool === "beam" ? BEAM : nextQuickType(current);
     const changes = new Map<string, CellChange>();
@@ -1762,6 +1806,14 @@ export function App() {
         x: drag.offset.x + point.x - drag.start.x,
         y: drag.offset.y + point.y - drag.start.y,
       });
+      return;
+    }
+    if (drag.kind === "tefach") {
+      if (!drag.stroke.legs.length && Math.hypot(point.x - drag.startPoint.x, point.y - drag.startPoint.y) <= 3) return;
+      const tefach = { x: (point.x - offset.x) / cellSize * TEFACHIM_IN_AMAH, y: (point.y - offset.y) / cellSize * TEFACHIM_IN_AMAH };
+      drag.stroke = extendTefachStroke(drag.stroke, tefach);
+      // Always painted from the board as it was, so pulling back shortens the wall.
+      updateCells(paintTefachim(drag.base, tefachStrokeRects(drag.stroke, tefach), drag.target));
       return;
     }
     if (drag.kind === "courtyard") {
@@ -1965,6 +2017,15 @@ export function App() {
         commitAction("הזזת כיתוב", [], { before: drag.layersBefore, after });
         setStatus("הכיתוב הוזז");
       }
+    }
+    else if (drag?.kind === "tefach") {
+      const after = cellsRef.current;
+      const changes = [...new Set([...drag.base.keys(), ...after.keys()])].flatMap((key) => {
+        const before = drag.base.get(key); const now = after.get(key);
+        return before === now || JSON.stringify(before) === JSON.stringify(now) ? [] : [{ key, before, after: now }];
+      });
+      if (changes.length) commitAction(drag.target === null ? "מחיקה בטפחים" : "ציור בטפחים", changes);
+      setStatus("הציור עודכן");
     }
     else if (drag?.kind === "paint" && drag.capToggle) {
       const id = drag.capToggle;
@@ -2516,6 +2577,7 @@ export function App() {
                 <ToolbarIconButton icon="courtyard" label="חצר מלבנית" aria-pressed={tool === "courtyard"} className={tool === "courtyard" ? "selected" : ""} onClick={() => { setTool("courtyard"); setSelectedArea(undefined); }} />
                 <ToolbarIconButton icon="diagonal" label="קו אלכסוני — מתחיל מנקודת רשת, בזוויות של 45°" aria-pressed={tool === "diagonal"} className={tool === "diagonal" ? "selected" : ""} onClick={() => setTool("diagonal")} />
                 <ToolbarIconButton icon="split" label="חלוקת משבצת — אחרי הלחיצה לחצו על משבצת בציור" aria-pressed={subdividePicking} className={subdividePicking ? "selected" : ""} onClick={() => { setSubdividePicking((on) => !on); setStatus("חלוקת משבצת: לחצו על משבצת בציור."); }} />
+                <ToolbarIconButton icon="tefach" label="טפחים — כל משבצת היא אמה ומתחלקת ל־6×6 טפחים" aria-pressed={tefachMode} className={tefachMode ? "selected" : ""} onClick={toggleTefachMode} />
               </div><span className="ribbon-group-title">כלי ציור</span></div>
               <div className="ribbon-group"><div className="ribbon-group-actions">
                 <ToolbarIconButton icon="text" label="כתיבה על הלוח" aria-pressed={tool === "text" && !commentMode} className={tool === "text" && !commentMode ? "selected" : ""} onClick={() => { setTool("text"); setCommentMode(false); }} />
